@@ -7,6 +7,8 @@ export type BallGroup = 'cue' | 'solid' | 'stripe' | 'eight';
 
 export type CharacterId = 'lawrence' | 'jebson' | 'yun';
 
+export type ShotMode = 'normal' | 'jump' | 'curve_left' | 'curve_right';
+
 export interface Ball {
   /** 0 = cue ball, 1-7 = solids, 8 = black eight, 9-15 = stripes */
   id: number;
@@ -15,6 +17,12 @@ export interface Ball {
   y: number;
   vx: number;
   vy: number;
+  /** Vertical height above table felt for Jump Shots (px, 0 = on felt) */
+  z?: number;
+  /** Vertical velocity for Jump Shots (px/s) */
+  vz?: number;
+  /** Active lateral curve acceleration magnitude (signed px/s^2) for Curve Shots */
+  curveAccel?: number;
   pocketed: boolean;
   /** 0..1 animation progress when sinking into a pocket (visual only) */
   sinkProgress: number;
@@ -82,6 +90,8 @@ export interface PhysicsStepEvents {
   newlyPocketedIds: number[];
   allBallsStopped: boolean;
   subStepsUsed: number;
+  /** Non-null on the exact step Lawrence's first-contact shockwave detonates */
+  shockwavePoint?: Vec2 | null;
 }
 
 export interface TrajectorySegment {
@@ -161,6 +171,9 @@ export interface MatchState {
   lastFoul: FoulReason | null;
   bannerText: string;
   bannerTone: 'info' | 'success' | 'warning' | 'danger';
+  /** Short-lived highlight toast synced across online peers (e.g. Lawrence Dominant Streak / Cooldown Refresh) */
+  eventToast?: 'dominant_streak' | 'cooldown_refresh' | null;
+  eventToastId?: number;
 }
 
 export interface PlayerSkillState {
@@ -189,6 +202,8 @@ export interface ImpactFlashRing {
   maxLife: number;
   maxRadius: number;
   color: string;
+  /** True for Lawrence's first-contact radial shockwave ripple */
+  isShockwave?: boolean;
 }
 
 

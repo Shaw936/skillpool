@@ -4,6 +4,7 @@ import {
   TOTAL_CANVAS_HEIGHT,
   TOTAL_CANVAS_WIDTH,
 } from '../config/gameConfig';
+import type { CurvePreview, JumpPreview } from '../engine/trajectory';
 import type {
   AimState,
   Ball,
@@ -14,11 +15,6 @@ import type {
   TrajectoryPreview,
   Vec2,
 } from '../types/game';
-
-export interface LawrenceConeVisual {
-  angleRad: number;
-  maxDeviationDeg: number;
-}
 
 export interface CueStrikeFollowThrough {
   origin: Vec2;
@@ -35,8 +31,6 @@ export interface RenderOptions {
   trajectory: TrajectoryPreview | null;
   /** Active Ball-in-Hand placement cursor state (null when not placing cue ball) */
   ballInHandPreview?: BallInHandPreview | null;
-  /** Lawrence skill dynamic red angular deviation cone */
-  lawrenceCone?: LawrenceConeVisual | null;
   /** Jebson Trajectory Insight enhanced path rendering */
   isJebsonInsight?: boolean;
   /** Yun Ghost Cue active (armed while aiming or phasing during shot) */
@@ -45,6 +39,10 @@ export interface RenderOptions {
   ghostPassGroup?: 'solid' | 'stripe' | null;
   /** Whether Yun's ghost cue ball also phases through the 8-ball on this shot */
   ghostPassEight?: boolean;
+  /** Jump shot (W) airborne clearance & landing preview */
+  jumpPreview?: JumpPreview | null;
+  /** Curve / Massé shot (E) curved aiming preview */
+  curvePreview?: CurvePreview | null;
   /** Brief forward cue lunge right after releasing a shot */
   strikeFollowThrough?: CueStrikeFollowThrough | null;
   /** Active burst VFX particles (e.g. Lawrence power strike & heavy ball impacts) */
@@ -74,11 +72,12 @@ export function renderBilliardsScene(
     canShoot,
     trajectory,
     ballInHandPreview = null,
-    lawrenceCone = null,
     isJebsonInsight = false,
     isYunGhost = false,
     ghostPassGroup = null,
     ghostPassEight = false,
+    jumpPreview = null,
+    curvePreview = null,
     strikeFollowThrough = null,
     particles = [],
     impactRings = [],
@@ -121,20 +120,26 @@ export function renderBilliardsScene(
 
   const cueBall = balls.find((b) => b.id === 0);
 
-  // 6a. Lawrence dynamic red error sector (drawn beneath aim line & balls)
-  if (canShoot && !ballInHandPreview && lawrenceCone && cueBall && !cueBall.pocketed) {
-    drawLawrenceDeviationCone(ctx, cueBall, lawrenceCone, trajectory);
+  // 6a. Lawrence Power Smash fiery cue-ball aura when armed
+  if (canShoot && !ballInHandPreview && powerMultiplier > 1 && cueBall && !cueBall.pocketed) {
+    drawLawrenceArmedAura(ctx, cueBall);
   }
 
-  // 6b. Trajectory preview (drawn under balls so balls stay crisp)
-  if (canShoot && !ballInHandPreview && trajectory) {
-    drawTrajectoryPreview(
-      ctx,
-      trajectory,
-      powerMultiplier > 1,
-      isJebsonInsight,
-      isYunGhost
-    );
+  // 6b. Trajectory preview (Curve arc, Jump landing zone, or standard straight preview)
+  if (canShoot && !ballInHandPreview) {
+    if (curvePreview) {
+      drawCurvePreview(ctx, curvePreview);
+    } else if (jumpPreview) {
+      drawJumpPreview(ctx, jumpPreview);
+    } else if (trajectory) {
+      drawTrajectoryPreview(
+        ctx,
+        trajectory,
+        powerMultiplier > 1,
+        isJebsonInsight,
+        isYunGhost
+      );
+    }
   }
 
   // 7. Sinking balls first (receding into pockets), then active balls on felt
@@ -143,12 +148,13 @@ export function renderBilliardsScene(
       drawBall(ctx, ball);
     }
   }
+  const cueIsAirborne = Boolean(cueBall && !cueBall.pocketed && (cueBall.z ?? 0) > 0);
   for (const ball of balls) {
     if (!ball.pocketed) {
       // During Ball-in-Hand placement, hide the old cue ball so the cursor ghost is unambiguous
       if (ballInHandPreview && ball.id === 0) continue;
-      // Draw opponent passable balls first; draw ghost cue ball last so it visibly phases over them
-      if (isYunGhost && ball.id === 0) continue;
+      // Draw ghost or airborne cue ball LAST so it visibly passes/flies over other balls
+      if ((isYunGhost || cueIsAirborne) && ball.id === 0) continue;
       const isPassable = Boolean(
         isYunGhost &&
           ghostPassGroup &&
@@ -158,8 +164,8 @@ export function renderBilliardsScene(
       drawBall(ctx, ball, false, isPassable);
     }
   }
-  if (isYunGhost && cueBall && !cueBall.pocketed && !ballInHandPreview) {
-    drawBall(ctx, cueBall, true, false);
+  if ((isYunGhost || cueIsAirborne) && cueBall && !cueBall.pocketed && !ballInHandPreview) {
+    drawBall(ctx, cueBall, isYunGhost, false);
   }
 
   // 7b. Collision impact flash rings & burst VFX particles
@@ -598,89 +604,36 @@ function drawPhysicsDebug(ctx: CanvasRenderingContext2D, geometry: TableGeometry
   ctx.restore();
 }
 
-function drawLawrenceDeviationCone(
+function drawLawrenceArmedAura(
   ctx: CanvasRenderingContext2D,
-  cueBall: Ball,
-  cone: LawrenceConeVisual,
-  trajectory: TrajectoryPreview | null
+  cueBall: Ball
 ): void {
-  const halfRad = (cone.maxDeviationDeg * Math.PI) / 180;
-  // Span up to first contact distance (clamped between 220px and 520px for clear readability)
-  let coneLen = 360;
-  if (trajectory && trajectory.cuePath.length > 0) {
-    const first = trajectory.cuePath[0];
-    const dist = Math.hypot(first.to.x - first.from.x, first.to.y - first.from.y);
-    coneLen = Math.max(180, Math.min(540, dist + 28));
-  }
-
-  const startAngle = cone.angleRad - halfRad;
-  const endAngle = cone.angleRad + halfRad;
+  const r = GAME_CONFIG.physics.ballRadius;
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.008);
 
   ctx.save();
-  // Clip to playable felt so cone never spills over wooden rails
-  ctx.beginPath();
-  ctx.rect(0, 0, GAME_CONFIG.table.playWidth, GAME_CONFIG.table.playHeight);
-  ctx.clip();
-
-  // Translucent red radial gradient sector
+  const auraR = r + 14 + pulse * 5;
   const grad = ctx.createRadialGradient(
     cueBall.x,
     cueBall.y,
-    GAME_CONFIG.physics.ballRadius,
+    r * 0.5,
     cueBall.x,
     cueBall.y,
-    coneLen
+    auraR
   );
-  grad.addColorStop(0, 'rgba(239, 68, 68, 0.38)');
-  grad.addColorStop(0.65, 'rgba(239, 68, 68, 0.18)');
-  grad.addColorStop(1, 'rgba(239, 68, 68, 0.03)');
-
+  grad.addColorStop(0, 'rgba(249, 115, 22, 0.42)');
+  grad.addColorStop(0.6, 'rgba(239, 68, 68, 0.22)');
+  grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
   ctx.beginPath();
-  ctx.moveTo(cueBall.x, cueBall.y);
-  ctx.arc(cueBall.x, cueBall.y, coneLen, startAngle, endAngle);
-  ctx.closePath();
+  ctx.arc(cueBall.x, cueBall.y, auraR, 0, Math.PI * 2);
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // Outer boundary rays of the error cone
   ctx.beginPath();
-  ctx.moveTo(cueBall.x, cueBall.y);
-  ctx.lineTo(
-    cueBall.x + Math.cos(startAngle) * coneLen,
-    cueBall.y + Math.sin(startAngle) * coneLen
-  );
-  ctx.moveTo(cueBall.x, cueBall.y);
-  ctx.lineTo(
-    cueBall.x + Math.cos(endAngle) * coneLen,
-    cueBall.y + Math.sin(endAngle) * coneLen
-  );
-  ctx.strokeStyle = 'rgba(248, 113, 113, 0.78)';
-  ctx.lineWidth = 1.4;
-  ctx.setLineDash([5, 4]);
+  ctx.arc(cueBall.x, cueBall.y, r + 6 + pulse * 2.5, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(251, 146, 60, ${(0.65 + pulse * 0.3).toFixed(2)})`;
+  ctx.lineWidth = 2;
   ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Subtle arc cap at mid-distance + live ±deg badge
-  const labelDist = Math.min(coneLen * 0.58, 175);
-  const labelAngle = cone.angleRad - halfRad - 0.12;
-  const lx = cueBall.x + Math.cos(labelAngle) * labelDist;
-  const ly = cueBall.y + Math.sin(labelAngle) * labelDist;
-
-  ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-  const text = `±${cone.maxDeviationDeg.toFixed(1)}°`;
-  const textW = ctx.measureText(text).width + 10;
-  ctx.fillStyle = 'rgba(127, 29, 29, 0.85)';
-  roundRectPath(ctx, lx - textW / 2, ly - 9, textW, 18, 5);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(248, 113, 113, 0.75)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  ctx.fillStyle = '#fecaca';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, lx, ly + 0.5);
-
   ctx.restore();
 }
 
@@ -691,7 +644,50 @@ function drawImpactRings(
   ctx.save();
   for (const ring of rings) {
     const t = 1 - Math.max(0, ring.life / ring.maxLife);
-    const radius = 5 + (ring.maxRadius - 5) * (1 - (1 - t) * (1 - t));
+    const eased = 1 - (1 - t) * (1 - t);
+
+    if (ring.isShockwave) {
+      const radius = 10 + (ring.maxRadius - 10) * eased;
+      const fade = Math.max(0, 1 - t);
+
+      // Fiery radial heat wash expanding outward
+      const heatGrad = ctx.createRadialGradient(
+        ring.x,
+        ring.y,
+        Math.max(1, radius * 0.35),
+        ring.x,
+        ring.y,
+        radius
+      );
+      heatGrad.addColorStop(0, 'rgba(251, 146, 60, 0)');
+      heatGrad.addColorStop(0.7, `rgba(249, 115, 22, ${(fade * 0.28).toFixed(3)})`);
+      heatGrad.addColorStop(1, `rgba(239, 68, 68, ${(fade * 0.48).toFixed(3)})`);
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = heatGrad;
+      ctx.fill();
+
+      // Primary bright orange-red shockwave crest
+      ctx.globalAlpha = Math.min(1, fade * 0.95);
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = Math.max(1.5, 5.5 * fade);
+      ctx.stroke();
+
+      // Secondary inner golden pressure ripple
+      const innerR = Math.max(4, radius * 0.72);
+      ctx.globalAlpha = Math.min(1, fade * 0.75);
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, innerR, 0, Math.PI * 2);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = Math.max(1, 2.8 * fade);
+      ctx.stroke();
+      continue;
+    }
+
+    const radius = 5 + (ring.maxRadius - 5) * eased;
     const alpha = Math.max(0, (1 - t) * 0.85);
     ctx.globalAlpha = alpha;
     ctx.beginPath();
@@ -716,6 +712,216 @@ function drawBurstParticles(
     ctx.fillStyle = p.color;
     ctx.fill();
   }
+  ctx.restore();
+}
+
+function drawJumpPreview(
+  ctx: CanvasRenderingContext2D,
+  preview: JumpPreview
+): void {
+  const r = GAME_CONFIG.physics.ballRadius;
+  const { origin, shortEnd, clearanceStart, clearanceEnd, landing, isLowPower, isJebsonEnhanced } =
+    preview;
+
+  ctx.save();
+
+  // Upward jump aura ring around cue ball
+  ctx.beginPath();
+  ctx.arc(origin.x, origin.y, r + 7, 0, Math.PI * 2);
+  ctx.strokeStyle = isLowPower
+    ? 'rgba(244, 63, 94, 0.85)'
+    : isJebsonEnhanced
+      ? 'rgba(56, 189, 248, 0.9)'
+      : 'rgba(251, 191, 36, 0.88)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([5, 4]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Crisp JUMP badge above cue ball so both player & online spectator see it immediately
+  const badgeText = isLowPower ? 'JUMP · LOW' : 'JUMP ▲';
+  ctx.font = '800 10px ui-sans-serif, system-ui, -apple-system, sans-serif';
+  const bw = ctx.measureText(badgeText).width + 12;
+  const bx = origin.x - bw / 2;
+  const by = origin.y - r - 26;
+  ctx.fillStyle = isLowPower
+    ? 'rgba(136, 19, 55, 0.9)'
+    : 'rgba(120, 53, 15, 0.9)';
+  roundRectPath(ctx, bx, by, bw, 17, 6);
+  ctx.fill();
+  ctx.strokeStyle = isLowPower
+    ? 'rgba(251, 113, 133, 0.85)'
+    : 'rgba(251, 191, 36, 0.85)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = isLowPower ? '#fecdd3' : '#fef08a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badgeText, origin.x, by + 9);
+
+  if (isJebsonEnhanced) {
+    // Jebson Trajectory Insight synergy: full jump arc + exact clearance zone + pinpoint landing ring
+    ctx.beginPath();
+    ctx.moveTo(origin.x, origin.y);
+    ctx.lineTo(landing.x, landing.y);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([7, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (!isLowPower) {
+      ctx.beginPath();
+      ctx.moveTo(clearanceStart.x, clearanceStart.y);
+      ctx.lineTo(clearanceEnd.x, clearanceEnd.y);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.95)';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(landing.x, landing.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.95)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  } else {
+    // Normal Jump Shot (skill-cap): short dashed direction stub + soft fuzzy landing glow (no exact ghost ball!)
+    ctx.beginPath();
+    ctx.moveTo(origin.x, origin.y);
+    ctx.lineTo(shortEnd.x, shortEnd.y);
+    ctx.strokeStyle = isLowPower
+      ? 'rgba(251, 113, 133, 0.65)'
+      : 'rgba(251, 191, 36, 0.78)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Soft fuzzy landing halo (gives approximate range feel without giving away exact hit point)
+    if (!isLowPower) {
+      const fuzzyR = r * 2.1;
+      const fuzzyGrad = ctx.createRadialGradient(
+        landing.x,
+        landing.y,
+        2,
+        landing.x,
+        landing.y,
+        fuzzyR
+      );
+      fuzzyGrad.addColorStop(0, 'rgba(251, 191, 36, 0.28)');
+      fuzzyGrad.addColorStop(0.6, 'rgba(251, 191, 36, 0.1)');
+      fuzzyGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.beginPath();
+      ctx.arc(landing.x, landing.y, fuzzyR, 0, Math.PI * 2);
+      ctx.fillStyle = fuzzyGrad;
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawCurvePreview(
+  ctx: CanvasRenderingContext2D,
+  preview: CurvePreview
+): void {
+  const activePoints = preview.isJebsonEnhanced
+    ? preview.points
+    : preview.shortPoints;
+  if (activePoints.length < 2) return;
+  const r = GAME_CONFIG.physics.ballRadius;
+  const origin = activePoints[0];
+
+  ctx.save();
+
+  // Glowing magenta ring around cue ball + CURVE L/R badge
+  ctx.beginPath();
+  ctx.arc(origin.x, origin.y, r + 7, 0, Math.PI * 2);
+  ctx.strokeStyle = preview.isJebsonEnhanced
+    ? 'rgba(56, 189, 248, 0.85)'
+    : 'rgba(244, 114, 182, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([5, 4]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const badgeText = preview.direction === 'left' ? 'CURVE L ↺' : 'CURVE R ↻';
+  ctx.font = '800 10px ui-sans-serif, system-ui, -apple-system, sans-serif';
+  const bw = ctx.measureText(badgeText).width + 12;
+  const bx = origin.x - bw / 2;
+  const by = origin.y - r - 26;
+  ctx.fillStyle = 'rgba(131, 24, 67, 0.9)';
+  roundRectPath(ctx, bx, by, bw, 17, 6);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(244, 114, 182, 0.85)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = '#fbcfe8';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badgeText, origin.x, by + 9);
+
+  // Draw curved path (short trend arrow normally; full exact curve with Jebson Insight)
+  ctx.beginPath();
+  ctx.moveTo(activePoints[0].x, activePoints[0].y);
+  for (let i = 1; i < activePoints.length; i++) {
+    ctx.lineTo(activePoints[i].x, activePoints[i].y);
+  }
+  ctx.strokeStyle = preview.isJebsonEnhanced
+    ? 'rgba(56, 189, 248, 0.92)'
+    : 'rgba(244, 114, 182, 0.88)';
+  ctx.lineWidth = 2.2;
+  ctx.setLineDash([7, 5]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Directional arrowhead at tip of short normal curve preview
+  if (!preview.isJebsonEnhanced && activePoints.length >= 2) {
+    const tip = activePoints[activePoints.length - 1];
+    const prev = activePoints[activePoints.length - 2];
+    const ang = Math.atan2(tip.y - prev.y, tip.x - prev.x);
+    const headLen = 9;
+    ctx.beginPath();
+    ctx.moveTo(tip.x, tip.y);
+    ctx.lineTo(
+      tip.x - headLen * Math.cos(ang - 0.45),
+      tip.y - headLen * Math.sin(ang - 0.45)
+    );
+    ctx.moveTo(tip.x, tip.y);
+    ctx.lineTo(
+      tip.x - headLen * Math.cos(ang + 0.45),
+      tip.y - headLen * Math.sin(ang + 0.45)
+    );
+    ctx.strokeStyle = 'rgba(249, 168, 212, 0.95)';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  // Only reveal exact ghost ball impact & target hint when Jebson Trajectory Insight is active!
+  if (preview.isJebsonEnhanced && preview.ghostBall) {
+    ctx.beginPath();
+    ctx.arc(preview.ghostBall.x, preview.ghostBall.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.95)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    if (preview.targetHint) {
+      ctx.beginPath();
+      ctx.moveTo(preview.targetHint.from.x, preview.targetHint.from.y);
+      ctx.lineTo(preview.targetHint.to.x, preview.targetHint.to.y);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.92)';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+  }
+
   ctx.restore();
 }
 
@@ -854,6 +1060,7 @@ function drawBall(
 ): void {
   const baseRadius = GAME_CONFIG.physics.ballRadius;
   const color = GAME_CONFIG.visuals.ballColors[ball.id] ?? '#ffffff';
+  const z = ball.pocketed ? 0 : Math.max(0, ball.z ?? 0);
 
   let x = ball.x;
   let y = ball.y;
@@ -869,10 +1076,18 @@ function drawBall(
     radius = baseRadius * (1 - p * 0.62);
     alpha = 1 - p;
     if (alpha <= 0.02) return;
-  } else if (isGhostCue) {
-    alpha = 0.68;
-  } else if (isPassableTarget) {
-    alpha = 0.62;
+  } else {
+    if (z > 0) {
+      // 2.5D jump elevation: scale ball up and lift visually while felt shadow stays anchored at (ball.x, ball.y)
+      const liftFactor = Math.min(0.46, (z / 135) * 0.46);
+      radius = baseRadius * (1 + liftFactor);
+      y = ball.y - z * 0.42;
+    }
+    if (isGhostCue) {
+      alpha = 0.68;
+    } else if (isPassableTarget) {
+      alpha = 0.62;
+    }
   }
 
   ctx.save();
@@ -890,15 +1105,17 @@ function drawBall(
     ctx.fill();
   }
 
-  // 1. Contact drop shadow on felt (skip when deep in pocket or ghostly)
+  // 1. Contact drop shadow on felt (separates cleanly underneath when airborne!)
   if (!ball.pocketed && !isGhostCue) {
     const { playWidth, playHeight } = GAME_CONFIG.table;
-    const shadowOffX = ((x - playWidth * 0.5) / playWidth) * 5 + 2.2;
-    const shadowOffY = ((y - playHeight * 0.5) / playHeight) * 4 + 3.2;
+    const shadowOffX = ((ball.x - playWidth * 0.5) / playWidth) * 5 + 2.2 + z * 0.14;
+    const shadowOffY = ((ball.y - playHeight * 0.5) / playHeight) * 4 + 3.2 + z * 0.12;
+    const shadowR = baseRadius * Math.max(0.62, 1.02 - z / 260);
+    const shadowAlpha = Math.max(0.14, 0.34 - z / 320);
 
     ctx.beginPath();
-    ctx.arc(x + shadowOffX, y + shadowOffY, radius * 1.02, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.arc(ball.x + shadowOffX, ball.y + shadowOffY, shadowR, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha.toFixed(2)})`;
     ctx.fill();
   }
 

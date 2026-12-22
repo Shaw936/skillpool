@@ -5,6 +5,7 @@ import type {
   CushionCollisionEvent,
   CushionSegment,
   PhysicsStepEvents,
+  ShotMode,
   ShotTelemetry,
   TableGeometry,
   Vec2,
@@ -26,11 +27,14 @@ export function createEmptyShotTelemetry(): ShotTelemetry {
 }
 
 /**
- * Checks whether any active (non-pocketed) ball still has non-zero velocity.
+ * Checks whether any active (non-pocketed) ball still has non-zero velocity or is airborne.
  */
 export function areAnyBallsMoving(balls: Ball[]): boolean {
   for (const b of balls) {
-    if (!b.pocketed && (b.vx !== 0 || b.vy !== 0)) {
+    if (
+      !b.pocketed &&
+      (b.vx !== 0 || b.vy !== 0 || (b.z ?? 0) > 0 || (b.vz ?? 0) !== 0)
+    ) {
       return true;
     }
   }
@@ -50,18 +54,72 @@ export function computeShotSpeed(normalizedPower: number, powerMultiplier = 1): 
 }
 
 /**
- * Applies an impulse strike to the cue ball.
+ * Computes exact jump/curve launch parameters for deterministic online broadcast.
+ */
+export function computeShotModeParams(
+  normalizedPower: number,
+  shotMode: ShotMode
+): { jumpVz?: number; curveAccel?: number } {
+  const clamped = Math.max(0, Math.min(1, normalizedPower));
+  const {
+    jumpMinVz,
+    jumpMaxVz,
+    jumpMinEffectivePower,
+    curveMinAccel,
+    curveMaxAccel,
+  } = GAME_CONFIG.physics;
+
+  if (shotMode === 'jump') {
+    // Below minimum effective power threshold, hop stays low and cannot clear a full ball
+    const vz =
+      clamped < jumpMinEffectivePower
+        ? 145 + (clamped / jumpMinEffectivePower) * 105
+        : jumpMinVz + (jumpMaxVz - jumpMinVz) * clamped;
+    return { jumpVz: vz };
+  }
+
+  if (shotMode === 'curve_left' || shotMode === 'curve_right') {
+    const sign = shotMode === 'curve_left' ? -1 : 1;
+    return {
+      curveAccel: sign * (curveMinAccel + (curveMaxAccel - curveMinAccel) * clamped),
+    };
+  }
+
+  return {};
+}
+
+/**
+ * Applies an impulse strike to the cue ball, supporting normal, jump (W), and curve (E) shots.
  */
 export function strikeCueBall(
   balls: Ball[],
   angleRad: number,
   normalizedPower: number,
-  powerMultiplier = 1
+  powerMultiplier = 1,
+  shotMode: ShotMode = 'normal',
+  explicitParams?: { jumpVz?: number; curveAccel?: number }
 ): number {
   const cueBall = balls.find((b) => b.id === 0);
   if (!cueBall || cueBall.pocketed) return 0;
 
-  const speed = computeShotSpeed(normalizedPower, powerMultiplier);
+  const clamped = Math.max(0, Math.min(1, normalizedPower));
+  const { jumpHorizontalScale, curveHorizontalScale } = GAME_CONFIG.physics;
+  const computed = computeShotModeParams(clamped, shotMode);
+
+  let speed = computeShotSpeed(clamped, powerMultiplier);
+  cueBall.z = 0;
+  cueBall.vz = 0;
+  cueBall.curveAccel = 0;
+
+  if (shotMode === 'jump') {
+    speed *= jumpHorizontalScale;
+    cueBall.z = 0.5;
+    cueBall.vz = explicitParams?.jumpVz ?? computed.jumpVz ?? 0;
+  } else if (shotMode === 'curve_left' || shotMode === 'curve_right') {
+    speed *= curveHorizontalScale;
+    cueBall.curveAccel = explicitParams?.curveAccel ?? computed.curveAccel ?? 0;
+  }
+
   cueBall.vx = Math.cos(angleRad) * speed;
   cueBall.vy = Math.sin(angleRad) * speed;
   return speed;
@@ -305,6 +363,10 @@ function resolveBallBall(
   };
 }
 
+export interface ShockwaveTriggerState {
+  armed: boolean;
+}
+
 /**
  * Advances the entire 2D billiards physics simulation by `dt` seconds using
  * adaptive high-precision sub-stepping to strictly prevent tunneling even at
@@ -318,7 +380,8 @@ export function stepPhysics(
   cushionDeviationDeg = 0,
   randFn: () => number = Math.random,
   ghostPassGroup: 'solid' | 'stripe' | null = null,
-  ghostPassEight = false
+  ghostPassEight = false,
+  shockwaveState?: ShockwaveTriggerState
 ): PhysicsStepEvents {
   const {
     ballRadius,
@@ -335,6 +398,7 @@ export function stepPhysics(
   const stepBallCollisions: BallCollisionEvent[] = [];
   const stepCushionCollisions: CushionCollisionEvent[] = [];
   const newlyPocketedIds: number[] = [];
+  let shockwavePoint: Vec2 | null = null;
 
   // Advance sink animations for already-pocketed balls
   const sinkRate = dt / GAME_CONFIG.visuals.sinkAnimDuration;
@@ -346,13 +410,15 @@ export function stepPhysics(
 
   // Compute adaptive sub-steps based on current maximum ball speed
   let maxSpeed = 0;
+  let anyAirborne = false;
   for (const b of balls) {
     if (b.pocketed) continue;
     const sp = Math.hypot(b.vx, b.vy);
     if (sp > maxSpeed) maxSpeed = sp;
+    if ((b.z ?? 0) > 0 || (b.vz ?? 0) !== 0) anyAirborne = true;
   }
 
-  if (maxSpeed === 0) {
+  if (maxSpeed === 0 && !anyAirborne) {
     return {
       ballCollisions: stepBallCollisions,
       cushionCollisions: stepCushionCollisions,
@@ -369,7 +435,10 @@ export function stepPhysics(
 
   // Exponential drag multiplier per sub-step
   const dragFactor = Math.exp(-linearDrag * subDt);
+  const airDragFactor = Math.exp(-0.08 * subDt);
+  const curveDecayFactor = Math.exp(-GAME_CONFIG.physics.curveSpinDecay * subDt);
   const linearDecel = rollingFriction * subDt;
+  const { jumpGravity, jumpBounceRestitution } = GAME_CONFIG.physics;
 
   // Hard outer clamp bounds (behind pocket jaws) as an absolute anti-escape guard
   const minBoundX = -jawDepth;
@@ -378,10 +447,44 @@ export function stepPhysics(
   const maxBoundY = playHeight + jawDepth;
 
   for (let step = 0; step < subSteps; step++) {
-    // 1. Integrate positions & rolling phase
+    // 1. Integrate positions, vertical jump arc, lateral curve spin & rolling phase
     for (const b of balls) {
       if (b.pocketed) continue;
+
+      // Vertical jump integration
+      if ((b.z ?? 0) > 0 || (b.vz ?? 0) !== 0) {
+        let vz = (b.vz ?? 0) - jumpGravity * subDt;
+        let z = (b.z ?? 0) + vz * subDt;
+        if (z <= 0) {
+          z = 0;
+          if (Math.abs(vz) > 95) {
+            vz = -vz * jumpBounceRestitution;
+          } else {
+            vz = 0;
+          }
+        }
+        b.z = z;
+        b.vz = vz;
+      }
+
       if (b.vx === 0 && b.vy === 0) continue;
+
+      // Lateral curve (massé) spin acceleration while rolling on felt
+      if ((b.curveAccel ?? 0) !== 0 && (b.z ?? 0) === 0) {
+        const sp = Math.hypot(b.vx, b.vy);
+        if (sp > stopSpeedThreshold) {
+          const ux = b.vx / sp;
+          const uy = b.vy / sp;
+          const dv = (b.curveAccel ?? 0) * subDt;
+          // Perpendicular right-hand normal (-uy, ux)
+          b.vx += -uy * dv;
+          b.vy += ux * dv;
+          b.curveAccel = (b.curveAccel ?? 0) * curveDecayFactor;
+          if (Math.abs(b.curveAccel) < 12) b.curveAccel = 0;
+        } else {
+          b.curveAccel = 0;
+        }
+      }
 
       const dx = b.vx * subDt;
       const dy = b.vy * subDt;
@@ -395,9 +498,10 @@ export function stepPhysics(
       }
     }
 
-    // 2. Pocket capture check (before cushion jaws so entering balls drop cleanly)
+    // 2. Pocket capture check (skip balls soaring high above the pocket lip)
     for (const b of balls) {
       if (b.pocketed) continue;
+      if ((b.z ?? 0) >= ballRadius * 0.85) continue;
       for (const pocket of geometry.pockets) {
         const dx = b.x - pocket.x;
         const dy = b.y - pocket.y;
@@ -405,6 +509,9 @@ export function stepPhysics(
           b.pocketed = true;
           b.vx = 0;
           b.vy = 0;
+          b.z = 0;
+          b.vz = 0;
+          b.curveAccel = 0;
           b.sinkProgress = 0;
           b.sinkPocketPos = { x: pocket.x, y: pocket.y };
           newlyPocketedIds.push(b.id);
@@ -426,6 +533,17 @@ export function stepPhysics(
           const b = balls[j];
           if (b.pocketed) continue;
 
+          // 3D sphere vertical clearance for Jump Shots: if |z_a - z_b| clears the sphere, fly over!
+          const dz = (a.z ?? 0) - (b.z ?? 0);
+          if (dz !== 0) {
+            const dx3 = b.x - a.x;
+            const dy3 = b.y - a.y;
+            const minD = ballRadius * 2;
+            if (dx3 * dx3 + dy3 * dy3 + dz * dz >= minD * minD) {
+              continue;
+            }
+          }
+
           // Yun's Ghost Cue skill: cue ball phases straight through opponent's group balls (and 8-ball before clearing)
           if (ghostPassGroup) {
             const isCueGhostPair =
@@ -440,6 +558,9 @@ export function stepPhysics(
 
           const col = resolveBallBall(a, b, ballRadius, subDt);
           if (col) {
+            // Curve spin dissipates upon solid ball contact
+            a.curveAccel = 0;
+            b.curveAccel = 0;
             stepBallCollisions.push(col);
             if (telemetry) {
               telemetry.ballCollisions.push(col);
@@ -450,6 +571,28 @@ export function stepPhysics(
               if (telemetry.firstContactBallId === null) {
                 if (col.ballAId === 0) telemetry.firstContactBallId = col.ballBId;
                 else if (col.ballBId === 0) telemetry.firstContactBallId = col.ballAId;
+              }
+            }
+
+            // Lawrence first-contact Shockwave: deterministic radial push on nearby object balls
+            if (
+              shockwaveState?.armed &&
+              (col.ballAId === 0 || col.ballBId === 0)
+            ) {
+              shockwaveState.armed = false;
+              shockwavePoint = { x: col.point.x, y: col.point.y };
+              const { shockwaveRadius, shockwaveMaxImpulse } = GAME_CONFIG.skills.lawrence;
+              for (const other of balls) {
+                if (other.id === 0 || other.pocketed) continue;
+                const sdx = other.x - col.point.x;
+                const sdy = other.y - col.point.y;
+                const sDist = Math.hypot(sdx, sdy);
+                if (sDist > 1e-4 && sDist < shockwaveRadius) {
+                  const falloff = Math.pow(1 - sDist / shockwaveRadius, 1.15);
+                  const push = shockwaveMaxImpulse * falloff;
+                  other.vx += (sdx / sDist) * push;
+                  other.vy += (sdy / sDist) * push;
+                }
               }
             }
           }
@@ -469,6 +612,7 @@ export function stepPhysics(
             randFn
           );
           if (cCol) {
+            b.curveAccel = 0;
             stepCushionCollisions.push(cCol);
             if (telemetry) {
               telemetry.cushionCollisions.push(cCol);
@@ -483,8 +627,7 @@ export function stepPhysics(
           }
         }
 
-        // Safety clamp behind pocket jaws (impossible to breach in normal play,
-        // guarantees absolute containment under any extreme impulse)
+        // Safety clamp behind pocket jaws
         if (b.x < minBoundX) {
           b.x = minBoundX;
           b.vx = Math.abs(b.vx) * 0.5;
@@ -502,12 +645,17 @@ export function stepPhysics(
       }
     }
 
-    // 4. Friction & stop threshold
+    // 4. Friction & stop threshold (airborne balls only experience minimal air drag)
     for (const b of balls) {
       if (b.pocketed) continue;
       if (b.vx === 0 && b.vy === 0) continue;
 
-      // Apply viscous drag + Coulomb rolling friction
+      if ((b.z ?? 0) > 0) {
+        b.vx *= airDragFactor;
+        b.vy *= airDragFactor;
+        continue;
+      }
+
       b.vx *= dragFactor;
       b.vy *= dragFactor;
 
@@ -515,6 +663,7 @@ export function stepPhysics(
       if (speed <= stopSpeedThreshold || speed <= linearDecel) {
         b.vx = 0;
         b.vy = 0;
+        b.curveAccel = 0;
       } else {
         const nextSpeed = speed - linearDecel;
         const scale = nextSpeed / speed;
@@ -530,5 +679,6 @@ export function stepPhysics(
     newlyPocketedIds,
     allBallsStopped: !areAnyBallsMoving(balls),
     subStepsUsed: subSteps,
+    shockwavePoint,
   };
 }

@@ -7,24 +7,34 @@ import {
 } from '../config/gameConfig';
 import {
   areAnyBallsMoving,
+  computeShotModeParams,
   createEmptyShotTelemetry,
   createSeededRandom,
   stepPhysics,
   strikeCueBall,
+  type ShockwaveTriggerState,
 } from '../engine/physics';
 import {
   createStandardRack,
   findNearestValidSpot,
   getBallGroup,
 } from '../engine/rack';
-import { computeTrajectoryPreview } from '../engine/trajectory';
+import {
+  computeCurvePreview,
+  computeJumpPreview,
+  computeTrajectoryPreview,
+} from '../engine/trajectory';
 import {
   DEFAULT_PLAYER_NAMES,
   TRANSLATIONS,
   type Locale,
 } from '../i18n/translations';
 import { realtimeRoom } from '../network/realtimeRoom';
-import type { SerializedBallState } from '../network/types';
+import {
+  fromWireShotMode,
+  toWireShotMode,
+  type SerializedBallState,
+} from '../network/types';
 import { BilliardsInputController } from '../renderer/inputController';
 import {
   renderBilliardsScene,
@@ -41,9 +51,9 @@ import {
   computeShotExecutionParams,
   createInitialSkillState,
   disarmAllSkills,
-  getLawrenceMaxDeviationDeg,
   getOpponentGroup,
   onShotFiredSkillUpdate,
+  refreshLawrenceCooldown,
   toggleSkillArmed,
 } from '../skills/skillManager';
 import type {
@@ -56,6 +66,7 @@ import type {
   MatchState,
   PlayerId,
   PlayerSkillState,
+  ShotMode,
   ShotTelemetry,
   Vec2,
 } from '../types/game';
@@ -80,8 +91,8 @@ export interface GameHudSnapshot {
   eightBallOnTable: boolean;
   lastShotSpeed: number;
   lastSubSteps: number;
-  lastDeviationDeg: number | null;
   awaitingTurnSync: boolean;
+  shotMode: ShotMode;
 }
 
 interface BilliardsCanvasProps {
@@ -101,6 +112,12 @@ interface BilliardsCanvasProps {
   showPhysicsDebug: boolean;
   /** Ref populated with a callback to toggle the current player's skill */
   toggleSkillRef: MutableRefObject<(() => void) | null>;
+  /** Ref populated with a callback to reset shot mode back to Normal */
+  resetShotModeRef: MutableRefObject<(() => void) | null>;
+  /** Ref populated with a callback to toggle Jump Shot (W) */
+  toggleJumpRef: MutableRefObject<(() => void) | null>;
+  /** Ref populated with a callback to cycle Curve Shot (E): off -> left -> right -> off */
+  cycleCurveRef: MutableRefObject<(() => void) | null>;
   onHudUpdate: (snapshot: GameHudSnapshot) => void;
 }
 
@@ -182,6 +199,9 @@ export function BilliardsCanvas({
   onlineSession,
   showPhysicsDebug,
   toggleSkillRef,
+  resetShotModeRef,
+  toggleJumpRef,
+  cycleCurveRef,
   onHudUpdate,
 }: BilliardsCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -215,6 +235,10 @@ export function BilliardsCanvas({
   const hitstopUsedThisShotRef = useRef(false);
   /** True during a shot fired with Jebson's Trajectory Insight (0° cushion deviation) */
   const isJebsonPrecisionShotRef = useRef(false);
+  /** True during a shot fired with Lawrence's Power Smash (shockwave + dominant streak + own-ball CD refresh) */
+  const isLawrenceShotRef = useRef(false);
+  /** Mutable one-shot trigger state for Lawrence's first-contact radial shockwave */
+  const lawrenceShockwaveRef = useRef<ShockwaveTriggerState>({ armed: false });
   /** Opponent ball group bypassed by Yun's Ghost Cue during the active shot */
   const ghostPassGroupRef = useRef<'solid' | 'stripe' | null>(null);
   /** Whether Yun's Ghost Cue also bypasses the 8-ball during the active shot */
@@ -225,6 +249,7 @@ export function BilliardsCanvas({
   const awaitingTurnSyncRef = useRef(false);
   const lastAimBroadcastRef = useRef(0);
   const lastBihBroadcastRef = useRef(0);
+  const shotModeRef = useRef<ShotMode>('normal');
 
   const aimRef = useRef<AimState>({
     angle: 0,
@@ -238,7 +263,6 @@ export function BilliardsCanvas({
   const onHudUpdateRef = useRef(onHudUpdate);
   const lastShotSpeedRef = useRef(0);
   const lastSubStepsRef = useRef(0);
-  const lastDeviationDegRef = useRef<number | null>(null);
   const inputControllerRef = useRef<BilliardsInputController | null>(null);
 
   showPhysicsDebugRef.current = showPhysicsDebug;
@@ -266,8 +290,8 @@ export function BilliardsCanvas({
       eightBallOnTable: !balls.find((b) => b.id === 8)?.pocketed,
       lastShotSpeed: lastShotSpeedRef.current,
       lastSubSteps: lastSubStepsRef.current,
-      lastDeviationDeg: lastDeviationDegRef.current,
       awaitingTurnSync: awaitingTurnSyncRef.current,
+      shotMode: shotModeRef.current,
     });
   };
 
@@ -285,6 +309,9 @@ export function BilliardsCanvas({
     appliedDeviationDeg: number;
     cueBallPos?: Vec2;
     cushionSeed?: number;
+    shotMode?: ShotMode;
+    jumpVz?: number;
+    curveAccel?: number;
   }) => {
     const {
       shooterId,
@@ -292,9 +319,11 @@ export function BilliardsCanvas({
       power,
       powerMultiplier,
       skillTriggered,
-      appliedDeviationDeg,
       cueBallPos,
       cushionSeed,
+      shotMode = 'normal',
+      jumpVz,
+      curveAccel,
     } = params;
 
     const cueBall = ballsRef.current.find((b) => b.id === 0);
@@ -315,14 +344,17 @@ export function BilliardsCanvas({
       ballsRef.current,
       finalAngle,
       power,
-      powerMultiplier
+      powerMultiplier,
+      shotMode,
+      { jumpVz, curveAccel }
     );
 
     if (speed <= 0) return;
 
+    // Reset shotMode back to normal after firing so next shot defaults cleanly
+    shotModeRef.current = 'normal';
+
     lastShotSpeedRef.current = Math.round(speed);
-    lastDeviationDegRef.current =
-      skillTriggered === 'lawrence' ? appliedDeviationDeg : null;
 
     // Reset visible charge state cleanly
     aimRef.current = {
@@ -356,8 +388,10 @@ export function BilliardsCanvas({
       [shooterId]: onShotFiredSkillUpdate(armedSkillForUpdate),
     };
 
-    // Reset per-shot hitstop gate & mark Jebson / Yun active shot effects
+    // Reset per-shot hitstop gate & mark Lawrence / Jebson / Yun active shot effects
     hitstopUsedThisShotRef.current = false;
+    isLawrenceShotRef.current = skillTriggered === 'lawrence';
+    lawrenceShockwaveRef.current = { armed: skillTriggered === 'lawrence' };
     isJebsonPrecisionShotRef.current = skillTriggered === 'jebson';
     if (skillTriggered === 'yun') {
       const shooterGroup = matchRef.current.players[shooterId].group;
@@ -383,15 +417,14 @@ export function BilliardsCanvas({
       shakeAmplitudeRef.current = 2.6 * power;
     }
 
-    const sign = appliedDeviationDeg >= 0 ? '+' : '';
-    const signedDeg = `${sign}${appliedDeviationDeg.toFixed(1)}`;
     const b = TRANSLATIONS[localeRef.current].banners;
     matchRef.current = {
       ...matchRef.current,
       phase: 'shooting',
+      eventToast: null,
       bannerText:
         skillTriggered === 'lawrence'
-          ? b.lawrenceFired(Math.round(speed), signedDeg)
+          ? b.lawrenceFired(Math.round(speed))
           : skillTriggered === 'jebson'
             ? b.jebsonFired
             : skillTriggered === 'yun'
@@ -408,9 +441,25 @@ export function BilliardsCanvas({
     inputControllerRef.current?.setSensitivity(cueSensitivity);
   }, [cueSensitivity]);
 
-  // Expose skill toggle handler for HUD button & Q/E shortcut (locked to active turn owner online)
+  // Expose Q (skill), W (jump shot), E (curve shot cycle), and Esc (reset to normal) handlers
   useEffect(() => {
-    const handleToggle = () => {
+    const broadcastAimNow = () => {
+      if (!onlineRef.current) return;
+      const cur = matchRef.current.currentPlayer;
+      const wire = toWireShotMode(shotModeRef.current);
+      void realtimeRoom.broadcast('aim_update', {
+        playerId: cur,
+        angle: aimRef.current.angle,
+        power: aimRef.current.power,
+        pullDistance: aimRef.current.pullDistance,
+        isCharging: aimRef.current.isCharging,
+        skillArmed: skillsRef.current[cur].isArmed,
+        shotMode: wire.shotMode,
+        curveDirection: wire.curveDirection,
+      });
+    };
+
+    const handleToggleSkill = () => {
       if (matchRef.current.phase !== 'aiming') return;
       if (!isLocalTurn()) return;
 
@@ -423,37 +472,73 @@ export function BilliardsCanvas({
           [cur]: nextSkill,
         };
         soundEngine.playSkillToggle(nextSkill.characterId, nextSkill.isArmed);
-
-        // Immediately broadcast skill toggle to opponent
-        if (onlineRef.current) {
-          void realtimeRoom.broadcast('aim_update', {
-            playerId: cur,
-            angle: aimRef.current.angle,
-            power: aimRef.current.power,
-            pullDistance: aimRef.current.pullDistance,
-            isCharging: aimRef.current.isCharging,
-            skillArmed: nextSkill.isArmed,
-          });
-        }
+        broadcastAimNow();
         pushHudSnapshot();
       }
     };
 
-    toggleSkillRef.current = handleToggle;
+    const handleResetShotMode = () => {
+      if (matchRef.current.phase !== 'aiming') return;
+      if (!isLocalTurn()) return;
+      if (shotModeRef.current === 'normal') return;
+      shotModeRef.current = 'normal';
+      broadcastAimNow();
+      pushHudSnapshot();
+    };
+
+    const handleToggleJump = () => {
+      if (matchRef.current.phase !== 'aiming') return;
+      if (!isLocalTurn()) return;
+      shotModeRef.current = shotModeRef.current === 'jump' ? 'normal' : 'jump';
+      broadcastAimNow();
+      pushHudSnapshot();
+    };
+
+    const handleCycleCurve = () => {
+      if (matchRef.current.phase !== 'aiming') return;
+      if (!isLocalTurn()) return;
+      if (shotModeRef.current === 'curve_left') {
+        shotModeRef.current = 'curve_right';
+      } else if (shotModeRef.current === 'curve_right') {
+        shotModeRef.current = 'normal';
+      } else {
+        shotModeRef.current = 'curve_left';
+      }
+      broadcastAimNow();
+      pushHudSnapshot();
+    };
+
+    toggleSkillRef.current = handleToggleSkill;
+    resetShotModeRef.current = handleResetShotMode;
+    toggleJumpRef.current = handleToggleJump;
+    cycleCurveRef.current = handleCycleCurve;
 
     const handleKey = (e: KeyboardEvent) => {
       if (e.repeat) return;
-      if (e.key === 'q' || e.key === 'Q' || e.key === 'e' || e.key === 'E') {
-        handleToggle();
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+      if (e.key === 'q' || e.key === 'Q') {
+        handleToggleSkill();
+      } else if (e.key === 'w' || e.key === 'W') {
+        handleToggleJump();
+      } else if (e.key === 'e' || e.key === 'E') {
+        handleCycleCurve();
+      } else if (e.key === 'Escape' && !aimRef.current.isCharging) {
+        handleResetShotMode();
       }
     };
 
     window.addEventListener('keydown', handleKey);
     return () => {
       toggleSkillRef.current = null;
+      resetShotModeRef.current = null;
+      toggleJumpRef.current = null;
+      cycleCurveRef.current = null;
       window.removeEventListener('keydown', handleKey);
     };
-  }, [toggleSkillRef]);
+  }, [toggleSkillRef, resetShotModeRef, toggleJumpRef, cycleCurveRef]);
 
   // Subscribe to incoming Supabase Realtime Broadcast events during online play
   useEffect(() => {
@@ -477,6 +562,12 @@ export function BilliardsCanvas({
           ...skillsRef.current,
           [payload.playerId]: { ...prevSkill, isArmed: payload.skillArmed },
         };
+      }
+      if (payload.shotMode !== undefined) {
+        shotModeRef.current = fromWireShotMode(
+          payload.shotMode,
+          payload.curveDirection
+        );
       }
       pushHudSnapshot();
     });
@@ -527,6 +618,9 @@ export function BilliardsCanvas({
         appliedDeviationDeg: payload.appliedDeviationDeg,
         cueBallPos: payload.cueBallPos,
         cushionSeed: payload.cushionSeed,
+        shotMode: fromWireShotMode(payload.shotMode, payload.curveDirection),
+        jumpVz: payload.jumpVz,
+        curveAccel: payload.curveAccel,
       });
     });
 
@@ -550,8 +644,11 @@ export function BilliardsCanvas({
       const prevPhase = matchRef.current.phase;
       matchRef.current = payload.match;
       skillsRef.current = payload.skills;
+      isLawrenceShotRef.current = false;
+      lawrenceShockwaveRef.current = { armed: false };
       ghostPassGroupRef.current = null;
       ghostPassEightRef.current = false;
+      shotModeRef.current = 'normal';
       awaitingTurnSyncRef.current = false;
 
       if (payload.match.phase === 'game_over' && prevPhase !== 'game_over') {
@@ -608,15 +705,17 @@ export function BilliardsCanvas({
     shakeAmplitudeRef.current = 0;
     hitstopTimerRef.current = 0;
     hitstopUsedThisShotRef.current = false;
+    isLawrenceShotRef.current = false;
+    lawrenceShockwaveRef.current = { armed: false };
     isJebsonPrecisionShotRef.current = false;
     ghostPassGroupRef.current = null;
     ghostPassEightRef.current = false;
+    shotModeRef.current = 'normal';
     awaitingTurnSyncRef.current = false;
     shotRandRef.current = Math.random;
     telemetryRef.current = createEmptyShotTelemetry();
     lastShotSpeedRef.current = 0;
     lastSubStepsRef.current = 0;
-    lastDeviationDegRef.current = null;
     inputControllerRef.current?.resetCharge();
     pushHudSnapshot();
   }, [
@@ -723,6 +822,7 @@ export function BilliardsCanvas({
             if (forceSend || now - lastAimBroadcastRef.current >= AIM_THROTTLE_MS) {
               lastAimBroadcastRef.current = now;
               const cur = matchRef.current.currentPlayer;
+              const wire = toWireShotMode(shotModeRef.current);
               void realtimeRoom.broadcast('aim_update', {
                 playerId: cur,
                 angle: nextAim.angle,
@@ -730,6 +830,8 @@ export function BilliardsCanvas({
                 pullDistance: nextAim.pullDistance,
                 isCharging: nextAim.isCharging,
                 skillArmed: skillsRef.current[cur].isArmed,
+                shotMode: wire.shotMode,
+                curveDirection: wire.curveDirection,
               });
             }
           }
@@ -747,6 +849,9 @@ export function BilliardsCanvas({
           );
           const cueBall = ballsRef.current.find((b) => b.id === 0);
           const cushionSeed = (Math.random() * 0xffffffff) >>> 0;
+          const activeShotMode = shotModeRef.current;
+          const modeParams = computeShotModeParams(normalizedPower, activeShotMode);
+          const wire = toWireShotMode(activeShotMode);
 
           // Broadcast exact pre-computed shot parameters before local physics ticks
           if (onlineRef.current && cueBall) {
@@ -759,6 +864,10 @@ export function BilliardsCanvas({
               appliedDeviationDeg: execParams.appliedDeviationDeg,
               cueBallPos: { x: cueBall.x, y: cueBall.y },
               cushionSeed,
+              shotMode: wire.shotMode,
+              curveDirection: wire.curveDirection,
+              jumpVz: modeParams.jumpVz,
+              curveAccel: modeParams.curveAccel,
             });
           }
 
@@ -770,6 +879,9 @@ export function BilliardsCanvas({
             skillTriggered: execParams.triggeredSkill,
             appliedDeviationDeg: execParams.appliedDeviationDeg,
             cushionSeed,
+            shotMode: activeShotMode,
+            jumpVz: modeParams.jumpVz,
+            curveAccel: modeParams.curveAccel,
           });
         },
       },
@@ -850,6 +962,7 @@ export function BilliardsCanvas({
       let maxBallImpact = 0;
       let strongestImpactPoint: Vec2 | null = null;
       let maxCushionImpact = 0;
+      let shockwavePointThisFrame: Vec2 | null = null;
       const pocketedThisFrame: number[] = [];
 
       const activeCushionDeviation = isJebsonPrecisionShotRef.current
@@ -867,10 +980,14 @@ export function BilliardsCanvas({
           activeCushionDeviation,
           shotRandRef.current,
           activeGhostGroup,
-          activeGhostEight
+          activeGhostEight,
+          lawrenceShockwaveRef.current
         );
         if (stepRes.subStepsUsed > maxSubStepsThisFrame) {
           maxSubStepsThisFrame = stepRes.subStepsUsed;
+        }
+        if (stepRes.shockwavePoint) {
+          shockwavePointThisFrame = stepRes.shockwavePoint;
         }
         for (const bc of stepRes.ballCollisions) {
           if (bc.impactSpeed > maxBallImpact) {
@@ -885,6 +1002,30 @@ export function BilliardsCanvas({
           pocketedThisFrame.push(...stepRes.newlyPocketedIds);
         }
         accumulator -= fixedDt;
+      }
+
+      // Lawrence First-Contact Shockwave VFX + heavy impact feedback (fires identically on both online peers)
+      if (shockwavePointThisFrame) {
+        const swDur = GAME_CONFIG.skills.lawrence.shockwaveVisualDuration;
+        impactRingsRef.current.push({
+          x: shockwavePointThisFrame.x,
+          y: shockwavePointThisFrame.y,
+          life: swDur,
+          maxLife: swDur,
+          maxRadius: GAME_CONFIG.skills.lawrence.shockwaveRadius,
+          color: '#f97316',
+          isShockwave: true,
+        });
+        particlesRef.current.push(
+          ...spawnLawrenceBurst(shockwavePointThisFrame, aimRef.current.angle)
+        );
+        shakeDurationRef.current = 0.28;
+        shakeTimerRef.current = 0.28;
+        shakeAmplitudeRef.current = Math.max(
+          shakeAmplitudeRef.current,
+          GAME_CONFIG.skills.lawrence.screenShakeIntensity * 1.15
+        );
+        soundEngine.playBallCollision(2200);
       }
 
       if (maxBallImpact > 0) {
@@ -958,12 +1099,37 @@ export function BilliardsCanvas({
         }
       }
 
+      // Emit subtle curve spin trail wisps while cue ball is curving
+      if (matchRef.current.phase === 'shooting') {
+        const movingCue = ballsRef.current.find((b) => b.id === 0);
+        if (
+          movingCue &&
+          !movingCue.pocketed &&
+          Math.abs(movingCue.curveAccel ?? 0) > 40 &&
+          Math.random() < 0.65
+        ) {
+          particlesRef.current.push({
+            x: movingCue.x + (Math.random() - 0.5) * 8,
+            y: movingCue.y + (Math.random() - 0.5) * 8,
+            vx: -movingCue.vx * 0.05 + (Math.random() - 0.5) * 16,
+            vy: -movingCue.vy * 0.05 + (Math.random() - 0.5) * 16,
+            life: 0.22,
+            maxLife: 0.22,
+            radius: 2.2 + Math.random() * 2.0,
+            color: Math.random() < 0.5 ? '#f472b6' : '#fbcfe8',
+          });
+        }
+      }
+
       // Evaluate 8-Ball rules once all balls have stopped
       if (
         matchRef.current.phase === 'shooting' &&
         !areAnyBallsMoving(ballsRef.current)
       ) {
         const wasGhostShot = ghostPassGroupRef.current !== null;
+        const wasLawrenceShot = isLawrenceShotRef.current;
+        isLawrenceShotRef.current = false;
+        lawrenceShockwaveRef.current = { armed: false };
         ghostPassGroupRef.current = null;
         ghostPassEightRef.current = false;
 
@@ -1000,7 +1166,8 @@ export function BilliardsCanvas({
             matchRef.current,
             ballsRef.current,
             telemetryRef.current,
-            localeRef.current
+            localeRef.current,
+            { lawrenceSkillActive: wasLawrenceShot }
           );
 
           if (evaluation.shouldRespotEightBall) {
@@ -1028,7 +1195,31 @@ export function BilliardsCanvas({
           }
 
           skillsRef.current = disarmAllSkills(skillsRef.current);
-          matchRef.current = evaluation.nextState;
+          let nextMatchState = evaluation.nextState;
+
+          // Lawrence Own-Ball Cooldown Refresh: pocketing an own target ball cleanly resets cooldown to 0
+          if (
+            wasLawrenceShot &&
+            !evaluation.isFoul &&
+            evaluation.legallyPocketedOwnCount > 0 &&
+            nextMatchState.phase !== 'game_over'
+          ) {
+            const shooterId = nextMatchState.currentPlayer;
+            skillsRef.current = {
+              ...skillsRef.current,
+              [shooterId]: refreshLawrenceCooldown(skillsRef.current[shooterId]),
+            };
+            const b = TRANSLATIONS[localeRef.current].banners;
+            nextMatchState = {
+              ...nextMatchState,
+              bannerText: `${nextMatchState.bannerText} ${b.lawrenceCooldownRefreshed}`,
+              bannerTone: 'warning',
+              eventToast: 'cooldown_refresh',
+              eventToastId: Date.now(),
+            };
+          }
+
+          matchRef.current = nextMatchState;
 
           if (matchRef.current.phase === 'ball_in_hand') {
             const cue = ballsRef.current.find((b) => b.id === 0);
@@ -1095,8 +1286,49 @@ export function BilliardsCanvas({
       const isYunGhostVisual = Boolean(renderGhostGroup);
 
       const cueBall = ballsRef.current.find((b) => b.id === 0);
+      const currentShotMode = shotModeRef.current;
+      const previewPower = aimRef.current.isCharging
+        ? Math.max(0.18, aimRef.current.power)
+        : 0.6;
+      const previewPowerMult = isLawrenceArmed
+        ? GAME_CONFIG.skills.lawrence.powerMultiplier
+        : 1;
+
+      const jumpPreview =
+        showAimOverlay && cueBall && !cueBall.pocketed && currentShotMode === 'jump'
+          ? computeJumpPreview(
+              cueBall,
+              aimRef.current.angle,
+              aimRef.current.isCharging ? aimRef.current.power : 0.6,
+              previewPowerMult,
+              isJebsonArmed,
+              aimRef.current.isCharging
+            )
+          : null;
+
+      const curvePreview =
+        showAimOverlay &&
+        cueBall &&
+        !cueBall.pocketed &&
+        (currentShotMode === 'curve_left' || currentShotMode === 'curve_right')
+          ? computeCurvePreview(
+              cueBall,
+              aimRef.current.angle,
+              previewPower,
+              previewPowerMult,
+              currentShotMode,
+              ballsRef.current,
+              aimGhostGroup,
+              aimGhostEight,
+              isJebsonArmed
+            )
+          : null;
+
       const trajectory =
-        showAimOverlay && cueBall && !cueBall.pocketed
+        showAimOverlay &&
+        cueBall &&
+        !cueBall.pocketed &&
+        currentShotMode === 'normal'
           ? computeTrajectoryPreview(
               cueBall,
               aimRef.current.angle,
@@ -1116,16 +1348,12 @@ export function BilliardsCanvas({
         canShoot: showAimOverlay,
         trajectory,
         ballInHandPreview: ballInHandRef.current,
-        lawrenceCone: isLawrenceArmed
-          ? {
-              angleRad: aimRef.current.angle,
-              maxDeviationDeg: getLawrenceMaxDeviationDeg(),
-            }
-          : null,
         isJebsonInsight: isJebsonArmed,
         isYunGhost: isYunGhostVisual,
         ghostPassGroup: renderGhostGroup,
         ghostPassEight: renderGhostEight,
+        jumpPreview,
+        curvePreview,
         strikeFollowThrough: followThroughRef.current,
         particles: particlesRef.current,
         impactRings: impactRingsRef.current,

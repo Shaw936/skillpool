@@ -1,13 +1,41 @@
 import { GAME_CONFIG, TABLE_GEOMETRY } from '../config/gameConfig';
+import { computeShotSpeed } from './physics';
 import type {
   Ball,
   CushionSegment,
+  ShotMode,
   TableGeometry,
   TrajectoryPreview,
   TrajectoryPreviewOptions,
   TrajectorySegment,
   Vec2,
 } from '../types/game';
+
+export interface JumpPreview {
+  origin: Vec2;
+  /** Short directional stub endpoint for normal (non-Jebson) jump aiming */
+  shortEnd: Vec2;
+  /** Segment where cue ball height >= 2 * ballRadius (shown cleanly with Jebson Insight) */
+  clearanceStart: Vec2;
+  clearanceEnd: Vec2;
+  /** Predicted landing position on felt */
+  landing: Vec2;
+  /** True when current power is below minimum effective jump threshold */
+  isLowPower: boolean;
+  /** True when Jebson's Trajectory Insight unlocks full precision preview */
+  isJebsonEnhanced: boolean;
+}
+
+export interface CurvePreview {
+  points: Vec2[];
+  /** Truncated short curved trend points (~120px) for normal (non-Jebson) curve aiming */
+  shortPoints: Vec2[];
+  ghostBall: Vec2 | null;
+  /** Optional target ball initial path shown ONLY when Jebson Insight is active */
+  targetHint: TrajectorySegment | null;
+  direction: 'left' | 'right';
+  isJebsonEnhanced: boolean;
+}
 
 interface RayHit {
   t: number;
@@ -365,5 +393,218 @@ export function computeTrajectoryPreview(
     hitBallId,
     targetPath,
     cueDeflectionPath,
+  };
+}
+
+/**
+ * Computes the airborne clearance segment and predicted landing position for a Jump Shot (W).
+ */
+export function computeJumpPreview(
+  cueBall: Ball,
+  angleRad: number,
+  normalizedPower: number,
+  powerMultiplier = 1,
+  isJebsonEnhanced = false,
+  isCharging = false
+): JumpPreview {
+  const rawPower = Math.max(0, Math.min(1, normalizedPower));
+  const {
+    ballRadius,
+    jumpHorizontalScale,
+    jumpMinVz,
+    jumpMaxVz,
+    jumpGravity,
+    jumpMinEffectivePower,
+  } = GAME_CONFIG.physics;
+  const { playWidth, playHeight } = GAME_CONFIG.table;
+
+  const isLowPower = isCharging && rawPower > 0.01 && rawPower < jumpMinEffectivePower;
+  const p = Math.max(0.15, rawPower);
+  const hSpeed = computeShotSpeed(p, powerMultiplier) * jumpHorizontalScale;
+  const vz0 =
+    p < jumpMinEffectivePower
+      ? 145 + (p / jumpMinEffectivePower) * 105
+      : jumpMinVz + (jumpMaxVz - jumpMinVz) * p;
+  const totalTime = (2 * vz0) / jumpGravity;
+  const clearZ = ballRadius * 2;
+  const disc = vz0 * vz0 - 2 * jumpGravity * clearZ;
+
+  let tClearStart = totalTime * 0.25;
+  let tClearEnd = totalTime * 0.75;
+  if (disc > 0) {
+    const s = Math.sqrt(disc);
+    tClearStart = Math.max(0, (vz0 - s) / jumpGravity);
+    tClearEnd = Math.min(totalTime, (vz0 + s) / jumpGravity);
+  } else {
+    tClearStart = totalTime * 0.5;
+    tClearEnd = totalTime * 0.5;
+  }
+
+  const dx = Math.cos(angleRad);
+  const dy = Math.sin(angleRad);
+
+  const clampPt = (px: number, py: number): Vec2 => ({
+    x: Math.max(ballRadius, Math.min(playWidth - ballRadius, px)),
+    y: Math.max(ballRadius, Math.min(playHeight - ballRadius, py)),
+  });
+
+  const posAt = (t: number): Vec2 => {
+    const dist = hSpeed * t * (1 - 0.04 * t);
+    return clampPt(cueBall.x + dx * dist, cueBall.y + dy * dist);
+  };
+
+  return {
+    origin: { x: cueBall.x, y: cueBall.y },
+    shortEnd: clampPt(cueBall.x + dx * 96, cueBall.y + dy * 96),
+    clearanceStart: posAt(tClearStart),
+    clearanceEnd: posAt(tClearEnd),
+    landing: posAt(totalTime),
+    isLowPower,
+    isJebsonEnhanced,
+  };
+}
+
+/**
+ * Computes the curved cue-ball trajectory preview for a Curve / Massé Shot (E).
+ * Normal mode only displays `shortPoints` (a short directional bend trend);
+ * Jebson's Trajectory Insight unlocks the full `points`, `ghostBall`, and `targetHint`.
+ */
+export function computeCurvePreview(
+  cueBall: Ball,
+  angleRad: number,
+  normalizedPower: number,
+  powerMultiplier: number,
+  shotMode: Extract<ShotMode, 'curve_left' | 'curve_right'>,
+  balls: Ball[],
+  ghostPassGroup: 'solid' | 'stripe' | null = null,
+  ghostPassEight = false,
+  isJebsonEnhanced = false
+): CurvePreview {
+  const p = Math.max(0.18, Math.min(1, normalizedPower));
+  const {
+    ballRadius,
+    curveHorizontalScale,
+    curveMinAccel,
+    curveMaxAccel,
+    curveSpinDecay,
+    rollingFriction,
+    linearDrag,
+    stopSpeedThreshold,
+  } = GAME_CONFIG.physics;
+  const { playWidth, playHeight } = GAME_CONFIG.table;
+
+  const speed0 = computeShotSpeed(p, powerMultiplier) * curveHorizontalScale;
+  const sign = shotMode === 'curve_left' ? -1 : 1;
+  let x = cueBall.x;
+  let y = cueBall.y;
+  let vx = Math.cos(angleRad) * speed0;
+  let vy = Math.sin(angleRad) * speed0;
+  let curveAccel = sign * (curveMinAccel + (curveMaxAccel - curveMinAccel) * p);
+
+  const points: Vec2[] = [{ x, y }];
+  const shortPoints: Vec2[] = [{ x, y }];
+  let shortAccumLen = 0;
+  const shortMaxLen = 122;
+  let ghostBall: Vec2 | null = null;
+  let targetHint: TrajectorySegment | null = null;
+
+  const dt = 0.012;
+  const dragFactor = Math.exp(-linearDrag * dt);
+  const curveDecay = Math.exp(-curveSpinDecay * dt);
+  const minBallDistSq = (ballRadius * 2) ** 2;
+
+  for (let step = 0; step < 68; step++) {
+    const sp = Math.hypot(vx, vy);
+    if (sp <= stopSpeedThreshold) break;
+
+    if (Math.abs(curveAccel) >= 12) {
+      const ux = vx / sp;
+      const uy = vy / sp;
+      const dv = curveAccel * dt;
+      vx += -uy * dv;
+      vy += ux * dv;
+      curveAccel *= curveDecay;
+    }
+
+    const prevX = x;
+    const prevY = y;
+    x += vx * dt;
+    y += vy * dt;
+
+    // Friction
+    vx *= dragFactor;
+    vy *= dragFactor;
+    const nextSp = Math.hypot(vx, vy);
+    if (nextSp <= rollingFriction * dt) break;
+    const scale = (nextSp - rollingFriction * dt) / nextSp;
+    vx *= scale;
+    vy *= scale;
+
+    // Stop at rail cushions
+    if (
+      x <= ballRadius ||
+      x >= playWidth - ballRadius ||
+      y <= ballRadius ||
+      y >= playHeight - ballRadius
+    ) {
+      const cx = Math.max(ballRadius, Math.min(playWidth - ballRadius, x));
+      const cy = Math.max(ballRadius, Math.min(playHeight - ballRadius, y));
+      points.push({ x: cx, y: cy });
+      if (shortAccumLen < shortMaxLen) {
+        shortPoints.push({ x: cx, y: cy });
+      }
+      ghostBall = { x: cx, y: cy };
+      break;
+    }
+
+    // Stop at first solid object ball
+    let hitBall: Ball | null = null;
+    for (const b of balls) {
+      if (b.id === 0 || b.pocketed) continue;
+      if (
+        ghostPassGroup &&
+        (b.group === ghostPassGroup || (ghostPassEight && b.group === 'eight'))
+      ) {
+        continue;
+      }
+      const dx = x - b.x;
+      const dy = y - b.y;
+      if (dx * dx + dy * dy <= minBallDistSq) {
+        hitBall = b;
+        ghostBall = { x, y };
+        break;
+      }
+    }
+
+    points.push({ x, y });
+    if (shortAccumLen < shortMaxLen) {
+      shortAccumLen += Math.hypot(x - prevX, y - prevY);
+      shortPoints.push({ x, y });
+    }
+
+    if (hitBall) {
+      if (isJebsonEnhanced) {
+        const tdx = hitBall.x - x;
+        const tdy = hitBall.y - y;
+        const tLen = Math.hypot(tdx, tdy) || 1;
+        targetHint = {
+          from: { x: hitBall.x, y: hitBall.y },
+          to: {
+            x: hitBall.x + (tdx / tLen) * 180,
+            y: hitBall.y + (tdy / tLen) * 180,
+          },
+        };
+      }
+      break;
+    }
+  }
+
+  return {
+    points,
+    shortPoints,
+    ghostBall,
+    targetHint,
+    direction: shotMode === 'curve_left' ? 'left' : 'right',
+    isJebsonEnhanced,
   };
 }

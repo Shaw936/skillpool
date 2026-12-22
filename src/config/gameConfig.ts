@@ -73,6 +73,19 @@ export const GAME_CONFIG = {
     maxPullDistance: 170,
     /** Spacebar hold-to-charge rate (normalized power per second; clamps at 1.0) */
     spaceChargeRate: 0.62,
+    /** Jump shot (W) physics parameters */
+    jumpHorizontalScale: 0.84,
+    jumpMinVz: 290,
+    jumpMaxVz: 610,
+    jumpGravity: 1650,
+    jumpBounceRestitution: 0.28,
+    /** Minimum normalized charge power required to clear a full blocking ball */
+    jumpMinEffectivePower: 0.32,
+    /** Curve / Massé shot (E) physics parameters */
+    curveHorizontalScale: 0.88,
+    curveMinAccel: 420,
+    curveMaxAccel: 920,
+    curveSpinDecay: 1.55,
   },
 
   aim: {
@@ -97,16 +110,20 @@ export const GAME_CONFIG = {
       id: 'lawrence' as const,
       name: 'Lawrence',
       title: '力量型 · 狂暴重击',
-      /** +50% shot velocity cap */
+      /** +50% shot velocity cap (zero angular drift) */
       powerMultiplier: 1.5,
-      /** Fixed maximum angular deviation (degrees, uniform in [-deg, +deg]) */
-      fixedDeviationDeg: 1.0,
-      /** Cooldown in own shots after activation */
-      cooldownShots: 1,
+      /** Cooldown in own shots after activation (resets to 0 if own ball legally pocketed) */
+      cooldownShots: 2,
       /** Ready at match start */
       initialCooldown: 0,
-      /** Screen shake amplitude on release (px) */
-      screenShakeIntensity: 7,
+      /** First-contact shockwave blast radius (~3.85x ball diameter) */
+      shockwaveRadius: 108,
+      /** Peak radial velocity impulse at blast center (px/s, deterministic distance falloff) */
+      shockwaveMaxImpulse: 380,
+      /** Shockwave ripple visual animation duration (seconds) */
+      shockwaveVisualDuration: 0.36,
+      /** Screen shake amplitude on release / shockwave (px) */
+      screenShakeIntensity: 7.5,
     },
     jebson: {
       id: 'jebson' as const,

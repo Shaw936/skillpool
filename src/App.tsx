@@ -51,7 +51,6 @@ import {
   canActivateSkill,
   createInitialSkillState,
   formatCharacterName,
-  getLawrenceMaxDeviationDeg,
 } from './skills/skillManager';
 import type {
   AssignedGroup,
@@ -300,7 +299,7 @@ function PlayerHudCard({
               <div className="text-slate-400">
                 {skill.cooldownRemaining === 0 ? (
                   <span className="text-emerald-300">
-                    {th.lawrenceReady(getLawrenceMaxDeviationDeg().toFixed(1))}
+                    {th.lawrenceReady}
                   </span>
                 ) : (
                   <span className="text-amber-300">
@@ -444,6 +443,9 @@ export default function App() {
   });
 
   const toggleSkillRef = useRef<(() => void) | null>(null);
+  const resetShotModeRef = useRef<(() => void) | null>(null);
+  const toggleJumpRef = useRef<(() => void) | null>(null);
+  const cycleCurveRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     document.title = TRANSLATIONS[locale].documentTitle;
@@ -575,9 +577,25 @@ export default function App() {
     eightBallOnTable: true,
     lastShotSpeed: 0,
     lastSubSteps: GAME_CONFIG.physics.minSubSteps,
-    lastDeviationDeg: null,
     awaitingTurnSync: false,
+    shotMode: 'normal',
   }));
+
+  const [activeToast, setActiveToast] = useState<'dominant_streak' | 'cooldown_refresh' | null>(null);
+
+  useEffect(() => {
+    const toast = hud.match.eventToast;
+    const toastId = hud.match.eventToastId;
+    if (!toast || !toastId) {
+      setActiveToast(null);
+      return;
+    }
+    setActiveToast(toast);
+    const timer = window.setTimeout(() => {
+      setActiveToast(null);
+    }, 2400);
+    return () => window.clearTimeout(timer);
+  }, [hud.match.eventToast, hud.match.eventToastId]);
 
   const handleHudUpdate = useCallback((snapshot: GameHudSnapshot) => {
     setHud(snapshot);
@@ -921,18 +939,35 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main 2D Pool Table Canvas */}
-      <BilliardsCanvas
-        matchVersion={matchVersion}
-        locale={locale}
-        cueSensitivity={cueSensitivity}
-        characters={characters}
-        playerNames={playerNames}
-        onlineSession={onlineSession}
-        showPhysicsDebug={false}
-        toggleSkillRef={toggleSkillRef}
-        onHudUpdate={handleHudUpdate}
-      />
+      {/* Main 2D Pool Table Canvas + Floating Skill Highlight Toast */}
+      <div className="relative w-full max-w-[1140px] mx-auto">
+        {activeToast && (
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 animate-bounce">
+            <div className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-gradient-to-r from-orange-600/95 via-amber-500/95 to-rose-600/95 text-slate-950 font-black text-sm tracking-wider shadow-[0_0_28px_rgba(249,115,22,0.75)] border border-amber-200/80">
+              <Flame className="w-4 h-4 fill-slate-950" />
+              <span>
+                {activeToast === 'cooldown_refresh'
+                  ? th.toastSmashRefreshed
+                  : th.toastDominantStreak}
+              </span>
+            </div>
+          </div>
+        )}
+        <BilliardsCanvas
+          matchVersion={matchVersion}
+          locale={locale}
+          cueSensitivity={cueSensitivity}
+          characters={characters}
+          playerNames={playerNames}
+          onlineSession={onlineSession}
+          showPhysicsDebug={false}
+          toggleSkillRef={toggleSkillRef}
+          resetShotModeRef={resetShotModeRef}
+          toggleJumpRef={toggleJumpRef}
+          cycleCurveRef={cycleCurveRef}
+          onHudUpdate={handleHudUpdate}
+        />
+      </div>
 
       {/* Bottom Power Gauge & Controls Bar */}
       <footer className="w-full max-w-[1140px] bg-slate-900/75 border border-white/10 backdrop-blur-md rounded-2xl px-5 py-3 flex flex-col gap-2 shadow-lg overflow-visible">
@@ -987,20 +1022,61 @@ export default function App() {
             </span>
           </div>
 
+          {/* Compact Shot Mode Switcher: Normal | Jump (W) | Curve (E) */}
+          <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-slate-950/80 border border-white/10">
+            <button
+              type="button"
+              disabled={match.phase !== 'aiming' || !isMyTurn}
+              onClick={() => resetShotModeRef.current?.()}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                hud.shotMode === 'normal'
+                  ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/50 cursor-pointer'
+                  : match.phase === 'aiming' && isMyTurn
+                    ? 'text-slate-400 hover:text-white cursor-pointer border border-transparent'
+                    : 'text-slate-600 cursor-not-allowed border border-transparent'
+              }`}
+            >
+              {th.shotNormalLabel}
+            </button>
+            <button
+              type="button"
+              disabled={match.phase !== 'aiming' || !isMyTurn}
+              onClick={() => toggleJumpRef.current?.()}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
+                hud.shotMode === 'jump'
+                  ? 'bg-amber-500/25 border-amber-400 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.35)] cursor-pointer'
+                  : match.phase === 'aiming' && isMyTurn
+                    ? 'border-transparent text-slate-300 hover:text-white cursor-pointer'
+                    : 'border-transparent text-slate-600 cursor-not-allowed'
+              }`}
+            >
+              {th.shotJumpLabel}
+            </button>
+            <button
+              type="button"
+              disabled={match.phase !== 'aiming' || !isMyTurn}
+              onClick={() => cycleCurveRef.current?.()}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
+                hud.shotMode === 'curve_left' || hud.shotMode === 'curve_right'
+                  ? 'bg-pink-500/25 border-pink-400 text-pink-200 shadow-[0_0_12px_rgba(244,114,182,0.35)] cursor-pointer'
+                  : match.phase === 'aiming' && isMyTurn
+                    ? 'border-transparent text-slate-300 hover:text-white cursor-pointer'
+                    : 'border-transparent text-slate-600 cursor-not-allowed'
+              }`}
+            >
+              {hud.shotMode === 'curve_left'
+                ? th.shotCurveLeft
+                : hud.shotMode === 'curve_right'
+                  ? th.shotCurveRight
+                  : th.shotCurveOff}
+            </button>
+          </div>
+
           <div className="flex items-center gap-4 text-xs text-slate-400 font-mono">
             <span>
               {th.lastShotSpeed}{' '}
               <strong className="text-slate-100">{hud.lastShotSpeed} px/s</strong>
             </span>
-            {hud.lastDeviationDeg !== null && (
-              <span className="text-orange-300">
-                {th.driftLabel}{' '}
-                <strong>
-                  {hud.lastDeviationDeg >= 0 ? '+' : ''}
-                  {hud.lastDeviationDeg.toFixed(1)}°
-                </strong>
-              </span>
-            )}
             {hud.isPrecisionMode && (
               <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30 font-sans font-semibold">
                 {th.fineAimBadge}
@@ -1017,15 +1093,37 @@ export default function App() {
                 ? match.phase === 'ball_in_hand'
                   ? to.waitingOpponentBallInHand
                   : to.waitingOpponentShot
-                : match.phase === 'ball_in_hand'
-                  ? th.footerBallInHand
-                  : match.phase === 'shooting'
-                    ? th.footerShooting
-                    : th.footerAiming}
+                : match.phase === 'aiming' &&
+                    hud.shotMode === 'jump' &&
+                    hud.isCharging &&
+                    hud.aimPower < GAME_CONFIG.physics.jumpMinEffectivePower
+                  ? (
+                      <span className="text-rose-300 font-semibold">
+                        {th.jumpLowPowerHint}
+                      </span>
+                    )
+                  : match.phase === 'aiming' &&
+                      hud.shotMode !== 'normal' &&
+                      activeSkill.characterId === 'jebson' &&
+                      activeSkill.isArmed
+                    ? (
+                        <span className="text-sky-300 font-semibold">
+                          {th.jebsonSynergyHint}
+                        </span>
+                      )
+                    : match.phase === 'ball_in_hand'
+                      ? th.footerBallInHand
+                      : match.phase === 'shooting'
+                        ? th.footerShooting
+                        : th.footerAiming}
           </span>
           <span>
             <kbd className="px-1 py-0.5 bg-slate-800 rounded text-slate-200">Q</kbd>{' '}
             {th.keySkill} ·{' '}
+            <kbd className="px-1 py-0.5 bg-slate-800 rounded text-slate-200">W</kbd>{' '}
+            {th.keyJump} ·{' '}
+            <kbd className="px-1 py-0.5 bg-slate-800 rounded text-slate-200">E</kbd>{' '}
+            {th.keyCurve} ·{' '}
             <kbd className="px-1 py-0.5 bg-slate-800 rounded text-slate-200">Shift</kbd>{' '}
             {th.keyFine} ·{' '}
             <kbd className="px-1 py-0.5 bg-slate-800 rounded text-slate-200">←/→</kbd>{' '}

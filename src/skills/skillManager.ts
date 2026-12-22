@@ -92,31 +92,19 @@ export function disarmSkill(skill: PlayerSkillState): PlayerSkillState {
 }
 
 /**
- * Returns Lawrence's fixed maximum angular deviation (degrees).
- */
-export function getLawrenceMaxDeviationDeg(): number {
-  return GAME_CONFIG.skills.lawrence.fixedDeviationDeg;
-}
-
-/**
  * Computes final shot parameters when a player releases a stroke.
- * Accepts an optional `randomValue` in [0, 1) for deterministic testing.
+ * Lawrence now fires with zero angular drift (+50% power + first-hit shockwave).
  */
 export function computeShotExecutionParams(
   skill: PlayerSkillState,
   baseAngleRad: number,
-  _normalizedPower: number,
-  randomValue = Math.random()
+  _normalizedPower: number
 ): ShotExecutionParams {
   if (skill.characterId === 'lawrence' && skill.isArmed) {
-    const maxDeg = getLawrenceMaxDeviationDeg();
-    // Uniform random in [-maxDeg, +maxDeg]
-    const signedDeg = (randomValue * 2 - 1) * maxDeg;
-    const offsetRad = (signedDeg * Math.PI) / 180;
     return {
-      angleRad: baseAngleRad + offsetRad,
+      angleRad: baseAngleRad,
       powerMultiplier: GAME_CONFIG.skills.lawrence.powerMultiplier,
-      appliedDeviationDeg: signedDeg,
+      appliedDeviationDeg: 0,
       triggeredSkill: 'lawrence',
     };
   }
@@ -144,6 +132,17 @@ export function computeShotExecutionParams(
     powerMultiplier: 1,
     appliedDeviationDeg: 0,
     triggeredSkill: null,
+  };
+}
+
+/**
+ * Immediately resets Lawrence's cooldown to 0 when his empowered shot legally pots an own ball.
+ */
+export function refreshLawrenceCooldown(skill: PlayerSkillState): PlayerSkillState {
+  if (skill.characterId !== 'lawrence') return skill;
+  return {
+    ...skill,
+    cooldownRemaining: 0,
   };
 }
 

@@ -20,12 +20,19 @@ import type {
 export interface ShotEvaluationResult {
   nextState: MatchState;
   shouldRespotEightBall: boolean;
-  /** True when turn switches to the other player (used by Stage 3 Jebson new-turn charge) */
+  /** True when turn switches to the other player */
   turnSwitched: boolean;
-  /** Number of legally pocketed balls belonging to the shooter (used by Stage 3 Jebson charge) */
+  /** Number of legally pocketed balls belonging to the shooter */
   legallyPocketedOwnCount: number;
   /** Whether the shot was a foul */
   isFoul: boolean;
+  /** True when Lawrence's Power Smash kept the turn by pocketing opponent non-8 ball(s) */
+  dominantStreakTriggered: boolean;
+}
+
+export interface EvaluateShotOptions {
+  /** True when the shot was fired with Lawrence's Power Smash active */
+  lawrenceSkillActive?: boolean;
 }
 
 export function getOpponent(player: PlayerId): PlayerId {
@@ -164,9 +171,11 @@ export function evaluateShot(
   state: MatchState,
   balls: Ball[],
   telemetry: ShotTelemetry,
-  locale: Locale = 'zh'
+  locale: Locale = 'zh',
+  options?: EvaluateShotOptions
 ): ShotEvaluationResult {
   const b = TRANSLATIONS[locale].banners;
+  const lawrenceSkillActive = Boolean(options?.lawrenceSkillActive);
   const shooterId = state.currentPlayer;
   const opponentId = getOpponent(shooterId);
   const shooter = state.players[shooterId];
@@ -249,11 +258,13 @@ export function evaluateShot(
           lastFoul: null,
           bannerText: b.breakEightRespot(shooter.name),
           bannerTone: 'success',
+          eventToast: null,
         },
         shouldRespotEightBall: true,
         turnSwitched: false,
         legallyPocketedOwnCount: breakPotted,
         isFoul: false,
+        dominantStreakTriggered: false,
       };
     }
 
@@ -273,11 +284,13 @@ export function evaluateShot(
           lastFoul: foulReason,
           bannerText: b.breakFoul(formatFoulReason(foulReason, locale), opponent.name),
           bannerTone: 'danger',
+          eventToast: null,
         },
         shouldRespotEightBall: eightPocketed,
         turnSwitched: true,
         legallyPocketedOwnCount: 0,
         isFoul: true,
+        dominantStreakTriggered: false,
       };
     }
 
@@ -295,11 +308,13 @@ export function evaluateShot(
           lastFoul: null,
           bannerText: b.breakPocketContinue(shooter.name, breakObjectCount),
           bannerTone: 'success',
+          eventToast: null,
         },
         shouldRespotEightBall: false,
         turnSwitched: false,
         legallyPocketedOwnCount: breakObjectCount,
         isFoul: false,
+        dominantStreakTriggered: false,
       };
     }
 
@@ -317,11 +332,13 @@ export function evaluateShot(
         lastFoul: null,
         bannerText: b.breakNoPocket(opponent.name),
         bannerTone: 'info',
+        eventToast: null,
       },
       shouldRespotEightBall: false,
       turnSwitched: true,
       legallyPocketedOwnCount: 0,
       isFoul: false,
+      dominantStreakTriggered: false,
     };
   }
 
@@ -340,11 +357,13 @@ export function evaluateShot(
           lastFoul: foulReason,
           bannerText: b.winnerBanner(opponent.name, reason),
           bannerTone: 'danger',
+          eventToast: null,
         },
         shouldRespotEightBall: false,
         turnSwitched: false,
         legallyPocketedOwnCount: 0,
         isFoul: true,
+        dominantStreakTriggered: false,
       };
     }
 
@@ -365,11 +384,13 @@ export function evaluateShot(
           lastFoul: foulReason,
           bannerText: b.winnerBanner(opponent.name, reason),
           bannerTone: 'danger',
+          eventToast: null,
         },
         shouldRespotEightBall: false,
         turnSwitched: false,
         legallyPocketedOwnCount: 0,
         isFoul: true,
+        dominantStreakTriggered: false,
       };
     }
 
@@ -385,11 +406,13 @@ export function evaluateShot(
         lastFoul: null,
         bannerText: b.congratsWinner(shooter.name),
         bannerTone: 'success',
+        eventToast: null,
       },
       shouldRespotEightBall: false,
       turnSwitched: false,
       legallyPocketedOwnCount: 1,
       isFoul: false,
+      dominantStreakTriggered: false,
     };
   }
 
@@ -412,11 +435,13 @@ export function evaluateShot(
           opponent.name
         ),
         bannerTone: 'danger',
+        eventToast: null,
       },
       shouldRespotEightBall: false,
       turnSwitched: true,
       legallyPocketedOwnCount: 0,
       isFoul: true,
+      dominantStreakTriggered: false,
     };
   }
 
@@ -458,11 +483,13 @@ export function evaluateShot(
               ? b.openLockCleared(shooter.name, lockedLabel)
               : b.openLockContinue(shooter.name, lockedLabel),
           bannerTone: 'success',
+          eventToast: null,
         },
         shouldRespotEightBall: false,
         turnSwitched: false,
         legallyPocketedOwnCount: ownCount,
         isFoul: false,
+        dominantStreakTriggered: false,
       };
     }
 
@@ -478,11 +505,13 @@ export function evaluateShot(
         lastFoul: null,
         bannerText: b.openNoPocket(opponent.name),
         bannerTone: 'info',
+        eventToast: null,
       },
       shouldRespotEightBall: false,
       turnSwitched: true,
       legallyPocketedOwnCount: 0,
       isFoul: false,
+      dominantStreakTriggered: false,
     };
   }
 
@@ -501,11 +530,42 @@ export function evaluateShot(
           ? b.assignedCleared(shooter.name, formatGroupName(shooter.group, locale))
           : b.assignedStreak(shooter.name, ownPocketedThisShot),
         bannerTone: 'success',
+        eventToast: null,
       },
       shouldRespotEightBall: false,
       turnSwitched: false,
       legallyPocketedOwnCount: ownPocketedThisShot,
       isFoul: false,
+      dominantStreakTriggered: false,
+    };
+  }
+
+  // Lawrence Dominant Streak: on a clean Power Smash shot, pocketing opponent non-8 ball(s) still keeps the turn!
+  const opponentPocketedThisShot =
+    shooter.group === 'solid'
+      ? pocketedStripes.length
+      : shooter.group === 'stripe'
+        ? pocketedSolids.length
+        : 0;
+  if (lawrenceSkillActive && opponentPocketedThisShot > 0) {
+    nextPlayers[shooterId].streakCount += opponentPocketedThisShot;
+    return {
+      nextState: {
+        ...state,
+        phase: 'aiming',
+        currentPlayer: shooterId,
+        players: nextPlayers,
+        lastFoul: null,
+        bannerText: b.lawrenceDominantStreak(shooter.name, opponentPocketedThisShot),
+        bannerTone: 'warning',
+        eventToast: 'dominant_streak',
+        eventToastId: Date.now(),
+      },
+      shouldRespotEightBall: false,
+      turnSwitched: false,
+      legallyPocketedOwnCount: 0,
+      isFoul: false,
+      dominantStreakTriggered: true,
     };
   }
 
@@ -531,10 +591,12 @@ export function evaluateShot(
             formatGroupName(nextPlayers[opponentId].group, locale)
           ),
       bannerTone: 'info',
+      eventToast: null,
     },
     shouldRespotEightBall: false,
     turnSwitched: true,
     legallyPocketedOwnCount: 0,
     isFoul: false,
+    dominantStreakTriggered: false,
   };
 }

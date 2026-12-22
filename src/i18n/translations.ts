@@ -60,7 +60,9 @@ export interface Translations {
     pocketEightToWin: string;
     ballTooltip: (id: number) => string;
     lawrenceSkillHeader: string;
-    lawrenceReady: (deg: string) => string;
+    lawrenceReady: string;
+    toastDominantStreak: string;
+    toastSmashRefreshed: string;
     jebsonSkillHeader: string;
     jebsonReady: (cd: number) => string;
     yunSkillHeader: string;
@@ -88,10 +90,19 @@ export interface Translations {
     footerShooting: string;
     footerAiming: string;
     keySkill: string;
+    keyJump: string;
+    keyCurve: string;
     keyFine: string;
     keyAngle: string;
     keyCancel: string;
     rightClick: string;
+    shotNormalLabel: string;
+    shotJumpLabel: string;
+    shotCurveOff: string;
+    shotCurveLeft: string;
+    shotCurveRight: string;
+    jumpLowPowerHint: string;
+    jebsonSynergyHint: string;
   };
   modal: {
     overline: string;
@@ -179,7 +190,9 @@ export interface Translations {
   banners: {
     initialBreak: (p1Name: string) => string;
     cueBallPlaced: (name: string) => string;
-    lawrenceFired: (speed: number, signedDeg: string) => string;
+    lawrenceFired: (speed: number) => string;
+    lawrenceDominantStreak: (name: string, count: number) => string;
+    lawrenceCooldownRefreshed: string;
     jebsonFired: string;
     yunFired: string;
     breakEightRespot: (name: string) => string;
@@ -218,18 +231,19 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       controlsFine: 'Shift 微调 · 右键 / Esc 取消',
       startMatch: (p1Char, p2Char) => `开始双人对战（${p1Char} VS ${p2Char}）`,
       lawrence: {
-        roleTag: '力量型 · 暴力开球与强攻',
+        roleTag: '力量型 · 震撼冲击波与霸道连杆',
         skillName: '狂暴重击',
-        summary: '以压倒性的击球爆发力强行拆散球堆或暴力长台进袋。',
+        summary: '零偏差精准重击，首撞释放冲击波震散球堆，进任意彩球连杆、进己方球刷新冷却。',
         bullets: [
-          `本次出杆力度提升 +50%（最高速度 ×${GAME_CONFIG.skills.lawrence.powerMultiplier}）`,
-          `固定随机偏转角 ±${GAME_CONFIG.skills.lawrence.fixedDeviationDeg.toFixed(1)}°（不随蓄力扩大）`,
-          `开局就绪，使用后冷却 ${GAME_CONFIG.skills.lawrence.cooldownShots} 次己方正常出杆`,
+          `出杆力度 +50%（最高速度 ×${GAME_CONFIG.skills.lawrence.powerMultiplier}），零随机偏移，保持精准击球`,
+          '首撞目标球时释放「震撼冲击波」，将周围贴球与死球强行震散',
+          '霸道连杆：未犯规前提下打进己方或对方任意非黑八球均可继续连杆',
+          `冷却 ${GAME_CONFIG.skills.lawrence.cooldownShots} 次己方出杆；打进己方目标球立即刷新冷却（仅进对方球连杆但不刷新）`,
         ],
         stats: [
-          { label: '爆发力度', value: 98 },
-          { label: '控球精度', value: 65 },
-          { label: '战术推演', value: 55 },
+          { label: '爆发力度', value: 99 },
+          { label: '控球精度', value: 84 },
+          { label: '战术推演', value: 72 },
         ],
       },
       jebson: {
@@ -279,8 +293,10 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       openTableHint: '开放球台（合法进袋后自动锁定花色）',
       pocketEightToWin: '击进 8 号黑八即获胜',
       ballTooltip: (id) => `${id}号球`,
-      lawrenceSkillHeader: '狂暴重击 (+50%力度)',
-      lawrenceReady: (deg) => `就绪 · 固定偏移 ±${deg}°`,
+      lawrenceSkillHeader: '狂暴重击 (+50% · 冲击波)',
+      lawrenceReady: '就绪 · 冲击波 + 霸道连杆',
+      toastDominantStreak: '狂暴连杆！',
+      toastSmashRefreshed: '重击刷新！',
       jebsonSkillHeader: '轨迹洞察 (多段零偏差)',
       jebsonReady: (cd) => `就绪 · 冷却 ${cd} 回合`,
       yunSkillHeader: '幽灵母球 (穿透对手球)',
@@ -308,10 +324,19 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       footerShooting: '球体运动中，等待全部球静止后判定回合结果…',
       footerAiming: '操作：鼠标瞄准 · 按住左键拖拽或按住 Space 蓄力（蓄满停在 100%）· 按 Q 开关专属技能',
       keySkill: '技能',
+      keyJump: '跳球',
+      keyCurve: '弧线',
       keyFine: '微调',
       keyAngle: '角度',
       keyCancel: '取消',
       rightClick: '右键/',
+      shotNormalLabel: '普通',
+      shotJumpLabel: '跳球 (W)',
+      shotCurveOff: '弧线 (E)',
+      shotCurveLeft: '左弧 ↺ (E)',
+      shotCurveRight: '右弧 ↻ (E)',
+      jumpLowPowerHint: '力度不足（蓄力 ≥32% 才能有效越过障碍球）',
+      jebsonSynergyHint: '轨迹洞察联动：已解锁完整跳球/弧线精准轨迹',
     },
     modal: {
       overline: '本局结束 · MATCH RESULT',
@@ -405,8 +430,11 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
     banners: {
       initialBreak: (p1) => `${p1} 开球！按住左键向后拖拽或按住 Space 蓄力击球。`,
       cueBallPlaced: (name) => `${name} 已放置自由球，瞄准后蓄力出杆！`,
-      lawrenceFired: (speed, signedDeg) =>
-        `Lawrence 发动【狂暴重击】！力度 +50%（${speed} px/s，偏移 ${signedDeg}°）`,
+      lawrenceFired: (speed) =>
+        `Lawrence 发动【狂暴重击】！力度 +50%（${speed} px/s），首撞将释放震撼冲击波！`,
+      lawrenceDominantStreak: (name, count) =>
+        `狂暴连杆！${name} 通过【狂暴重击】击进 ${count} 颗对手彩球且无犯规，保留出杆权继续进攻！`,
+      lawrenceCooldownRefreshed: '重击刷新！【狂暴重击】冷却已立即归零！',
       jebsonFired: 'Jebson 发动【轨迹洞察】！本杆碰库零偏差精准出杆！',
       yunFired: 'Yun 发动【幽灵母球】！白球进入幻影状态，直接穿透对手球！',
       breakEightRespot: (name) =>
@@ -458,18 +486,19 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       controlsFine: 'Shift Fine Aim · Right-Click / Esc Cancel',
       startMatch: (p1Char, p2Char) => `Start Match (${p1Char} VS ${p2Char})`,
       lawrence: {
-        roleTag: 'Power · Heavy Break & Smash',
+        roleTag: 'Power · Shockwave & Dominant Streak',
         skillName: 'Power Smash',
-        summary: 'Unleash overwhelming break force to shatter clusters or power through long shots.',
+        summary: 'Pinpoint +50% power strike that detonates a cluster-scattering shockwave and keeps streaking on any non-8 pot.',
         bullets: [
-          `Boosts shot power by +50% (max cue speed ×${GAME_CONFIG.skills.lawrence.powerMultiplier})`,
-          `Fixed random shot drift of ±${GAME_CONFIG.skills.lawrence.fixedDeviationDeg.toFixed(1)}° (does not widen with power)`,
-          `Ready at start · ${GAME_CONFIG.skills.lawrence.cooldownShots}-shot cooldown after use`,
+          `+50% shot power (max cue speed ×${GAME_CONFIG.skills.lawrence.powerMultiplier}) with zero random aim drift`,
+          'Detonates a First-Contact Shockwave on the first ball hit, scattering tight nearby clusters',
+          'Dominant Streak: on a clean shot, pocketing ANY non-8 ball (own or opponent’s) keeps your turn',
+          `Base ${GAME_CONFIG.skills.lawrence.cooldownShots}-shot cooldown; pocketing your own target ball immediately refreshes cooldown`,
         ],
         stats: [
-          { label: 'Power', value: 98 },
-          { label: 'Accuracy', value: 65 },
-          { label: 'Tactics', value: 55 },
+          { label: 'Power', value: 99 },
+          { label: 'Accuracy', value: 84 },
+          { label: 'Tactics', value: 72 },
         ],
       },
       jebson: {
@@ -519,8 +548,10 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       openTableHint: 'Open table (first legal pot assigns Solids / Stripes)',
       pocketEightToWin: 'Legally pocket the 8-ball to win',
       ballTooltip: (id) => `Ball #${id}`,
-      lawrenceSkillHeader: 'Power Smash (+50% Power)',
-      lawrenceReady: (deg) => `Ready · Fixed ±${deg}° Drift`,
+      lawrenceSkillHeader: 'Power Smash (+50% · Shockwave)',
+      lawrenceReady: 'Ready · Shockwave & Streak',
+      toastDominantStreak: 'DOMINANT STREAK!',
+      toastSmashRefreshed: 'SMASH REFRESHED!',
       jebsonSkillHeader: 'Trajectory Insight (0° Drift)',
       jebsonReady: (cd) => `Ready · ${cd}-Shot Cooldown`,
       yunSkillHeader: 'Ghost Cue (Phase Opponent)',
@@ -548,10 +579,19 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       footerShooting: 'Balls in motion — resolving turn once all balls come to rest…',
       footerAiming: 'Aim with mouse · Drag back or hold Space to charge (stops at 100%) · Press Q for skill',
       keySkill: 'Skill',
+      keyJump: 'Jump',
+      keyCurve: 'Curve',
       keyFine: 'Fine Aim',
       keyAngle: 'Nudge',
       keyCancel: 'Cancel',
       rightClick: 'R-Click/',
+      shotNormalLabel: 'Normal',
+      shotJumpLabel: 'Jump (W)',
+      shotCurveOff: 'Curve (E)',
+      shotCurveLeft: 'Curve L ↺ (E)',
+      shotCurveRight: 'Curve R ↻ (E)',
+      jumpLowPowerHint: 'Power too low (≥32% required to clear blocking balls)',
+      jebsonSynergyHint: 'Insight Synergy: Full Jump/Curve trajectory unlocked',
     },
     modal: {
       overline: 'MATCH RESULT',
@@ -645,8 +685,11 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
     banners: {
       initialBreak: (p1) => `${p1} to break! Drag back with left-click or hold Space to shoot.`,
       cueBallPlaced: (name) => `${name} placed the cue ball — aim and shoot!`,
-      lawrenceFired: (speed, signedDeg) =>
-        `Lawrence unleashed [Power Smash]! +50% speed (${speed} px/s, drift ${signedDeg}°)`,
+      lawrenceFired: (speed) =>
+        `Lawrence unleashed [Power Smash]! +50% speed (${speed} px/s) — First-Contact Shockwave armed!`,
+      lawrenceDominantStreak: (name, count) =>
+        `Dominant Streak! ${name} pocketed ${count} opponent ball${count > 1 ? 's' : ''} cleanly with Power Smash and keeps the turn!`,
+      lawrenceCooldownRefreshed: 'Smash Refreshed! Power Smash cooldown reset to 0!',
       jebsonFired: 'Jebson activated [Trajectory Insight]! Zero cushion drift on this shot.',
       yunFired: 'Yun activated [Ghost Cue]! Cue ball phases straight through opponent balls.',
       breakEightRespot: (name) =>

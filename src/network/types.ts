@@ -3,6 +3,7 @@ import type {
   MatchState,
   PlayerId,
   PlayerSkillState,
+  ShotMode,
   Vec2,
 } from '../types/game';
 
@@ -45,6 +46,30 @@ export interface SerializedBallState {
   pocketed: boolean;
 }
 
+export type WireShotMode = 'normal' | 'jump' | 'curve';
+export type CurveDirection = 'left' | 'right';
+
+export function toWireShotMode(mode: ShotMode): {
+  shotMode: WireShotMode;
+  curveDirection?: CurveDirection;
+} {
+  if (mode === 'jump') return { shotMode: 'jump' };
+  if (mode === 'curve_left') return { shotMode: 'curve', curveDirection: 'left' };
+  if (mode === 'curve_right') return { shotMode: 'curve', curveDirection: 'right' };
+  return { shotMode: 'normal' };
+}
+
+export function fromWireShotMode(
+  shotMode?: WireShotMode,
+  curveDirection?: CurveDirection
+): ShotMode {
+  if (shotMode === 'jump') return 'jump';
+  if (shotMode === 'curve') {
+    return curveDirection === 'right' ? 'curve_right' : 'curve_left';
+  }
+  return 'normal';
+}
+
 /**
  * Typed Supabase Realtime Broadcast events shared between Stage 1 (Lobby)
  * and Stage 2 (In-Match deterministic sync).
@@ -65,6 +90,8 @@ export interface RealtimeBroadcastMap {
     pullDistance: number;
     isCharging: boolean;
     skillArmed: boolean;
+    shotMode?: WireShotMode;
+    curveDirection?: CurveDirection;
   };
   ball_in_hand_update: {
     playerId: PlayerId;
@@ -83,6 +110,12 @@ export interface RealtimeBroadcastMap {
     cueBallPos: Vec2;
     /** Deterministic PRNG seed so normal ±5° cushion rebounds match in real time on both clients */
     cushionSeed: number;
+    /** Special shot technique synced across peers */
+    shotMode?: WireShotMode;
+    curveDirection?: CurveDirection;
+    /** Explicit jump vertical velocity / curve lateral acceleration for bit-identical sync */
+    jumpVz?: number;
+    curveAccel?: number;
   };
   turn_settled: {
     balls: SerializedBallState[];
