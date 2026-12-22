@@ -491,10 +491,19 @@ export default function App() {
       setMatchVersion((v) => v + 1);
     });
 
+    const unsubReturnRoom = realtimeRoom.onBroadcast('return_to_room', () => {
+      void realtimeRoom.updateMyProfile({ ready: false });
+      setOnlineSession(null);
+      setRematchReady({ 1: false, 2: false });
+      setMode('online');
+      setScreen('select');
+    });
+
     return () => {
       unsubSnap();
       unsubRematch();
       unsubMatchStart();
+      unsubReturnRoom();
     };
   }, [onlineSession?.roomCode, screen]);
 
@@ -609,6 +618,19 @@ export default function App() {
       playerId: myId,
       ready: true,
     });
+  };
+
+  const handleReturnToOnlineRoom = async () => {
+    if (onlineSession) {
+      await realtimeRoom.broadcast('return_to_room', {
+        requestedBy: onlineSession.myPlayerId,
+      });
+    }
+    await realtimeRoom.updateMyProfile({ ready: false });
+    setOnlineSession(null);
+    setRematchReady({ 1: false, 2: false });
+    setMode('online');
+    setScreen('select');
   };
 
   const handleLeaveOnlineMatch = async () => {
@@ -1114,11 +1136,11 @@ export default function App() {
                 <>
                   <button
                     type="button"
-                    onClick={handleLeaveOnlineMatch}
+                    onClick={handleReturnToOnlineRoom}
                     className="flex-1 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm transition cursor-pointer flex items-center justify-center gap-1.5 border border-white/10"
                   >
-                    <LogOut className="w-4 h-4" />
-                    {to.backToLobby}
+                    <ArrowLeft className="w-4 h-4" />
+                    {to.returnToRoom}
                   </button>
                   <button
                     type="button"

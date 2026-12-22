@@ -93,4 +93,7 @@ export interface RealtimeBroadcastMap {
     playerId: PlayerId;
     ready: boolean;
   };
+  return_to_room: {
+    requestedBy: PlayerId;
+  };
 }

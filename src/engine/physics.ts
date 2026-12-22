@@ -317,7 +317,8 @@ export function stepPhysics(
   geometry: TableGeometry = TABLE_GEOMETRY,
   cushionDeviationDeg = 0,
   randFn: () => number = Math.random,
-  ghostPassGroup: 'solid' | 'stripe' | null = null
+  ghostPassGroup: 'solid' | 'stripe' | null = null,
+  ghostPassEight = false
 ): PhysicsStepEvents {
   const {
     ballRadius,
@@ -425,13 +426,16 @@ export function stepPhysics(
           const b = balls[j];
           if (b.pocketed) continue;
 
-          // Yun's Ghost Cue skill: cue ball phases straight through opponent's group balls
-          if (
-            ghostPassGroup &&
-            ((a.id === 0 && b.group === ghostPassGroup) ||
-              (b.id === 0 && a.group === ghostPassGroup))
-          ) {
-            continue;
+          // Yun's Ghost Cue skill: cue ball phases straight through opponent's group balls (and 8-ball before clearing)
+          if (ghostPassGroup) {
+            const isCueGhostPair =
+              (a.id === 0 &&
+                (b.group === ghostPassGroup || (ghostPassEight && b.group === 'eight'))) ||
+              (b.id === 0 &&
+                (a.group === ghostPassGroup || (ghostPassEight && a.group === 'eight')));
+            if (isCueGhostPair) {
+              continue;
+            }
           }
 
           const col = resolveBallBall(a, b, ballRadius, subDt);

@@ -100,9 +100,9 @@ export const GAME_CONFIG = {
       /** +50% shot velocity cap */
       powerMultiplier: 1.5,
       /** Fixed maximum angular deviation (degrees, uniform in [-deg, +deg]) */
-      fixedDeviationDeg: 1.5,
+      fixedDeviationDeg: 1.0,
       /** Cooldown in own shots after activation */
-      cooldownShots: 2,
+      cooldownShots: 1,
       /** Ready at match start */
       initialCooldown: 0,
       /** Screen shake amplitude on release (px) */
@@ -113,7 +113,7 @@ export const GAME_CONFIG = {
       name: 'Jebson',
       title: '策略型 · 轨迹洞察',
       /** Cooldown in own shots/turns after activation */
-      cooldownShots: 3,
+      cooldownShots: 4,
       /** Ready at match start */
       initialCooldown: 0,
       /** Cue ball cushion bounces shown */

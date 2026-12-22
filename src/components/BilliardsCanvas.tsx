@@ -217,6 +217,8 @@ export function BilliardsCanvas({
   const isJebsonPrecisionShotRef = useRef(false);
   /** Opponent ball group bypassed by Yun's Ghost Cue during the active shot */
   const ghostPassGroupRef = useRef<'solid' | 'stripe' | null>(null);
+  /** Whether Yun's Ghost Cue also bypasses the 8-ball during the active shot */
+  const ghostPassEightRef = useRef(false);
   /** Deterministic PRNG for normal ±5° cushion rebounds during online shots */
   const shotRandRef = useRef<() => number>(Math.random);
   /** True when spectator's local balls stopped before authoritative turn_settled arrived */
@@ -357,10 +359,15 @@ export function BilliardsCanvas({
     // Reset per-shot hitstop gate & mark Jebson / Yun active shot effects
     hitstopUsedThisShotRef.current = false;
     isJebsonPrecisionShotRef.current = skillTriggered === 'jebson';
-    ghostPassGroupRef.current =
-      skillTriggered === 'yun'
-        ? getOpponentGroup(matchRef.current.players[shooterId].group)
-        : null;
+    if (skillTriggered === 'yun') {
+      const shooterGroup = matchRef.current.players[shooterId].group;
+      ghostPassGroupRef.current = getOpponentGroup(shooterGroup);
+      ghostPassEightRef.current =
+        getRemainingBallsForGroup(ballsRef.current, shooterGroup).length > 0;
+    } else {
+      ghostPassGroupRef.current = null;
+      ghostPassEightRef.current = false;
+    }
 
     // Lawrence VFX: burst sparks + heavy screen shake on strike
     if (skillTriggered === 'lawrence' && strikeOrigin) {
@@ -544,6 +551,7 @@ export function BilliardsCanvas({
       matchRef.current = payload.match;
       skillsRef.current = payload.skills;
       ghostPassGroupRef.current = null;
+      ghostPassEightRef.current = false;
       awaitingTurnSyncRef.current = false;
 
       if (payload.match.phase === 'game_over' && prevPhase !== 'game_over') {
@@ -602,6 +610,7 @@ export function BilliardsCanvas({
     hitstopUsedThisShotRef.current = false;
     isJebsonPrecisionShotRef.current = false;
     ghostPassGroupRef.current = null;
+    ghostPassEightRef.current = false;
     awaitingTurnSyncRef.current = false;
     shotRandRef.current = Math.random;
     telemetryRef.current = createEmptyShotTelemetry();
@@ -847,6 +856,7 @@ export function BilliardsCanvas({
         ? 0
         : GAME_CONFIG.physics.normalCushionDeviationDeg;
       const activeGhostGroup = ghostPassGroupRef.current;
+      const activeGhostEight = ghostPassEightRef.current;
 
       while (!isHitstopped && accumulator >= fixedDt) {
         const stepRes = stepPhysics(
@@ -856,7 +866,8 @@ export function BilliardsCanvas({
           undefined,
           activeCushionDeviation,
           shotRandRef.current,
-          activeGhostGroup
+          activeGhostGroup,
+          activeGhostEight
         );
         if (stepRes.subStepsUsed > maxSubStepsThisFrame) {
           maxSubStepsThisFrame = stepRes.subStepsUsed;
@@ -954,6 +965,7 @@ export function BilliardsCanvas({
       ) {
         const wasGhostShot = ghostPassGroupRef.current !== null;
         ghostPassGroupRef.current = null;
+        ghostPassEightRef.current = false;
 
         const sess = onlineRef.current;
         const isAuthoritativeShooter =
@@ -1073,8 +1085,13 @@ export function BilliardsCanvas({
       const activePlayerGroup =
         matchRef.current.players[matchRef.current.currentPlayer].group;
       const aimGhostGroup = isYunArmed ? getOpponentGroup(activePlayerGroup) : null;
-      const renderGhostGroup =
-        ghostPassGroupRef.current ?? aimGhostGroup;
+      const aimGhostEight =
+        isYunArmed &&
+        getRemainingBallsForGroup(ballsRef.current, activePlayerGroup).length > 0;
+      const renderGhostGroup = ghostPassGroupRef.current ?? aimGhostGroup;
+      const renderGhostEight = ghostPassGroupRef.current
+        ? ghostPassEightRef.current
+        : aimGhostEight;
       const isYunGhostVisual = Boolean(renderGhostGroup);
 
       const cueBall = ballsRef.current.find((b) => b.id === 0);
@@ -1088,7 +1105,8 @@ export function BilliardsCanvas({
                 ? GAME_CONFIG.aim.jebsonPreview
                 : GAME_CONFIG.aim.normalPreview,
               undefined,
-              aimGhostGroup
+              aimGhostGroup,
+              aimGhostEight
             )
           : null;
 
@@ -1107,6 +1125,7 @@ export function BilliardsCanvas({
         isJebsonInsight: isJebsonArmed,
         isYunGhost: isYunGhostVisual,
         ghostPassGroup: renderGhostGroup,
+        ghostPassEight: renderGhostEight,
         strikeFollowThrough: followThroughRef.current,
         particles: particlesRef.current,
         impactRings: impactRingsRef.current,

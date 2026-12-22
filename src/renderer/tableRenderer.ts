@@ -43,6 +43,8 @@ export interface RenderOptions {
   isYunGhost?: boolean;
   /** Opponent ball group currently passable by Yun's ghost cue ball */
   ghostPassGroup?: 'solid' | 'stripe' | null;
+  /** Whether Yun's ghost cue ball also phases through the 8-ball on this shot */
+  ghostPassEight?: boolean;
   /** Brief forward cue lunge right after releasing a shot */
   strikeFollowThrough?: CueStrikeFollowThrough | null;
   /** Active burst VFX particles (e.g. Lawrence power strike & heavy ball impacts) */
@@ -76,6 +78,7 @@ export function renderBilliardsScene(
     isJebsonInsight = false,
     isYunGhost = false,
     ghostPassGroup = null,
+    ghostPassEight = false,
     strikeFollowThrough = null,
     particles = [],
     impactRings = [],
@@ -146,7 +149,12 @@ export function renderBilliardsScene(
       if (ballInHandPreview && ball.id === 0) continue;
       // Draw opponent passable balls first; draw ghost cue ball last so it visibly phases over them
       if (isYunGhost && ball.id === 0) continue;
-      const isPassable = Boolean(isYunGhost && ghostPassGroup && ball.group === ghostPassGroup);
+      const isPassable = Boolean(
+        isYunGhost &&
+          ghostPassGroup &&
+          (ball.group === ghostPassGroup ||
+            (ghostPassEight && ball.group === 'eight'))
+      );
       drawBall(ctx, ball, false, isPassable);
     }
   }

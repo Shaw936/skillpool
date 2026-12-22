@@ -195,6 +195,7 @@ export class RealtimeRoomService {
       'shot_execute',
       'turn_settled',
       'rematch_ready',
+      'return_to_room',
     ];
     for (const ev of eventNames) {
       channel.on('broadcast', { event: ev }, ({ payload }) => {

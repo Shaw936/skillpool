@@ -163,6 +163,7 @@ export interface Translations {
     disconnectTitle: string;
     disconnectDesc: string;
     backToLobby: string;
+    returnToRoom: string;
     rematchRequested: string;
     opponentWantsRematch: string;
     acceptRematch: string;
@@ -251,8 +252,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         skillName: '幽灵母球',
         summary: '化母球为幽灵虚影，直接穿透对手阻碍球直击己方目标。',
         bullets: [
-          '开启后本杆白球进入幽灵球状态，不会碰撞对手的球而是直接穿透过去',
-          '仍会正常撞击己方球、8 号黑八与库边；瞄准线同步穿透对手球显示',
+          '开启后本杆白球进入幽灵球状态，不会碰撞对手的球与 8 号黑八（清台前），直接穿透过去',
+          '仍会正常撞击己方球与库边（清台后可正常击打黑八）；瞄准线同步穿透显示',
           `开放球台状态下不可使用（锁定花色后解锁）；使用后冷却 ${GAME_CONFIG.skills.yun.cooldownShots} 回合`,
         ],
         stats: [
@@ -388,6 +389,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       disconnectTitle: '对手已断开连接',
       disconnectDesc: '检测到对手离开了房间或关闭了页面。你可以留在此处等待重连，或返回联机大厅。',
       backToLobby: '返回联机大厅',
+      returnToRoom: '返回房间',
       rematchRequested: '已发送再来一局请求，等待对手确认…',
       opponentWantsRematch: '对手请求再来一局！点击下方按钮立即重新开局。',
       acceptRematch: '同意再来一局',
@@ -490,8 +492,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         skillName: 'Ghost Cue',
         summary: 'Turn the cue ball into a spectral phantom that glides right through opponent balls.',
         bullets: [
-          'Cue ball enters Ghost state for this shot, phasing straight through opponent balls without collision',
-          'Still hits own balls, the 8-ball, and cushions normally; aim line previews pass-through shots',
+          'Cue ball enters Ghost state, phasing straight through opponent balls and the 8-ball (before clearing your group)',
+          'Still hits own balls and cushions normally (and the 8-ball once cleared); aim line previews pass-through shots',
           `Unavailable on Open Table (unlocks once groups are locked) · ${GAME_CONFIG.skills.yun.cooldownShots}-shot cooldown`,
         ],
         stats: [
@@ -627,6 +629,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       disconnectTitle: 'Opponent Disconnected',
       disconnectDesc: 'Your opponent left the room or closed the tab. You can wait here or return to the online lobby.',
       backToLobby: 'Return to Lobby',
+      returnToRoom: 'Return to Room',
       rematchRequested: 'Rematch requested — waiting for opponent to confirm…',
       opponentWantsRematch: 'Opponent wants a rematch! Click below to start immediately.',
       acceptRematch: 'Accept Rematch',

@@ -206,7 +206,8 @@ export function computeTrajectoryPreview(
   balls: Ball[],
   options: TrajectoryPreviewOptions = GAME_CONFIG.aim.normalPreview,
   geometry: TableGeometry = TABLE_GEOMETRY,
-  ghostPassGroup: 'solid' | 'stripe' | null = null
+  ghostPassGroup: 'solid' | 'stripe' | null = null,
+  ghostPassEight = false
 ): TrajectoryPreview {
   const cuePath: TrajectorySegment[] = [];
   const targetPath: TrajectorySegment[] = [];
@@ -226,7 +227,7 @@ export function computeTrajectoryPreview(
   const ignoreCue = new Set<number>([cueBall.id]);
   if (ghostPassGroup) {
     for (const b of balls) {
-      if (b.group === ghostPassGroup) {
+      if (b.group === ghostPassGroup || (ghostPassEight && b.group === 'eight')) {
         ignoreCue.add(b.id);
       }
     }
