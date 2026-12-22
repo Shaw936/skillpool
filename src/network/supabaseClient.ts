@@ -1,0 +1,49 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+let cachedClient: SupabaseClient | null = null;
+
+function readEnvCredentials(): { url: string; anonKey: string } {
+  const rawUrl = (import.meta.env.VITE_SUPABASE_URL ?? '').trim();
+  // Normalize accidental `/rest/v1` suffix so Realtime WebSocket connects to the project root
+  const url = rawUrl.replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+  const anonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim();
+  return { url, anonKey };
+}
+
+/**
+ * Returns true only when valid (non-placeholder) Supabase credentials are present.
+ * Prevents runtime crashes or blank screens when `.env` has not been configured yet.
+ */
+export function isSupabaseConfigured(): boolean {
+  const { url, anonKey } = readEnvCredentials();
+  if (!url || !anonKey) return false;
+  if (url.includes('your-project-ref') || anonKey.includes('your-supabase-anon-key')) {
+    return false;
+  }
+  return url.startsWith('https://') || url.startsWith('http://');
+}
+
+/**
+ * Lazily creates a singleton Supabase client configured for high-frequency
+ * Realtime Broadcast + Presence only (no auth persistence or DB queries needed).
+ */
+export function getSupabaseClient(): SupabaseClient | null {
+  if (!isSupabaseConfigured()) return null;
+  if (cachedClient) return cachedClient;
+
+  const { url, anonKey } = readEnvCredentials();
+  cachedClient = createClient(url, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+    realtime: {
+      params: {
+        eventsPerSecond: 30,
+      },
+    },
+  });
+
+  return cachedClient;
+}

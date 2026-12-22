@@ -1,0 +1,721 @@
+import { GAME_CONFIG } from '../config/gameConfig';
+import type { AssignedGroup, FoulReason } from '../types/game';
+
+export type Locale = 'zh' | 'en';
+
+export const DEFAULT_PLAYER_NAMES: Record<Locale, { 1: string; 2: string }> = {
+  zh: { 1: '玩家 1', 2: '玩家 2' },
+  en: { 1: 'Player 1', 2: 'Player 2' },
+};
+
+export interface Translations {
+  documentTitle: string;
+  select: {
+    badge: string;
+    title: string;
+    subtitle: string;
+    breaksFirst: string;
+    secondTurn: string;
+    playerNameAria: (pid: 1 | 2) => string;
+    controlsPower: string;
+    controlsSkill: string;
+    controlsFine: string;
+    startMatch: (p1Char: string, p2Char: string) => string;
+    lawrence: {
+      roleTag: string;
+      skillName: string;
+      summary: string;
+      bullets: string[];
+      stats: Array<{ label: string; value: number }>;
+    };
+    jebson: {
+      roleTag: string;
+      skillName: string;
+      summary: string;
+      bullets: string[];
+      stats: Array<{ label: string; value: number }>;
+    };
+    yun: {
+      roleTag: string;
+      skillName: string;
+      summary: string;
+      bullets: string[];
+      stats: Array<{ label: string; value: number }>;
+    };
+  };
+  hud: {
+    turnTitle: (turn: number) => string;
+    breakShot: string;
+    ballInHand: string;
+    openTable: string;
+    groupsLocked: string;
+    activeTurn: string;
+    placeCueBall: string;
+    clearedTargetEight: string;
+    groupPrefix: string;
+    shotsLabel: (n: number) => string;
+    foulsLabel: (n: number) => string;
+    openTableHint: string;
+    pocketEightToWin: string;
+    ballTooltip: (id: number) => string;
+    lawrenceSkillHeader: string;
+    lawrenceReady: (deg: string) => string;
+    jebsonSkillHeader: string;
+    jebsonReady: (cd: number) => string;
+    yunSkillHeader: string;
+    yunReady: (cd: number) => string;
+    yunOpenTableLocked: string;
+    yunOpenTableBtn: string;
+    yunActiveBtn: string;
+    yunActivateBtn: string;
+    cooldownLeft: (n: number) => string;
+    armedCancel: string;
+    activateSkill: string;
+    insightActive: string;
+    activateInsight: string;
+    cdShort: (n: number) => string;
+    muteTitle: string;
+    unmuteTitle: string;
+    rosterBtn: string;
+    restartBtn: string;
+    powerBoosted: string;
+    powerNormal: string;
+    lastShotSpeed: string;
+    driftLabel: string;
+    fineAimBadge: string;
+    footerBallInHand: string;
+    footerShooting: string;
+    footerAiming: string;
+    keySkill: string;
+    keyFine: string;
+    keyAngle: string;
+    keyCancel: string;
+    rightClick: string;
+  };
+  modal: {
+    overline: string;
+    winnerTitle: (name: string, charName: string) => string;
+    groupLabel: (groupText: string) => string;
+    statsLine: (shots: number, fouls: number) => string;
+    changeRoster: string;
+    rematch: string;
+  };
+  settings: {
+    buttonLabel: string;
+    title: string;
+    sensitivityLabel: string;
+    sensitivityDesc: string;
+    presetSlow: string;
+    presetNormal: string;
+    presetFast: string;
+    soundLabel: string;
+    soundOn: string;
+    soundOff: string;
+    languageLabel: string;
+    resetDefault: string;
+    done: string;
+  };
+  online: {
+    modeLocal: string;
+    modeOnline: string;
+    notConfiguredTitle: string;
+    notConfiguredDesc: string;
+    notConfiguredSteps: string[];
+    backToLocal: string;
+    yourNickname: string;
+    nicknamePlaceholder: string;
+    createRoomTitle: string;
+    createRoomDesc: string;
+    createRoomBtn: string;
+    creatingBtn: string;
+    joinRoomTitle: string;
+    joinRoomDesc: string;
+    roomCodePlaceholder: string;
+    joinRoomBtn: string;
+    joiningBtn: string;
+    urlInviteDetected: (code: string) => string;
+    roomCodeLabel: string;
+    copyCode: string;
+    copyLink: string;
+    copied: string;
+    leaveRoom: string;
+    playersCount: (n: number) => string;
+    hostTag: string;
+    guestTag: string;
+    youTag: string;
+    onlineTag: string;
+    waitingOpponent: string;
+    waitingOpponentHint: string;
+    opponentLeftWarn: string;
+    readyBadge: string;
+    notReadyBadge: string;
+    clickReady: string;
+    cancelReady: string;
+    startOnlineMatch: string;
+    waitingBothReady: string;
+    waitingHostStart: string;
+    stage1SyncConfirmed: (p1: string, p2: string) => string;
+    waitingOpponentShot: string;
+    waitingOpponentBallInHand: string;
+    syncingTurnResult: string;
+    onlineRoomBadge: (code: string) => string;
+    disconnectTitle: string;
+    disconnectDesc: string;
+    backToLobby: string;
+    rematchRequested: string;
+    opponentWantsRematch: string;
+    acceptRematch: string;
+    waitingRematchConfirm: string;
+    errors: {
+      not_configured: string;
+      invalid_code: string;
+      room_full: string;
+      room_not_found: string;
+      connection_failed: string;
+    };
+  };
+  banners: {
+    initialBreak: (p1Name: string) => string;
+    cueBallPlaced: (name: string) => string;
+    lawrenceFired: (speed: number, signedDeg: string) => string;
+    jebsonFired: string;
+    yunFired: string;
+    breakEightRespot: (name: string) => string;
+    breakFoul: (reason: string, oppName: string) => string;
+    breakPocketContinue: (name: string, count: number) => string;
+    breakNoPocket: (oppName: string) => string;
+    earlyEightLoss: (name: string) => string;
+    eightFoulLoss: (name: string, reason: string) => string;
+    cleanEightWin: (name: string) => string;
+    winnerBanner: (winnerName: string, reason: string) => string;
+    congratsWinner: (winnerName: string) => string;
+    foulBallInHand: (shooterName: string, reason: string, oppName: string) => string;
+    openLockCleared: (name: string, groupName: string) => string;
+    openLockContinue: (name: string, groupName: string) => string;
+    openNoPocket: (oppName: string) => string;
+    assignedCleared: (name: string, groupName: string) => string;
+    assignedStreak: (name: string, count: number) => string;
+    switchTurnTargetEight: (oppName: string) => string;
+    switchTurnTargetGroup: (oppName: string, groupName: string) => string;
+  };
+}
+
+export const TRANSLATIONS: Record<Locale, Translations> = {
+  zh: {
+    documentTitle: '技能美式八球 · 2D 8-Ball Skill Pool',
+    select: {
+      badge: '本地双人技能台球 · Standard 8-Ball Pool',
+      title: '技能美式八球',
+      subtitle:
+        '两位玩家各自选择出战角色（支持互选或镜像对局）。采用标准美式八球规则：开放球台锁定全色/花色、犯规授予全场自由球、清台后合法打进 8 号黑八获胜。',
+      breaksFirst: '先手开球',
+      secondTurn: '后手迎战',
+      playerNameAria: (pid) => `玩家 ${pid} 名称`,
+      controlsPower: '左键拖拽 / 按住 Space 蓄力',
+      controlsSkill: '按 Q 开关专属技能',
+      controlsFine: 'Shift 微调 · 右键 / Esc 取消',
+      startMatch: (p1Char, p2Char) => `开始双人对战（${p1Char} VS ${p2Char}）`,
+      lawrence: {
+        roleTag: '力量型 · 暴力开球与强攻',
+        skillName: '狂暴重击',
+        summary: '以压倒性的击球爆发力强行拆散球堆或暴力长台进袋。',
+        bullets: [
+          `本次出杆力度提升 +50%（最高速度 ×${GAME_CONFIG.skills.lawrence.powerMultiplier}）`,
+          `固定随机偏转角 ±${GAME_CONFIG.skills.lawrence.fixedDeviationDeg.toFixed(1)}°（不随蓄力扩大）`,
+          `开局就绪，使用后冷却 ${GAME_CONFIG.skills.lawrence.cooldownShots} 次己方正常出杆`,
+        ],
+        stats: [
+          { label: '爆发力度', value: 98 },
+          { label: '控球精度', value: 65 },
+          { label: '战术推演', value: 55 },
+        ],
+      },
+      jebson: {
+        roleTag: '策略型 · 精准翻袋与走位',
+        skillName: '轨迹洞察',
+        summary: '精准推演多段碰库反弹与目标球分离走位，掌控球局节奏。',
+        bullets: [
+          `预演母球最多 ${GAME_CONFIG.skills.jebson.maxCueBounces} 次碰库 + 目标球（含 ${GAME_CONFIG.skills.jebson.maxTargetBounces} 次碰库）完整路线与分离方向`,
+          `开启技能后本杆碰库零偏差（普通击球碰库含 ±${GAME_CONFIG.physics.normalCushionDeviationDeg}° 偏差），100% 精准贴合预演轨迹`,
+          `开局就绪，使用后冷却 ${GAME_CONFIG.skills.jebson.cooldownShots} 次己方正常出杆（未出杆可按 Q 免费取消）`,
+        ],
+        stats: [
+          { label: '爆发力度', value: 65 },
+          { label: '控球精度', value: 96 },
+          { label: '战术推演', value: 98 },
+        ],
+      },
+      yun: {
+        roleTag: '幻影型 · 无视障碍穿透进攻',
+        skillName: '幽灵母球',
+        summary: '化母球为幽灵虚影，直接穿透对手阻碍球直击己方目标。',
+        bullets: [
+          '开启后本杆白球进入幽灵球状态，不会碰撞对手的球而是直接穿透过去',
+          '仍会正常撞击己方球、8 号黑八与库边；瞄准线同步穿透对手球显示',
+          `开放球台状态下不可使用（锁定花色后解锁）；使用后冷却 ${GAME_CONFIG.skills.yun.cooldownShots} 回合`,
+        ],
+        stats: [
+          { label: '爆发力度', value: 72 },
+          { label: '控球精度', value: 88 },
+          { label: '战术推演', value: 92 },
+        ],
+      },
+    },
+    hud: {
+      turnTitle: (turn) => `美式八球 · 第 ${turn} 回合`,
+      breakShot: '开球回合',
+      ballInHand: '全场自由球',
+      openTable: '开放球台',
+      groupsLocked: '已锁定花色',
+      activeTurn: '当前回合',
+      placeCueBall: '自由球摆放',
+      clearedTargetEight: '已清台 · 目标：8 号黑八',
+      groupPrefix: '花色：',
+      shotsLabel: (n) => `出杆 ${n}`,
+      foulsLabel: (n) => `犯规 ${n}`,
+      openTableHint: '开放球台（合法进袋后自动锁定花色）',
+      pocketEightToWin: '击进 8 号黑八即获胜',
+      ballTooltip: (id) => `${id}号球`,
+      lawrenceSkillHeader: '狂暴重击 (+50%力度)',
+      lawrenceReady: (deg) => `就绪 · 固定偏移 ±${deg}°`,
+      jebsonSkillHeader: '轨迹洞察 (多段零偏差)',
+      jebsonReady: (cd) => `就绪 · 冷却 ${cd} 回合`,
+      yunSkillHeader: '幽灵母球 (穿透对手球)',
+      yunReady: (cd) => `就绪 · 冷却 ${cd} 回合`,
+      yunOpenTableLocked: '开放球台不可用（锁定花色后解锁）',
+      yunOpenTableBtn: '需锁定花色',
+      yunActiveBtn: '幽灵态 (Q取消)',
+      yunActivateBtn: '激活幽灵球 (Q)',
+      cooldownLeft: (n) => `冷却中：还需 ${n} 次出杆`,
+      armedCancel: '已激活 (Q取消)',
+      activateSkill: '激活技能 (Q)',
+      insightActive: '洞察中 (Q取消)',
+      activateInsight: '激活洞察 (Q)',
+      cdShort: (n) => `冷却 ${n}`,
+      muteTitle: '静音',
+      unmuteTitle: '开启音效',
+      rosterBtn: '选人',
+      restartBtn: '重开',
+      powerBoosted: '狂暴蓄力 (×1.5)',
+      powerNormal: '蓄力力度',
+      lastShotSpeed: '上杆初速:',
+      driftLabel: '偏移:',
+      fineAimBadge: '微调瞄准中 (Shift)',
+      footerBallInHand: '自由球状态：移动鼠标寻找绿色合法位置，点击左键放置母球',
+      footerShooting: '球体运动中，等待全部球静止后判定回合结果…',
+      footerAiming: '操作：鼠标瞄准 · 按住左键拖拽或按住 Space 蓄力（蓄满停在 100%）· 按 Q 开关专属技能',
+      keySkill: '技能',
+      keyFine: '微调',
+      keyAngle: '角度',
+      keyCancel: '取消',
+      rightClick: '右键/',
+    },
+    modal: {
+      overline: '本局结束 · MATCH RESULT',
+      winnerTitle: (name, charName) => `${name}（${charName}）获胜！`,
+      groupLabel: (g) => `花色：${g}`,
+      statsLine: (s, f) => `出杆 ${s} · 犯规 ${f}`,
+      changeRoster: '重新选人',
+      rematch: '再来一局',
+    },
+    settings: {
+      buttonLabel: '设置',
+      title: '游戏设置',
+      sensitivityLabel: '球杆灵敏度',
+      sensitivityDesc: '同时调节方向键/微调瞄准转速、拖拽拉杆距离与 Space 蓄力响应速度。',
+      presetSlow: '精细 0.6×',
+      presetNormal: '标准 1.0×',
+      presetFast: '灵敏 1.5×',
+      soundLabel: '碰撞音效',
+      soundOn: '已开启',
+      soundOff: '已静音',
+      languageLabel: '界面语言',
+      resetDefault: '恢复默认',
+      done: '完成',
+    },
+    online: {
+      modeLocal: '本地双人',
+      modeOnline: '在线联机',
+      notConfiguredTitle: '尚未配置 Supabase 环境变量',
+      notConfiguredDesc:
+        '在线联机模式基于 Supabase Realtime（纯前端 Broadcast + Presence，无需建表）。请先在项目根目录配置 .env 文件后重启预览；本地双人模式不受影响，可随时游玩。',
+      notConfiguredSteps: [
+        '复制项目根目录下的 .env.example 并重命名为 .env',
+        '填入你的 VITE_SUPABASE_URL 与 VITE_SUPABASE_ANON_KEY',
+        '保存后重启 Vite 开发服务器（npm run dev）即可开启房间联机',
+      ],
+      backToLocal: '切换到本地双人模式',
+      yourNickname: '我的昵称',
+      nicknamePlaceholder: '输入昵称',
+      createRoomTitle: '创建联机房间',
+      createRoomDesc: '自动生成 6 位易读房间号并成为房主（P1 · 先手开球），支持一键复制邀请链接。',
+      createRoomBtn: '创建房间',
+      creatingBtn: '正在创建…',
+      joinRoomTitle: '加入好友房间',
+      joinRoomDesc: '输入好友分享的 6 位房间号加入对战（P2 · 后手迎战），房间上限 2 人。',
+      roomCodePlaceholder: '例如：A7K9M2',
+      joinRoomBtn: '加入房间',
+      joiningBtn: '正在加入…',
+      urlInviteDetected: (code) => `已从邀请链接自动识别房间号：${code}，点击「加入房间」即可进入！`,
+      roomCodeLabel: '房间号',
+      copyCode: '复制房间号',
+      copyLink: '复制邀请链接',
+      copied: '已复制',
+      leaveRoom: '离开房间',
+      playersCount: (n) => `在线 ${n}/2`,
+      hostTag: '房主 · 先手开球',
+      guestTag: '加入者 · 后手',
+      youTag: '你',
+      onlineTag: '在线',
+      waitingOpponent: '等待好友加入…',
+      waitingOpponentHint: '复制上方房间号或邀请链接发给好友，打开链接即可自动填入房间号。',
+      opponentLeftWarn: '对手已离开或断开连接，正在等待重新加入…',
+      readyBadge: '已准备',
+      notReadyBadge: '未准备',
+      clickReady: '准备就绪',
+      cancelReady: '取消准备',
+      startOnlineMatch: '开始联机对战',
+      waitingBothReady: '等待双方都点击「准备就绪」…',
+      waitingHostStart: '双方已就绪，等待房主点击「开始联机对战」…',
+      stage1SyncConfirmed: (p1, p2) =>
+        `联机房间同步成功！双方已收到开局广播（${p1} VS ${p2}）— 阶段 2 将正式接入在线台球对局同步。`,
+      waitingOpponentShot: '观战中：等待对手瞄准并出杆…',
+      waitingOpponentBallInHand: '观战中：等待对手摆放全场自由球…',
+      syncingTurnResult: '正在同步回合校准结果…',
+      onlineRoomBadge: (code) => `联机房间 ${code}`,
+      disconnectTitle: '对手已断开连接',
+      disconnectDesc: '检测到对手离开了房间或关闭了页面。你可以留在此处等待重连，或返回联机大厅。',
+      backToLobby: '返回联机大厅',
+      rematchRequested: '已发送再来一局请求，等待对手确认…',
+      opponentWantsRematch: '对手请求再来一局！点击下方按钮立即重新开局。',
+      acceptRematch: '同意再来一局',
+      waitingRematchConfirm: '等待对手确认…',
+      errors: {
+        not_configured: '未检测到有效的 Supabase 配置，请检查 .env 文件。',
+        invalid_code: '请输入有效的 6 位房间号。',
+        room_full: '房间已满（最多支持 2 名玩家），已自动退出频道。',
+        room_not_found: '未找到该房间或房主已离开，请核对房间号后重试。',
+        connection_failed: '连接 Supabase Realtime 失败，请检查网络或项目配置。',
+      },
+    },
+    banners: {
+      initialBreak: (p1) => `${p1} 开球！按住左键向后拖拽或按住 Space 蓄力击球。`,
+      cueBallPlaced: (name) => `${name} 已放置自由球，瞄准后蓄力出杆！`,
+      lawrenceFired: (speed, signedDeg) =>
+        `Lawrence 发动【狂暴重击】！力度 +50%（${speed} px/s，偏移 ${signedDeg}°）`,
+      jebsonFired: 'Jebson 发动【轨迹洞察】！本杆碰库零偏差精准出杆！',
+      yunFired: 'Yun 发动【幽灵母球】！白球进入幻影状态，直接穿透对手球！',
+      breakEightRespot: (name) =>
+        `${name} 开球直接打进 8 号黑八且无犯规！黑八已重置回置球点，${name} 继续击球（开放球台）。`,
+      breakFoul: (reason, opp) =>
+        `开球犯规（${reason}）！${opp} 获得全场自由球，请点击球台合法位置摆放母球。`,
+      breakPocketContinue: (name, count) =>
+        `${name} 开球合法进袋 ${count} 颗球！进入开放球台，${name} 继续击球以锁定花色。`,
+      breakNoPocket: (opp) =>
+        `开球未进袋，进入开放球台，轮换至 ${opp} 出杆（击打任意非黑八球均合法）。`,
+      earlyEightLoss: (name) =>
+        `${name} 在清光己方花色球前提前打进 8 号黑八，直接判负！`,
+      eightFoulLoss: (name, reason) =>
+        `${name} 击打黑八进袋的同时发生犯规（${reason}），直接判负！`,
+      cleanEightWin: (name) =>
+        `${name} 清光己方目标球后合法打进 8 号黑八，赢得比赛！`,
+      winnerBanner: (winner, reason) => `${winner} 获胜！${reason}`,
+      congratsWinner: (winner) => `恭喜 ${winner} 获胜！`,
+      foulBallInHand: (shooter, reason, opp) =>
+        `${shooter} 犯规（${reason}）！${opp} 获得全场自由球，点击球台合法区域摆放母球。`,
+      openLockCleared: (name, group) =>
+        `${name} 锁定 ${group} 并已清台！下一杆可直接击打 8 号黑八！`,
+      openLockContinue: (name, group) =>
+        `${name} 合法进袋，锁定 ${group}！获得连击机会，继续出杆。`,
+      openNoPocket: (opp) => `开放球台未进球，轮换至 ${opp} 出杆。`,
+      assignedCleared: (name, group) =>
+        `${name} 已清光全部 ${group}！继续出杆击打 8 号黑八决胜！`,
+      assignedStreak: (name, count) =>
+        `${name} 合法打进 ${count} 颗己方目标球，获得连击机会！`,
+      switchTurnTargetEight: (opp) =>
+        `未打进己方目标球，换边至 ${opp} 出杆（目标：8 号黑八）。`,
+      switchTurnTargetGroup: (opp, group) =>
+        `未打进己方目标球，换边至 ${opp} 出杆（目标：${group}）。`,
+    },
+  },
+
+  en: {
+    documentTitle: '8-Ball Skill Pool · Local 2P Billiards',
+    select: {
+      badge: 'Local 2-Player Skill Billiards · Standard 8-Ball Pool',
+      title: '8-Ball Skill Pool',
+      subtitle:
+        'Pick your characters for a local 2-player duel (mirror matchups supported). Standard 8-Ball rules: open table after break, group locking, full-table Ball-in-Hand on fouls, and clear your group to sink the 8-ball.',
+      breaksFirst: 'Breaks First',
+      secondTurn: 'Second Turn',
+      playerNameAria: (pid) => `Player ${pid} Name`,
+      controlsPower: 'Drag Back / Hold Space to Charge',
+      controlsSkill: 'Press Q to Toggle Skill',
+      controlsFine: 'Shift Fine Aim · Right-Click / Esc Cancel',
+      startMatch: (p1Char, p2Char) => `Start Match (${p1Char} VS ${p2Char})`,
+      lawrence: {
+        roleTag: 'Power · Heavy Break & Smash',
+        skillName: 'Power Smash',
+        summary: 'Unleash overwhelming break force to shatter clusters or power through long shots.',
+        bullets: [
+          `Boosts shot power by +50% (max cue speed ×${GAME_CONFIG.skills.lawrence.powerMultiplier})`,
+          `Fixed random shot drift of ±${GAME_CONFIG.skills.lawrence.fixedDeviationDeg.toFixed(1)}° (does not widen with power)`,
+          `Ready at start · ${GAME_CONFIG.skills.lawrence.cooldownShots}-shot cooldown after use`,
+        ],
+        stats: [
+          { label: 'Power', value: 98 },
+          { label: 'Accuracy', value: 65 },
+          { label: 'Tactics', value: 55 },
+        ],
+      },
+      jebson: {
+        roleTag: 'Tactical · Precision Banks & Position',
+        skillName: 'Trajectory Insight',
+        summary: 'Predict multi-cushion banks and cue-ball separation with pinpoint precision.',
+        bullets: [
+          `Previews up to ${GAME_CONFIG.skills.jebson.maxCueBounces} cue-ball bounces + target-ball path (${GAME_CONFIG.skills.jebson.maxTargetBounces} bounce) & separation`,
+          `Zero cushion drift on this shot (normal shots have ±${GAME_CONFIG.physics.normalCushionDeviationDeg}° rail drift) — 100% exact path`,
+          `Ready at start · ${GAME_CONFIG.skills.jebson.cooldownShots}-shot cooldown (free to toggle with Q before shooting)`,
+        ],
+        stats: [
+          { label: 'Power', value: 65 },
+          { label: 'Accuracy', value: 96 },
+          { label: 'Tactics', value: 98 },
+        ],
+      },
+      yun: {
+        roleTag: 'Phantom · Phase Through Blockers',
+        skillName: 'Ghost Cue',
+        summary: 'Turn the cue ball into a spectral phantom that glides right through opponent balls.',
+        bullets: [
+          'Cue ball enters Ghost state for this shot, phasing straight through opponent balls without collision',
+          'Still hits own balls, the 8-ball, and cushions normally; aim line previews pass-through shots',
+          `Unavailable on Open Table (unlocks once groups are locked) · ${GAME_CONFIG.skills.yun.cooldownShots}-shot cooldown`,
+        ],
+        stats: [
+          { label: 'Power', value: 72 },
+          { label: 'Accuracy', value: 88 },
+          { label: 'Tactics', value: 92 },
+        ],
+      },
+    },
+    hud: {
+      turnTitle: (turn) => `8-Ball · Turn ${turn}`,
+      breakShot: 'Break Shot',
+      ballInHand: 'Ball in Hand',
+      openTable: 'Open Table',
+      groupsLocked: 'Groups Locked',
+      activeTurn: 'Your Turn',
+      placeCueBall: 'Place Cue Ball',
+      clearedTargetEight: 'Cleared · Target: 8-Ball',
+      groupPrefix: 'Group: ',
+      shotsLabel: (n) => `Shots ${n}`,
+      foulsLabel: (n) => `Fouls ${n}`,
+      openTableHint: 'Open table (first legal pot assigns Solids / Stripes)',
+      pocketEightToWin: 'Legally pocket the 8-ball to win',
+      ballTooltip: (id) => `Ball #${id}`,
+      lawrenceSkillHeader: 'Power Smash (+50% Power)',
+      lawrenceReady: (deg) => `Ready · Fixed ±${deg}° Drift`,
+      jebsonSkillHeader: 'Trajectory Insight (0° Drift)',
+      jebsonReady: (cd) => `Ready · ${cd}-Shot Cooldown`,
+      yunSkillHeader: 'Ghost Cue (Phase Opponent)',
+      yunReady: (cd) => `Ready · ${cd}-Shot Cooldown`,
+      yunOpenTableLocked: 'Locked on Open Table (assign group first)',
+      yunOpenTableBtn: 'Open Table',
+      yunActiveBtn: 'Ghost On (Q)',
+      yunActivateBtn: 'Ghost Cue (Q)',
+      cooldownLeft: (n) => `Cooldown: ${n} shot${n > 1 ? 's' : ''} left`,
+      armedCancel: 'Armed (Q Cancel)',
+      activateSkill: 'Activate (Q)',
+      insightActive: 'Insight On (Q)',
+      activateInsight: 'Insight (Q)',
+      cdShort: (n) => `CD ${n}`,
+      muteTitle: 'Mute SFX',
+      unmuteTitle: 'Unmute SFX',
+      rosterBtn: 'Roster',
+      restartBtn: 'Restart',
+      powerBoosted: 'Smash Power (×1.5)',
+      powerNormal: 'Shot Power',
+      lastShotSpeed: 'Speed:',
+      driftLabel: 'Drift:',
+      fineAimBadge: 'Fine Aim (Shift)',
+      footerBallInHand: 'Ball-in-Hand: move cursor to a green legal spot and left-click to place the cue ball',
+      footerShooting: 'Balls in motion — resolving turn once all balls come to rest…',
+      footerAiming: 'Aim with mouse · Drag back or hold Space to charge (stops at 100%) · Press Q for skill',
+      keySkill: 'Skill',
+      keyFine: 'Fine Aim',
+      keyAngle: 'Nudge',
+      keyCancel: 'Cancel',
+      rightClick: 'R-Click/',
+    },
+    modal: {
+      overline: 'MATCH RESULT',
+      winnerTitle: (name, charName) => `${name} (${charName}) Wins!`,
+      groupLabel: (g) => `Group: ${g}`,
+      statsLine: (s, f) => `Shots ${s} · Fouls ${f}`,
+      changeRoster: 'Change Roster',
+      rematch: 'Rematch',
+    },
+    settings: {
+      buttonLabel: 'Settings',
+      title: 'Game Settings',
+      sensitivityLabel: 'Cue Sensitivity',
+      sensitivityDesc: 'Adjusts keyboard/fine-aim rotation speed, drag-back distance, and Spacebar charge speed.',
+      presetSlow: 'Fine 0.6×',
+      presetNormal: 'Normal 1.0×',
+      presetFast: 'Fast 1.5×',
+      soundLabel: 'Sound Effects',
+      soundOn: 'On',
+      soundOff: 'Muted',
+      languageLabel: 'Language',
+      resetDefault: 'Reset Default',
+      done: 'Done',
+    },
+    online: {
+      modeLocal: 'Local 2P',
+      modeOnline: 'Online Room',
+      notConfiguredTitle: 'Supabase Environment Not Configured',
+      notConfiguredDesc:
+        'Online multiplayer uses pure frontend Supabase Realtime (Broadcast + Presence, no DB tables needed). Add your credentials in .env and restart the dev server. Local 2P remains fully playable.',
+      notConfiguredSteps: [
+        'Copy .env.example in the project root to .env',
+        'Fill in your VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY',
+        'Restart the Vite dev server (npm run dev) to enable online rooms',
+      ],
+      backToLocal: 'Switch to Local 2P',
+      yourNickname: 'Your Nickname',
+      nicknamePlaceholder: 'Enter name',
+      createRoomTitle: 'Create Room',
+      createRoomDesc: 'Generate a 6-char room code as Host (P1 · Breaks First) and share an invite link.',
+      createRoomBtn: 'Create Room',
+      creatingBtn: 'Creating…',
+      joinRoomTitle: 'Join Room',
+      joinRoomDesc: 'Enter a friend’s 6-char room code to join as P2 (max 2 players per room).',
+      roomCodePlaceholder: 'e.g. A7K9M2',
+      joinRoomBtn: 'Join Room',
+      joiningBtn: 'Joining…',
+      urlInviteDetected: (code) => `Invite link detected! Room code ${code} is pre-filled — click Join Room.`,
+      roomCodeLabel: 'ROOM CODE',
+      copyCode: 'Copy Code',
+      copyLink: 'Copy Invite Link',
+      copied: 'Copied',
+      leaveRoom: 'Leave Room',
+      playersCount: (n) => `Online ${n}/2`,
+      hostTag: 'Host · Breaks First',
+      guestTag: 'Guest · Second Turn',
+      youTag: 'You',
+      onlineTag: 'Online',
+      waitingOpponent: 'Waiting for opponent…',
+      waitingOpponentHint: 'Share the room code or invite link above with a friend to join this table.',
+      opponentLeftWarn: 'Opponent left or disconnected. Waiting for reconnection…',
+      readyBadge: 'Ready',
+      notReadyBadge: 'Not Ready',
+      clickReady: 'Ready Up',
+      cancelReady: 'Cancel Ready',
+      startOnlineMatch: 'Start Online Match',
+      waitingBothReady: 'Waiting for both players to ready up…',
+      waitingHostStart: 'Both ready! Waiting for Host to start the match…',
+      stage1SyncConfirmed: (p1, p2) =>
+        `Room sync confirmed! Both tabs received match_start (${p1} VS ${p2}) — Stage 2 will connect live table gameplay.`,
+      waitingOpponentShot: "Spectating: waiting for opponent's shot…",
+      waitingOpponentBallInHand: 'Spectating: waiting for opponent to place cue ball…',
+      syncingTurnResult: 'Syncing authoritative turn state…',
+      onlineRoomBadge: (code) => `Room ${code}`,
+      disconnectTitle: 'Opponent Disconnected',
+      disconnectDesc: 'Your opponent left the room or closed the tab. You can wait here or return to the online lobby.',
+      backToLobby: 'Return to Lobby',
+      rematchRequested: 'Rematch requested — waiting for opponent to confirm…',
+      opponentWantsRematch: 'Opponent wants a rematch! Click below to start immediately.',
+      acceptRematch: 'Accept Rematch',
+      waitingRematchConfirm: 'Waiting for opponent…',
+      errors: {
+        not_configured: 'Supabase credentials are missing. Check your .env file.',
+        invalid_code: 'Please enter a valid 6-character room code.',
+        room_full: 'Room is full (max 2 players). Left channel automatically.',
+        room_not_found: 'Room not found or host has left. Please check the code.',
+        connection_failed: 'Failed to connect to Supabase Realtime. Check your network or config.',
+      },
+    },
+    banners: {
+      initialBreak: (p1) => `${p1} to break! Drag back with left-click or hold Space to shoot.`,
+      cueBallPlaced: (name) => `${name} placed the cue ball — aim and shoot!`,
+      lawrenceFired: (speed, signedDeg) =>
+        `Lawrence unleashed [Power Smash]! +50% speed (${speed} px/s, drift ${signedDeg}°)`,
+      jebsonFired: 'Jebson activated [Trajectory Insight]! Zero cushion drift on this shot.',
+      yunFired: 'Yun activated [Ghost Cue]! Cue ball phases straight through opponent balls.',
+      breakEightRespot: (name) =>
+        `${name} pocketed the 8-ball cleanly on the break! 8-ball respotted on Foot Spot — ${name} continues (Open Table).`,
+      breakFoul: (reason, opp) =>
+        `Break foul (${reason})! ${opp} gets Ball-in-Hand — click any legal spot on the table.`,
+      breakPocketContinue: (name, count) =>
+        `${name} legally pocketed ${count} ball${count > 1 ? 's' : ''} on the break! Table remains Open — ${name} shoots again.`,
+      breakNoPocket: (opp) =>
+        `No balls pocketed on the break. Open table — turn passes to ${opp}.`,
+      earlyEightLoss: (name) =>
+        `${name} pocketed the 8-ball before clearing their group — instant loss!`,
+      eightFoulLoss: (name, reason) =>
+        `${name} committed a foul (${reason}) while pocketing the 8-ball — instant loss!`,
+      cleanEightWin: (name) =>
+        `${name} cleared their group and legally sank the 8-ball to win the match!`,
+      winnerBanner: (winner, reason) => `${winner} wins! ${reason}`,
+      congratsWinner: (winner) => `Congratulations, ${winner} wins!`,
+      foulBallInHand: (shooter, reason, opp) =>
+        `${shooter} fouled (${reason})! ${opp} receives Ball-in-Hand — click a legal spot to place the cue ball.`,
+      openLockCleared: (name, group) =>
+        `${name} locked ${group} and cleared the group! Shoot the 8-ball next to win!`,
+      openLockContinue: (name, group) =>
+        `${name} locked ${group}! Streak continues — shoot again.`,
+      openNoPocket: (opp) => `No balls pocketed on Open Table. Turn passes to ${opp}.`,
+      assignedCleared: (name, group) =>
+        `${name} cleared all ${group}! Keep shooting for the 8-ball victory!`,
+      assignedStreak: (name, count) =>
+        `${name} legally pocketed ${count} target ball${count > 1 ? 's' : ''} — streak continues!`,
+      switchTurnTargetEight: (opp) =>
+        `No target ball pocketed. Turn passes to ${opp} (Target: 8-Ball).`,
+      switchTurnTargetGroup: (opp, group) =>
+        `No target ball pocketed. Turn passes to ${opp} (Target: ${group}).`,
+    },
+  },
+};
+
+export function formatGroupNameLocalized(
+  group: AssignedGroup,
+  locale: Locale
+): string {
+  if (locale === 'en') {
+    if (group === 'solid') return 'Solids (1–7)';
+    if (group === 'stripe') return 'Stripes (9–15)';
+    return 'Open Table';
+  }
+  if (group === 'solid') return '全色球 (1–7)';
+  if (group === 'stripe') return '花色球 (9–15)';
+  return '开放球台';
+}
+
+export function formatFoulReasonLocalized(
+  reason: FoulReason,
+  locale: Locale
+): string {
+  if (locale === 'en') {
+    switch (reason) {
+      case 'scratch':
+        return 'Cue ball scratch';
+      case 'no_hit':
+        return 'Missed all balls';
+      case 'wrong_first_contact':
+        return 'Wrong first contact';
+      case 'no_rail_after_contact':
+        return 'No pocket & no rail after contact';
+    }
+  }
+  switch (reason) {
+    case 'scratch':
+      return '母球洗袋';
+    case 'no_hit':
+      return '空杆未撞击任何球';
+    case 'wrong_first_contact':
+      return '首撞非目标球';
+    case 'no_rail_after_contact':
+      return '撞击后无进袋且无球碰库';
+  }
+}

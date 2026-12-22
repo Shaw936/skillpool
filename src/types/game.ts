@@ -1,0 +1,192 @@
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+export type BallGroup = 'cue' | 'solid' | 'stripe' | 'eight';
+
+export type CharacterId = 'lawrence' | 'jebson' | 'yun';
+
+export interface Ball {
+  /** 0 = cue ball, 1-7 = solids, 8 = black eight, 9-15 = stripes */
+  id: number;
+  group: BallGroup;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  pocketed: boolean;
+  /** 0..1 animation progress when sinking into a pocket (visual only) */
+  sinkProgress: number;
+  sinkPocketPos?: Vec2;
+  /** Accumulated roll distance for subtle specular/stripe motion */
+  rollPhase: number;
+  rollAngle: number;
+}
+
+export interface Pocket {
+  id: number;
+  name: string;
+  x: number;
+  y: number;
+  visualRadius: number;
+  captureRadius: number;
+  isCorner: boolean;
+}
+
+export interface CushionSegment {
+  id: string;
+  a: Vec2;
+  b: Vec2;
+  isJaw: boolean;
+}
+
+export interface TableGeometry {
+  pockets: Pocket[];
+  cushions: CushionSegment[];
+}
+
+export interface BallCollisionEvent {
+  ballAId: number;
+  ballBId: number;
+  impactSpeed: number;
+  point: Vec2;
+}
+
+export interface CushionCollisionEvent {
+  ballId: number;
+  segmentId: string;
+  isJaw: boolean;
+  impactSpeed: number;
+  point: Vec2;
+}
+
+/**
+ * Per-shot telemetry recorded by the physics engine.
+ * Used by Stage 2 rules engine (foul detection, rail contact, pocketed order)
+ * and Stage 4 audio/VFX feedback.
+ */
+export interface ShotTelemetry {
+  firstContactBallId: number | null;
+  pocketedBallIds: number[];
+  cushionHitCount: number;
+  cushionHitAfterContact: boolean;
+  ballCollisions: BallCollisionEvent[];
+  cushionCollisions: CushionCollisionEvent[];
+  maxImpactSpeed: number;
+}
+
+export interface PhysicsStepEvents {
+  ballCollisions: BallCollisionEvent[];
+  cushionCollisions: CushionCollisionEvent[];
+  newlyPocketedIds: number[];
+  allBallsStopped: boolean;
+  subStepsUsed: number;
+}
+
+export interface TrajectorySegment {
+  from: Vec2;
+  to: Vec2;
+}
+
+export interface TrajectoryPreviewOptions {
+  /** Maximum cushion bounces for the cue ball before hitting a target ball (0 for normal aim, 2 for Jebson) */
+  maxCueBounces: number;
+  /** Maximum cushion bounces for the first struck target ball (0 for normal aim, 1 for Jebson) */
+  maxTargetBounces: number;
+  /** Max length of target ball guide when not in full-preview mode */
+  targetGuideMaxLength: number;
+  /** Max length of cue ball deflection guide after impact */
+  cueDeflectionMaxLength: number;
+}
+
+export interface TrajectoryPreview {
+  cuePath: TrajectorySegment[];
+  ghostBall: Vec2 | null;
+  hitBallId: number | null;
+  targetPath: TrajectorySegment[];
+  cueDeflectionPath: TrajectorySegment[];
+}
+
+export interface AimState {
+  /** Radians: direction cue ball will travel */
+  angle: number;
+  /** Whether player is currently pulling back / charging a shot */
+  isCharging: boolean;
+  /** Normalized power 0..1 */
+  power: number;
+  /** Visual cue pull-back distance in table coordinates */
+  pullDistance: number;
+  /** Fine-aim modifier active (Shift held) */
+  isPrecisionMode: boolean;
+}
+
+export type PlayerId = 1 | 2;
+
+export type AssignedGroup = 'solid' | 'stripe' | null;
+
+export type TurnPhase = 'aiming' | 'shooting' | 'ball_in_hand' | 'game_over';
+
+export type FoulReason =
+  | 'scratch'
+  | 'no_hit'
+  | 'wrong_first_contact'
+  | 'no_rail_after_contact';
+
+export interface BallInHandPreview {
+  x: number;
+  y: number;
+  isValid: boolean;
+}
+
+export interface PlayerMatchState {
+  id: PlayerId;
+  name: string;
+  group: AssignedGroup;
+  shotsTaken: number;
+  foulsCommitted: number;
+}
+
+export interface MatchState {
+  phase: TurnPhase;
+  currentPlayer: PlayerId;
+  isBreakShot: boolean;
+  tableState: 'open' | 'assigned';
+  players: Record<PlayerId, PlayerMatchState>;
+  turnNumber: number;
+  winner: PlayerId | null;
+  winReason: string | null;
+  lastFoul: FoulReason | null;
+  bannerText: string;
+  bannerTone: 'info' | 'success' | 'warning' | 'danger';
+}
+
+export interface PlayerSkillState {
+  characterId: CharacterId;
+  /** Whether the skill is currently toggled active for the upcoming shot */
+  isArmed: boolean;
+  /** Remaining own shots/turns before skill is ready again (0 = ready) */
+  cooldownRemaining: number;
+}
+
+export interface BurstParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  radius: number;
+  color: string;
+}
+
+export interface ImpactFlashRing {
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+  maxRadius: number;
+  color: string;
+}
+
+

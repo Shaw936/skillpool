@@ -1,0 +1,1153 @@
+import { useEffect, useRef, type MutableRefObject } from 'react';
+import { soundEngine } from '../audio/soundEngine';
+import {
+  GAME_CONFIG,
+  TOTAL_CANVAS_HEIGHT,
+  TOTAL_CANVAS_WIDTH,
+} from '../config/gameConfig';
+import {
+  areAnyBallsMoving,
+  createEmptyShotTelemetry,
+  createSeededRandom,
+  stepPhysics,
+  strikeCueBall,
+} from '../engine/physics';
+import {
+  createStandardRack,
+  findNearestValidSpot,
+  getBallGroup,
+} from '../engine/rack';
+import { computeTrajectoryPreview } from '../engine/trajectory';
+import {
+  DEFAULT_PLAYER_NAMES,
+  TRANSLATIONS,
+  type Locale,
+} from '../i18n/translations';
+import { realtimeRoom } from '../network/realtimeRoom';
+import type { SerializedBallState } from '../network/types';
+import { BilliardsInputController } from '../renderer/inputController';
+import {
+  renderBilliardsScene,
+  type CueStrikeFollowThrough,
+} from '../renderer/tableRenderer';
+import {
+  clampToPlayArea,
+  createInitialMatchState,
+  evaluateShot,
+  getRemainingBallsForGroup,
+  isValidCueBallPlacement,
+} from '../rules/eightBallRules';
+import {
+  computeShotExecutionParams,
+  createInitialSkillState,
+  disarmAllSkills,
+  getLawrenceMaxDeviationDeg,
+  getOpponentGroup,
+  onShotFiredSkillUpdate,
+  toggleSkillArmed,
+} from '../skills/skillManager';
+import type {
+  AimState,
+  Ball,
+  BallInHandPreview,
+  BurstParticle,
+  CharacterId,
+  ImpactFlashRing,
+  MatchState,
+  PlayerId,
+  PlayerSkillState,
+  ShotTelemetry,
+  Vec2,
+} from '../types/game';
+
+const AIM_THROTTLE_MS = 55;
+
+export interface OnlineCanvasSession {
+  roomCode: string;
+  myPlayerId: PlayerId;
+  isHost: boolean;
+  initialBalls: SerializedBallState[];
+}
+
+export interface GameHudSnapshot {
+  match: MatchState;
+  skills: Record<PlayerId, PlayerSkillState>;
+  aimPower: number;
+  isCharging: boolean;
+  isPrecisionMode: boolean;
+  remainingSolids: number[];
+  remainingStripes: number[];
+  eightBallOnTable: boolean;
+  lastShotSpeed: number;
+  lastSubSteps: number;
+  lastDeviationDeg: number | null;
+  awaitingTurnSync: boolean;
+}
+
+interface BilliardsCanvasProps {
+  /** Incremented to start a brand-new 8-ball match */
+  matchVersion: number;
+  /** Selected UI locale */
+  locale: Locale;
+  /** Cue sensitivity multiplier (0.4..2.0, default 1.0) */
+  cueSensitivity: number;
+  /** Selected characters for Player 1 and Player 2 */
+  characters: Record<PlayerId, CharacterId>;
+  /** Custom player display names */
+  playerNames: Record<PlayerId, string>;
+  /** Non-null when playing in an online Supabase Realtime room */
+  onlineSession: OnlineCanvasSession | null;
+  /** Optional collision geometry overlay for verification */
+  showPhysicsDebug: boolean;
+  /** Ref populated with a callback to toggle the current player's skill */
+  toggleSkillRef: MutableRefObject<(() => void) | null>;
+  onHudUpdate: (snapshot: GameHudSnapshot) => void;
+}
+
+function hydrateBallsFromSerialized(serialized: SerializedBallState[]): Ball[] {
+  return serialized.map((s) => ({
+    id: s.id,
+    group: getBallGroup(s.id),
+    x: s.x,
+    y: s.y,
+    vx: 0,
+    vy: 0,
+    pocketed: s.pocketed,
+    sinkProgress: s.pocketed ? 1 : 0,
+    rollPhase: 0,
+    rollAngle: 0,
+  }));
+}
+
+function serializeBalls(balls: Ball[]): SerializedBallState[] {
+  return balls.map((b) => ({
+    id: b.id,
+    x: b.x,
+    y: b.y,
+    pocketed: b.pocketed,
+  }));
+}
+
+function spawnLawrenceBurst(origin: Vec2, angleRad: number): BurstParticle[] {
+  const colors = ['#f97316', '#ef4444', '#facc15', '#fb923c', '#fef08a'];
+  const particles: BurstParticle[] = [];
+
+  for (let i = 0; i < 28; i++) {
+    const spread = i < 16 ? (Math.random() - 0.5) * 1.15 : Math.random() * Math.PI * 2;
+    const dir = i < 16 ? angleRad + spread : spread;
+    const speed = 120 + Math.random() * 340;
+    const maxLife = 0.24 + Math.random() * 0.26;
+    particles.push({
+      x: origin.x,
+      y: origin.y,
+      vx: Math.cos(dir) * speed,
+      vy: Math.sin(dir) * speed,
+      life: maxLife,
+      maxLife,
+      radius: 2.2 + Math.random() * 3.4,
+      color: colors[Math.floor(Math.random() * colors.length)],
+    });
+  }
+  return particles;
+}
+
+function spawnImpactSparks(origin: Vec2, intensity: number): BurstParticle[] {
+  const count = Math.round(6 + intensity * 10);
+  const colors = ['#ffffff', '#fef08a', '#fde047', '#fed7aa'];
+  const particles: BurstParticle[] = [];
+  for (let i = 0; i < count; i++) {
+    const dir = Math.random() * Math.PI * 2;
+    const speed = 70 + Math.random() * (140 + intensity * 160);
+    const maxLife = 0.12 + Math.random() * 0.14;
+    particles.push({
+      x: origin.x,
+      y: origin.y,
+      vx: Math.cos(dir) * speed,
+      vy: Math.sin(dir) * speed,
+      life: maxLife,
+      maxLife,
+      radius: 1.5 + Math.random() * 2.2,
+      color: colors[Math.floor(Math.random() * colors.length)],
+    });
+  }
+  return particles;
+}
+
+export function BilliardsCanvas({
+  matchVersion,
+  locale,
+  cueSensitivity,
+  characters,
+  playerNames,
+  onlineSession,
+  showPhysicsDebug,
+  toggleSkillRef,
+  onHudUpdate,
+}: BilliardsCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const localeRef = useRef<Locale>(locale);
+  localeRef.current = locale;
+  const cueSensitivityRef = useRef<number>(cueSensitivity);
+  cueSensitivityRef.current = cueSensitivity;
+  const onlineRef = useRef<OnlineCanvasSession | null>(onlineSession);
+  onlineRef.current = onlineSession;
+
+  const ballsRef = useRef<Ball[]>(
+    onlineSession
+      ? hydrateBallsFromSerialized(onlineSession.initialBalls)
+      : createStandardRack()
+  );
+  const matchRef = useRef<MatchState>(
+    createInitialMatchState(playerNames[1], playerNames[2], locale)
+  );
+  const skillsRef = useRef<Record<PlayerId, PlayerSkillState>>({
+    1: createInitialSkillState(characters[1]),
+    2: createInitialSkillState(characters[2]),
+  });
+  const ballInHandRef = useRef<BallInHandPreview | null>(null);
+  const followThroughRef = useRef<CueStrikeFollowThrough | null>(null);
+  const particlesRef = useRef<BurstParticle[]>([]);
+  const impactRingsRef = useRef<ImpactFlashRing[]>([]);
+  const shakeTimerRef = useRef(0);
+  const shakeDurationRef = useRef(0.22);
+  const shakeAmplitudeRef = useRef(0);
+  const hitstopTimerRef = useRef(0);
+  const hitstopUsedThisShotRef = useRef(false);
+  /** True during a shot fired with Jebson's Trajectory Insight (0° cushion deviation) */
+  const isJebsonPrecisionShotRef = useRef(false);
+  /** Opponent ball group bypassed by Yun's Ghost Cue during the active shot */
+  const ghostPassGroupRef = useRef<'solid' | 'stripe' | null>(null);
+  /** Deterministic PRNG for normal ±5° cushion rebounds during online shots */
+  const shotRandRef = useRef<() => number>(Math.random);
+  /** True when spectator's local balls stopped before authoritative turn_settled arrived */
+  const awaitingTurnSyncRef = useRef(false);
+  const lastAimBroadcastRef = useRef(0);
+  const lastBihBroadcastRef = useRef(0);
+
+  const aimRef = useRef<AimState>({
+    angle: 0,
+    isCharging: false,
+    power: 0,
+    pullDistance: 0,
+    isPrecisionMode: false,
+  });
+  const telemetryRef = useRef<ShotTelemetry>(createEmptyShotTelemetry());
+  const showPhysicsDebugRef = useRef(showPhysicsDebug);
+  const onHudUpdateRef = useRef(onHudUpdate);
+  const lastShotSpeedRef = useRef(0);
+  const lastSubStepsRef = useRef(0);
+  const lastDeviationDegRef = useRef<number | null>(null);
+  const inputControllerRef = useRef<BilliardsInputController | null>(null);
+
+  showPhysicsDebugRef.current = showPhysicsDebug;
+  onHudUpdateRef.current = onHudUpdate;
+
+  const isLocalTurn = () => {
+    const sess = onlineRef.current;
+    if (!sess) return true;
+    return matchRef.current.currentPlayer === sess.myPlayerId;
+  };
+
+  const pushHudSnapshot = () => {
+    const balls = ballsRef.current;
+    onHudUpdateRef.current({
+      match: matchRef.current,
+      skills: {
+        1: { ...skillsRef.current[1] },
+        2: { ...skillsRef.current[2] },
+      },
+      aimPower: aimRef.current.power,
+      isCharging: aimRef.current.isCharging,
+      isPrecisionMode: aimRef.current.isPrecisionMode,
+      remainingSolids: getRemainingBallsForGroup(balls, 'solid'),
+      remainingStripes: getRemainingBallsForGroup(balls, 'stripe'),
+      eightBallOnTable: !balls.find((b) => b.id === 8)?.pocketed,
+      lastShotSpeed: lastShotSpeedRef.current,
+      lastSubSteps: lastSubStepsRef.current,
+      lastDeviationDeg: lastDeviationDegRef.current,
+      awaitingTurnSync: awaitingTurnSyncRef.current,
+    });
+  };
+
+  /**
+   * Shared deterministic shot executor invoked by BOTH:
+   * - Local active shooter (immediately upon release)
+   * - Remote spectator (immediately upon receiving `shot_execute` broadcast)
+   */
+  const executeShotLocally = (params: {
+    shooterId: PlayerId;
+    finalAngle: number;
+    power: number;
+    powerMultiplier: number;
+    skillTriggered: CharacterId | null;
+    appliedDeviationDeg: number;
+    cueBallPos?: Vec2;
+    cushionSeed?: number;
+  }) => {
+    const {
+      shooterId,
+      finalAngle,
+      power,
+      powerMultiplier,
+      skillTriggered,
+      appliedDeviationDeg,
+      cueBallPos,
+      cushionSeed,
+    } = params;
+
+    const cueBall = ballsRef.current.find((b) => b.id === 0);
+    if (cueBall && cueBallPos) {
+      cueBall.x = cueBallPos.x;
+      cueBall.y = cueBallPos.y;
+      cueBall.pocketed = false;
+      cueBall.sinkProgress = 0;
+    }
+
+    telemetryRef.current = createEmptyShotTelemetry();
+    shotRandRef.current =
+      cushionSeed !== undefined ? createSeededRandom(cushionSeed) : Math.random;
+    awaitingTurnSyncRef.current = false;
+
+    const strikeOrigin = cueBall ? { x: cueBall.x, y: cueBall.y } : null;
+    const speed = strikeCueBall(
+      ballsRef.current,
+      finalAngle,
+      power,
+      powerMultiplier
+    );
+
+    if (speed <= 0) return;
+
+    lastShotSpeedRef.current = Math.round(speed);
+    lastDeviationDegRef.current =
+      skillTriggered === 'lawrence' ? appliedDeviationDeg : null;
+
+    // Reset visible charge state cleanly
+    aimRef.current = {
+      ...aimRef.current,
+      angle: finalAngle,
+      isCharging: false,
+      power: 0,
+      pullDistance: 0,
+    };
+
+    soundEngine.playCueStrike(
+      speed,
+      skillTriggered === 'lawrence',
+      skillTriggered === 'yun'
+    );
+    if (strikeOrigin) {
+      followThroughRef.current = {
+        origin: strikeOrigin,
+        angleRad: finalAngle,
+        progress: 0,
+        isBoosted: skillTriggered === 'lawrence',
+      };
+    }
+
+    // Consume skill / update cooldown for the shooting player
+    const shooterSkill = skillsRef.current[shooterId];
+    const armedSkillForUpdate: PlayerSkillState =
+      skillTriggered !== null ? { ...shooterSkill, isArmed: true } : { ...shooterSkill, isArmed: false };
+    skillsRef.current = {
+      ...skillsRef.current,
+      [shooterId]: onShotFiredSkillUpdate(armedSkillForUpdate),
+    };
+
+    // Reset per-shot hitstop gate & mark Jebson / Yun active shot effects
+    hitstopUsedThisShotRef.current = false;
+    isJebsonPrecisionShotRef.current = skillTriggered === 'jebson';
+    ghostPassGroupRef.current =
+      skillTriggered === 'yun'
+        ? getOpponentGroup(matchRef.current.players[shooterId].group)
+        : null;
+
+    // Lawrence VFX: burst sparks + heavy screen shake on strike
+    if (skillTriggered === 'lawrence' && strikeOrigin) {
+      particlesRef.current.push(
+        ...spawnLawrenceBurst(strikeOrigin, finalAngle)
+      );
+      shakeDurationRef.current = 0.26;
+      shakeTimerRef.current = 0.26;
+      shakeAmplitudeRef.current = GAME_CONFIG.skills.lawrence.screenShakeIntensity;
+    } else if (power >= 0.85) {
+      shakeDurationRef.current = 0.14;
+      shakeTimerRef.current = 0.14;
+      shakeAmplitudeRef.current = 2.6 * power;
+    }
+
+    const sign = appliedDeviationDeg >= 0 ? '+' : '';
+    const signedDeg = `${sign}${appliedDeviationDeg.toFixed(1)}`;
+    const b = TRANSLATIONS[localeRef.current].banners;
+    matchRef.current = {
+      ...matchRef.current,
+      phase: 'shooting',
+      bannerText:
+        skillTriggered === 'lawrence'
+          ? b.lawrenceFired(Math.round(speed), signedDeg)
+          : skillTriggered === 'jebson'
+            ? b.jebsonFired
+            : skillTriggered === 'yun'
+              ? b.yunFired
+              : matchRef.current.bannerText,
+      bannerTone:
+        skillTriggered === 'lawrence' ? 'warning' : matchRef.current.bannerTone,
+    };
+    pushHudSnapshot();
+  };
+
+  // Live-update cue sensitivity without resetting the active match
+  useEffect(() => {
+    inputControllerRef.current?.setSensitivity(cueSensitivity);
+  }, [cueSensitivity]);
+
+  // Expose skill toggle handler for HUD button & Q/E shortcut (locked to active turn owner online)
+  useEffect(() => {
+    const handleToggle = () => {
+      if (matchRef.current.phase !== 'aiming') return;
+      if (!isLocalTurn()) return;
+
+      const cur = matchRef.current.currentPlayer;
+      const currentSkill = skillsRef.current[cur];
+      const nextSkill = toggleSkillArmed(currentSkill, matchRef.current.tableState);
+      if (nextSkill !== currentSkill) {
+        skillsRef.current = {
+          ...skillsRef.current,
+          [cur]: nextSkill,
+        };
+        soundEngine.playSkillToggle(nextSkill.characterId, nextSkill.isArmed);
+
+        // Immediately broadcast skill toggle to opponent
+        if (onlineRef.current) {
+          void realtimeRoom.broadcast('aim_update', {
+            playerId: cur,
+            angle: aimRef.current.angle,
+            power: aimRef.current.power,
+            pullDistance: aimRef.current.pullDistance,
+            isCharging: aimRef.current.isCharging,
+            skillArmed: nextSkill.isArmed,
+          });
+        }
+        pushHudSnapshot();
+      }
+    };
+
+    toggleSkillRef.current = handleToggle;
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.key === 'q' || e.key === 'Q' || e.key === 'e' || e.key === 'E') {
+        handleToggle();
+      }
+    };
+
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      toggleSkillRef.current = null;
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [toggleSkillRef]);
+
+  // Subscribe to incoming Supabase Realtime Broadcast events during online play
+  useEffect(() => {
+    if (!onlineSession) return;
+    const myId = onlineSession.myPlayerId;
+
+    const unsubAim = realtimeRoom.onBroadcast('aim_update', (payload) => {
+      if (payload.playerId === myId) return;
+      if (matchRef.current.phase !== 'aiming') return;
+
+      aimRef.current = {
+        ...aimRef.current,
+        angle: payload.angle,
+        power: payload.power,
+        pullDistance: payload.pullDistance,
+        isCharging: payload.isCharging,
+      };
+      const prevSkill = skillsRef.current[payload.playerId];
+      if (prevSkill && prevSkill.isArmed !== payload.skillArmed) {
+        skillsRef.current = {
+          ...skillsRef.current,
+          [payload.playerId]: { ...prevSkill, isArmed: payload.skillArmed },
+        };
+      }
+      pushHudSnapshot();
+    });
+
+    const unsubBih = realtimeRoom.onBroadcast('ball_in_hand_update', (payload) => {
+      if (payload.playerId === myId) return;
+      if (matchRef.current.phase !== 'ball_in_hand') return;
+
+      if (payload.placed) {
+        const cue = ballsRef.current.find((b) => b.id === 0);
+        if (cue) {
+          cue.x = payload.x;
+          cue.y = payload.y;
+          cue.vx = 0;
+          cue.vy = 0;
+          cue.pocketed = false;
+          cue.sinkProgress = 0;
+          cue.sinkPocketPos = undefined;
+        }
+        ballInHandRef.current = null;
+        const curPlayer = matchRef.current.players[matchRef.current.currentPlayer];
+        matchRef.current = {
+          ...matchRef.current,
+          phase: 'aiming',
+          bannerText: TRANSLATIONS[localeRef.current].banners.cueBallPlaced(
+            curPlayer.name
+          ),
+          bannerTone: 'info',
+        };
+        pushHudSnapshot();
+      } else {
+        ballInHandRef.current = {
+          x: payload.x,
+          y: payload.y,
+          isValid: payload.isValid,
+        };
+      }
+    });
+
+    const unsubShot = realtimeRoom.onBroadcast('shot_execute', (payload) => {
+      if (payload.playerId === myId) return;
+      executeShotLocally({
+        shooterId: payload.playerId,
+        finalAngle: payload.finalAngle,
+        power: payload.power,
+        powerMultiplier: payload.powerMultiplier,
+        skillTriggered: payload.skillTriggered,
+        appliedDeviationDeg: payload.appliedDeviationDeg,
+        cueBallPos: payload.cueBallPos,
+        cushionSeed: payload.cushionSeed,
+      });
+    });
+
+    const unsubSettled = realtimeRoom.onBroadcast('turn_settled', (payload) => {
+      // Authoritative state calibration from the player who took the shot
+      const byId = new Map(payload.balls.map((sb) => [sb.id, sb]));
+      for (const b of ballsRef.current) {
+        const auth = byId.get(b.id);
+        if (!auth) continue;
+        b.x = auth.x;
+        b.y = auth.y;
+        b.vx = 0;
+        b.vy = 0;
+        b.pocketed = auth.pocketed;
+        b.sinkProgress = auth.pocketed ? 1 : 0;
+        if (!auth.pocketed) {
+          b.sinkPocketPos = undefined;
+        }
+      }
+
+      const prevPhase = matchRef.current.phase;
+      matchRef.current = payload.match;
+      skillsRef.current = payload.skills;
+      ghostPassGroupRef.current = null;
+      awaitingTurnSyncRef.current = false;
+
+      if (payload.match.phase === 'game_over' && prevPhase !== 'game_over') {
+        soundEngine.playVictory();
+      } else if (payload.match.lastFoul !== null) {
+        soundEngine.playFoul();
+      }
+
+      if (payload.match.phase === 'ball_in_hand') {
+        const cue = ballsRef.current.find((b) => b.id === 0);
+        const preferred =
+          cue && !cue.pocketed ? { x: cue.x, y: cue.y } : GAME_CONFIG.table.headSpot;
+        const safeSpot = findNearestValidSpot(preferred, ballsRef.current, 0);
+        ballInHandRef.current = {
+          x: safeSpot.x,
+          y: safeSpot.y,
+          isValid: isValidCueBallPlacement(safeSpot, ballsRef.current),
+        };
+      } else {
+        ballInHandRef.current = null;
+      }
+
+      inputControllerRef.current?.resetCharge();
+      pushHudSnapshot();
+    });
+
+    return () => {
+      unsubAim();
+      unsubBih();
+      unsubShot();
+      unsubSettled();
+    };
+  }, [onlineSession?.roomCode, onlineSession?.myPlayerId]);
+
+  // Start / restart a clean 8-ball match whenever matchVersion or characters change
+  useEffect(() => {
+    const loc = localeRef.current;
+    const p1Label = playerNames[1].trim() || DEFAULT_PLAYER_NAMES[loc][1];
+    const p2Label = playerNames[2].trim() || DEFAULT_PLAYER_NAMES[loc][2];
+
+    ballsRef.current = onlineSession
+      ? hydrateBallsFromSerialized(onlineSession.initialBalls)
+      : createStandardRack();
+    matchRef.current = createInitialMatchState(p1Label, p2Label, loc);
+    skillsRef.current = {
+      1: createInitialSkillState(characters[1]),
+      2: createInitialSkillState(characters[2]),
+    };
+    ballInHandRef.current = null;
+    followThroughRef.current = null;
+    particlesRef.current = [];
+    impactRingsRef.current = [];
+    shakeTimerRef.current = 0;
+    shakeAmplitudeRef.current = 0;
+    hitstopTimerRef.current = 0;
+    hitstopUsedThisShotRef.current = false;
+    isJebsonPrecisionShotRef.current = false;
+    ghostPassGroupRef.current = null;
+    awaitingTurnSyncRef.current = false;
+    shotRandRef.current = Math.random;
+    telemetryRef.current = createEmptyShotTelemetry();
+    lastShotSpeedRef.current = 0;
+    lastSubStepsRef.current = 0;
+    lastDeviationDegRef.current = null;
+    inputControllerRef.current?.resetCharge();
+    pushHudSnapshot();
+  }, [
+    matchVersion,
+    characters[1],
+    characters[2],
+    playerNames[1],
+    playerNames[2],
+    onlineSession?.roomCode,
+  ]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = TOTAL_CANVAS_WIDTH * dpr;
+    canvas.height = TOTAL_CANVAS_HEIGHT * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const controller = new BilliardsInputController(
+      canvas,
+      {
+        getCueBallPosition: () => {
+          const cue = ballsRef.current.find((b) => b.id === 0);
+          return cue && !cue.pocketed ? { x: cue.x, y: cue.y } : null;
+        },
+        canShoot: () => matchRef.current.phase === 'aiming' && isLocalTurn(),
+        isBallInHand: () =>
+          matchRef.current.phase === 'ball_in_hand' && isLocalTurn(),
+        onBallInHandHover: (rawPos) => {
+          if (matchRef.current.phase !== 'ball_in_hand' || !isLocalTurn()) return;
+          const clamped = clampToPlayArea(rawPos);
+          const isValid = isValidCueBallPlacement(clamped, ballsRef.current);
+          ballInHandRef.current = { x: clamped.x, y: clamped.y, isValid };
+
+          if (onlineRef.current) {
+            const now = performance.now();
+            if (now - lastBihBroadcastRef.current >= AIM_THROTTLE_MS) {
+              lastBihBroadcastRef.current = now;
+              void realtimeRoom.broadcast('ball_in_hand_update', {
+                playerId: onlineRef.current.myPlayerId,
+                x: clamped.x,
+                y: clamped.y,
+                isValid,
+                placed: false,
+              });
+            }
+          }
+        },
+        onBallInHandPlace: (rawPos) => {
+          if (matchRef.current.phase !== 'ball_in_hand' || !isLocalTurn()) return;
+          const clamped = clampToPlayArea(rawPos);
+          if (!isValidCueBallPlacement(clamped, ballsRef.current)) {
+            ballInHandRef.current = { x: clamped.x, y: clamped.y, isValid: false };
+            return;
+          }
+
+          const cue = ballsRef.current.find((b) => b.id === 0);
+          if (cue) {
+            cue.x = clamped.x;
+            cue.y = clamped.y;
+            cue.vx = 0;
+            cue.vy = 0;
+            cue.pocketed = false;
+            cue.sinkProgress = 0;
+            cue.sinkPocketPos = undefined;
+          }
+
+          ballInHandRef.current = null;
+          const curPlayer = matchRef.current.players[matchRef.current.currentPlayer];
+          matchRef.current = {
+            ...matchRef.current,
+            phase: 'aiming',
+            bannerText: TRANSLATIONS[localeRef.current].banners.cueBallPlaced(
+              curPlayer.name
+            ),
+            bannerTone: 'info',
+          };
+
+          if (onlineRef.current) {
+            void realtimeRoom.broadcast('ball_in_hand_update', {
+              playerId: onlineRef.current.myPlayerId,
+              x: clamped.x,
+              y: clamped.y,
+              isValid: true,
+              placed: true,
+            });
+          }
+
+          pushHudSnapshot();
+        },
+        onAimChange: (nextAim) => {
+          if (!isLocalTurn()) return;
+          const prevCharging = aimRef.current.isCharging;
+          aimRef.current = nextAim;
+
+          if (onlineRef.current && matchRef.current.phase === 'aiming') {
+            const now = performance.now();
+            const forceSend = prevCharging !== nextAim.isCharging;
+            if (forceSend || now - lastAimBroadcastRef.current >= AIM_THROTTLE_MS) {
+              lastAimBroadcastRef.current = now;
+              const cur = matchRef.current.currentPlayer;
+              void realtimeRoom.broadcast('aim_update', {
+                playerId: cur,
+                angle: nextAim.angle,
+                power: nextAim.power,
+                pullDistance: nextAim.pullDistance,
+                isCharging: nextAim.isCharging,
+                skillArmed: skillsRef.current[cur].isArmed,
+              });
+            }
+          }
+          pushHudSnapshot();
+        },
+        onShoot: (angleRad, normalizedPower) => {
+          if (matchRef.current.phase !== 'aiming' || !isLocalTurn()) return;
+
+          const shooterId = matchRef.current.currentPlayer;
+          const activeSkill = skillsRef.current[shooterId];
+          const execParams = computeShotExecutionParams(
+            activeSkill,
+            angleRad,
+            normalizedPower
+          );
+          const cueBall = ballsRef.current.find((b) => b.id === 0);
+          const cushionSeed = (Math.random() * 0xffffffff) >>> 0;
+
+          // Broadcast exact pre-computed shot parameters before local physics ticks
+          if (onlineRef.current && cueBall) {
+            void realtimeRoom.broadcast('shot_execute', {
+              playerId: shooterId,
+              finalAngle: execParams.angleRad,
+              power: normalizedPower,
+              powerMultiplier: execParams.powerMultiplier,
+              skillTriggered: execParams.triggeredSkill,
+              appliedDeviationDeg: execParams.appliedDeviationDeg,
+              cueBallPos: { x: cueBall.x, y: cueBall.y },
+              cushionSeed,
+            });
+          }
+
+          executeShotLocally({
+            shooterId,
+            finalAngle: execParams.angleRad,
+            power: normalizedPower,
+            powerMultiplier: execParams.powerMultiplier,
+            skillTriggered: execParams.triggeredSkill,
+            appliedDeviationDeg: execParams.appliedDeviationDeg,
+            cushionSeed,
+          });
+        },
+      },
+      cueSensitivityRef.current
+    );
+    inputControllerRef.current = controller;
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let accumulator = 0;
+    const fixedDt = GAME_CONFIG.physics.fixedDt;
+
+    const tick = (now: number) => {
+      const frameDt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      controller.update(frameDt);
+
+      // Advance cue follow-through lunge animation
+      if (followThroughRef.current) {
+        followThroughRef.current.progress += frameDt / 0.13;
+        if (followThroughRef.current.progress >= 1) {
+          followThroughRef.current = null;
+        }
+      }
+
+      // Update VFX burst particles
+      if (particlesRef.current.length > 0) {
+        const nextParticles: BurstParticle[] = [];
+        for (const p of particlesRef.current) {
+          p.life -= frameDt;
+          if (p.life > 0) {
+            p.x += p.vx * frameDt;
+            p.y += p.vy * frameDt;
+            p.vx *= Math.exp(-4.5 * frameDt);
+            p.vy *= Math.exp(-4.5 * frameDt);
+            nextParticles.push(p);
+          }
+        }
+        particlesRef.current = nextParticles;
+      }
+
+      // Update collision impact shockwave rings
+      if (impactRingsRef.current.length > 0) {
+        const nextRings: ImpactFlashRing[] = [];
+        for (const ring of impactRingsRef.current) {
+          ring.life -= frameDt;
+          if (ring.life > 0) nextRings.push(ring);
+        }
+        impactRingsRef.current = nextRings;
+      }
+
+      // Update damped screen shake
+      let shakeOffset: Vec2 = { x: 0, y: 0 };
+      if (shakeTimerRef.current > 0) {
+        shakeTimerRef.current = Math.max(0, shakeTimerRef.current - frameDt);
+        const progress =
+          shakeDurationRef.current > 0
+            ? shakeTimerRef.current / shakeDurationRef.current
+            : 0;
+        const amp = shakeAmplitudeRef.current * progress * progress;
+        shakeOffset = {
+          x: (Math.random() * 2 - 1) * amp,
+          y: (Math.random() * 2 - 1) * amp,
+        };
+      }
+
+      // Brief tactile hitstop freeze-frame on explosive high-speed first impact
+      const isHitstopped = hitstopTimerRef.current > 0;
+      if (isHitstopped) {
+        hitstopTimerRef.current = Math.max(0, hitstopTimerRef.current - frameDt);
+      }
+
+      if (!isHitstopped) {
+        accumulator += frameDt;
+      }
+      let maxSubStepsThisFrame = 0;
+      let maxBallImpact = 0;
+      let strongestImpactPoint: Vec2 | null = null;
+      let maxCushionImpact = 0;
+      const pocketedThisFrame: number[] = [];
+
+      const activeCushionDeviation = isJebsonPrecisionShotRef.current
+        ? 0
+        : GAME_CONFIG.physics.normalCushionDeviationDeg;
+      const activeGhostGroup = ghostPassGroupRef.current;
+
+      while (!isHitstopped && accumulator >= fixedDt) {
+        const stepRes = stepPhysics(
+          ballsRef.current,
+          fixedDt,
+          telemetryRef.current,
+          undefined,
+          activeCushionDeviation,
+          shotRandRef.current,
+          activeGhostGroup
+        );
+        if (stepRes.subStepsUsed > maxSubStepsThisFrame) {
+          maxSubStepsThisFrame = stepRes.subStepsUsed;
+        }
+        for (const bc of stepRes.ballCollisions) {
+          if (bc.impactSpeed > maxBallImpact) {
+            maxBallImpact = bc.impactSpeed;
+            strongestImpactPoint = bc.point;
+          }
+        }
+        for (const cc of stepRes.cushionCollisions) {
+          if (cc.impactSpeed > maxCushionImpact) maxCushionImpact = cc.impactSpeed;
+        }
+        if (stepRes.newlyPocketedIds.length > 0) {
+          pocketedThisFrame.push(...stepRes.newlyPocketedIds);
+        }
+        accumulator -= fixedDt;
+      }
+
+      if (maxBallImpact > 0) {
+        soundEngine.playBallCollision(maxBallImpact);
+
+        if (strongestImpactPoint && maxBallImpact >= 420) {
+          const normHit = Math.min(1, (maxBallImpact - 420) / 1100);
+          impactRingsRef.current.push({
+            x: strongestImpactPoint.x,
+            y: strongestImpactPoint.y,
+            life: 0.16,
+            maxLife: 0.16,
+            maxRadius: 22 + normHit * 24,
+            color: maxBallImpact >= 1050 ? '#fde047' : 'rgba(255, 255, 255, 0.9)',
+          });
+
+          if (maxBallImpact >= 650) {
+            const hitShakeAmp = 2.0 + normHit * 4.2;
+            if (
+              hitShakeAmp >= shakeAmplitudeRef.current * 0.6 ||
+              shakeTimerRef.current <= 0
+            ) {
+              shakeDurationRef.current = 0.16;
+              shakeTimerRef.current = 0.16;
+              shakeAmplitudeRef.current = hitShakeAmp;
+            }
+          }
+
+          if (maxBallImpact >= 880) {
+            particlesRef.current.push(
+              ...spawnImpactSparks(strongestImpactPoint, normHit)
+            );
+          }
+
+          if (maxBallImpact >= 1150 && !hitstopUsedThisShotRef.current) {
+            hitstopUsedThisShotRef.current = true;
+            hitstopTimerRef.current = 0.026;
+          }
+        }
+      }
+      if (maxCushionImpact > 0) {
+        soundEngine.playCushionBounce(maxCushionImpact);
+      }
+      for (const id of pocketedThisFrame) {
+        soundEngine.playPocketDrop(id === 0);
+      }
+
+      if (maxSubStepsThisFrame > 0) {
+        lastSubStepsRef.current = maxSubStepsThisFrame;
+      }
+
+      // Emit subtle violet phantom trail particles while Yun's ghost cue ball is moving
+      if (activeGhostGroup && matchRef.current.phase === 'shooting') {
+        const movingCue = ballsRef.current.find((b) => b.id === 0);
+        if (
+          movingCue &&
+          !movingCue.pocketed &&
+          Math.hypot(movingCue.vx, movingCue.vy) > 45 &&
+          Math.random() < 0.65
+        ) {
+          particlesRef.current.push({
+            x: movingCue.x + (Math.random() - 0.5) * 10,
+            y: movingCue.y + (Math.random() - 0.5) * 10,
+            vx: -movingCue.vx * 0.06 + (Math.random() - 0.5) * 18,
+            vy: -movingCue.vy * 0.06 + (Math.random() - 0.5) * 18,
+            life: 0.24,
+            maxLife: 0.24,
+            radius: 2.8 + Math.random() * 2.2,
+            color: Math.random() < 0.5 ? '#c084fc' : '#a78bfa',
+          });
+        }
+      }
+
+      // Evaluate 8-Ball rules once all balls have stopped
+      if (
+        matchRef.current.phase === 'shooting' &&
+        !areAnyBallsMoving(ballsRef.current)
+      ) {
+        const wasGhostShot = ghostPassGroupRef.current !== null;
+        ghostPassGroupRef.current = null;
+
+        const sess = onlineRef.current;
+        const isAuthoritativeShooter =
+          !sess || matchRef.current.currentPlayer === sess.myPlayerId;
+
+        if (isAuthoritativeShooter) {
+          // Safety guard: if ghost cue ball came to rest overlapping an opponent ball,
+          // gently nudge it to the nearest non-overlapping valid spot.
+          if (wasGhostShot) {
+            const cue = ballsRef.current.find((b) => b.id === 0);
+            if (cue && !cue.pocketed) {
+              const minD = GAME_CONFIG.physics.ballRadius * 2;
+              const overlaps = ballsRef.current.some(
+                (other) =>
+                  other.id !== 0 &&
+                  !other.pocketed &&
+                  Math.hypot(cue.x - other.x, cue.y - other.y) < minD - 0.1
+              );
+              if (overlaps) {
+                const safe = findNearestValidSpot(
+                  { x: cue.x, y: cue.y },
+                  ballsRef.current,
+                  0
+                );
+                cue.x = safe.x;
+                cue.y = safe.y;
+              }
+            }
+          }
+
+          const evaluation = evaluateShot(
+            matchRef.current,
+            ballsRef.current,
+            telemetryRef.current,
+            localeRef.current
+          );
+
+          if (evaluation.shouldRespotEightBall) {
+            const eight = ballsRef.current.find((b) => b.id === 8);
+            if (eight) {
+              const spot = findNearestValidSpot(
+                GAME_CONFIG.table.footSpot,
+                ballsRef.current,
+                8
+              );
+              eight.x = spot.x;
+              eight.y = spot.y;
+              eight.vx = 0;
+              eight.vy = 0;
+              eight.pocketed = false;
+              eight.sinkProgress = 0;
+              eight.sinkPocketPos = undefined;
+            }
+          }
+
+          if (evaluation.nextState.phase === 'game_over') {
+            soundEngine.playVictory();
+          } else if (evaluation.isFoul) {
+            soundEngine.playFoul();
+          }
+
+          skillsRef.current = disarmAllSkills(skillsRef.current);
+          matchRef.current = evaluation.nextState;
+
+          if (matchRef.current.phase === 'ball_in_hand') {
+            const cue = ballsRef.current.find((b) => b.id === 0);
+            const preferred =
+              cue && !cue.pocketed
+                ? { x: cue.x, y: cue.y }
+                : GAME_CONFIG.table.headSpot;
+            const safeSpot = findNearestValidSpot(preferred, ballsRef.current, 0);
+            ballInHandRef.current = {
+              x: safeSpot.x,
+              y: safeSpot.y,
+              isValid: isValidCueBallPlacement(safeSpot, ballsRef.current),
+            };
+          } else {
+            ballInHandRef.current = null;
+          }
+
+          // Broadcast authoritative turn_settled calibration snapshot to opponent
+          if (sess) {
+            void realtimeRoom.broadcast('turn_settled', {
+              balls: serializeBalls(ballsRef.current),
+              match: matchRef.current,
+              skills: {
+                1: { ...skillsRef.current[1] },
+                2: { ...skillsRef.current[2] },
+              },
+            });
+          }
+
+          pushHudSnapshot();
+        } else if (!awaitingTurnSyncRef.current) {
+          // Spectator's balls settled first; wait cleanly for shooter's authoritative turn_settled
+          awaitingTurnSyncRef.current = true;
+          pushHudSnapshot();
+        }
+      }
+
+      // Render cue stick & aiming preview for BOTH local active player and spectating remote aim
+      const showAimOverlay = matchRef.current.phase === 'aiming';
+      const activeSkill = skillsRef.current[matchRef.current.currentPlayer];
+      const isLawrenceArmed =
+        showAimOverlay &&
+        activeSkill.characterId === 'lawrence' &&
+        activeSkill.isArmed;
+      const isJebsonArmed =
+        showAimOverlay &&
+        activeSkill.characterId === 'jebson' &&
+        activeSkill.isArmed;
+      const isYunArmed =
+        showAimOverlay &&
+        activeSkill.characterId === 'yun' &&
+        activeSkill.isArmed &&
+        matchRef.current.tableState === 'assigned';
+      const activePlayerGroup =
+        matchRef.current.players[matchRef.current.currentPlayer].group;
+      const aimGhostGroup = isYunArmed ? getOpponentGroup(activePlayerGroup) : null;
+      const renderGhostGroup =
+        ghostPassGroupRef.current ?? aimGhostGroup;
+      const isYunGhostVisual = Boolean(renderGhostGroup);
+
+      const cueBall = ballsRef.current.find((b) => b.id === 0);
+      const trajectory =
+        showAimOverlay && cueBall && !cueBall.pocketed
+          ? computeTrajectoryPreview(
+              cueBall,
+              aimRef.current.angle,
+              ballsRef.current,
+              isJebsonArmed
+                ? GAME_CONFIG.aim.jebsonPreview
+                : GAME_CONFIG.aim.normalPreview,
+              undefined,
+              aimGhostGroup
+            )
+          : null;
+
+      renderBilliardsScene(ctx, {
+        balls: ballsRef.current,
+        aim: aimRef.current,
+        canShoot: showAimOverlay,
+        trajectory,
+        ballInHandPreview: ballInHandRef.current,
+        lawrenceCone: isLawrenceArmed
+          ? {
+              angleRad: aimRef.current.angle,
+              maxDeviationDeg: getLawrenceMaxDeviationDeg(),
+            }
+          : null,
+        isJebsonInsight: isJebsonArmed,
+        isYunGhost: isYunGhostVisual,
+        ghostPassGroup: renderGhostGroup,
+        strikeFollowThrough: followThroughRef.current,
+        particles: particlesRef.current,
+        impactRings: impactRingsRef.current,
+        shakeOffset,
+        powerMultiplier: isLawrenceArmed
+          ? GAME_CONFIG.skills.lawrence.powerMultiplier
+          : 1,
+        showPhysicsDebug: showPhysicsDebugRef.current,
+      });
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      controller.destroy();
+      inputControllerRef.current = null;
+    };
+  }, []);
+
+  const isPlacing =
+    matchRef.current.phase === 'ball_in_hand' && isLocalTurn();
+  const isSpectating = Boolean(onlineSession && !isLocalTurn());
+
+  return (
+    <div className="relative w-full max-w-[1140px] mx-auto">
+      <canvas
+        ref={canvasRef}
+        style={{
+          aspectRatio: `${TOTAL_CANVAS_WIDTH} / ${TOTAL_CANVAS_HEIGHT}`,
+        }}
+        className={`w-full h-auto block rounded-2xl shadow-[0_24px_70px_rgba(0,0,0,0.75)] touch-none ${
+          isSpectating
+            ? 'cursor-not-allowed'
+            : isPlacing
+              ? 'cursor-grab'
+              : 'cursor-crosshair'
+        }`}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,446 @@
+import type { CharacterId } from '../types/game';
+
+/**
+ * Realistic physically-inspired Web Audio synthesizer for billiards:
+ * - Ball-to-ball collisions use fixed-frequency phenolic resin sphere modal
+ *   resonances (~2.65kHz, 4.15kHz, 6.2kHz, 8.7kHz) excited by a 1.5ms broadband
+ *   impulse click (no electronic pitch sweeps!).
+ * - Cue strikes use dry leather-tip / maple-shaft resonant impulse transients.
+ * - Cushions use damped rubber thuds; pockets use hollow leather/wood rattles.
+ */
+class BilliardsSoundEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private muted = false;
+  private lastBallClackMs = 0;
+  private lastCushionThudMs = 0;
+  private impulseBuffer: AudioBuffer | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private gestureListenersAttached = false;
+
+  constructor() {
+    this.attachUnlockListeners();
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public setMuted(next: boolean): void {
+    this.muted = next;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(next ? 0 : 1.0, this.ctx.currentTime);
+    }
+    if (!next) {
+      this.unlock();
+      this.playBallCollision(420);
+    }
+  }
+
+  public unlock(): void {
+    if (typeof window === 'undefined') return;
+    const ctx = this.getOrCreateContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+  }
+
+  private attachUnlockListeners(): void {
+    if (this.gestureListenersAttached || typeof window === 'undefined') return;
+    this.gestureListenersAttached = true;
+
+    const handleGesture = () => {
+      const ctx = this.getOrCreateContext();
+      if (ctx && ctx.state === 'suspended') {
+        void ctx.resume();
+      }
+      if (ctx && ctx.state === 'running') {
+        window.removeEventListener('pointerdown', handleGesture, true);
+        window.removeEventListener('keydown', handleGesture, true);
+        window.removeEventListener('click', handleGesture, true);
+        window.removeEventListener('touchstart', handleGesture, true);
+      }
+    };
+
+    window.addEventListener('pointerdown', handleGesture, true);
+    window.addEventListener('keydown', handleGesture, true);
+    window.addEventListener('click', handleGesture, true);
+    window.addEventListener('touchstart', handleGesture, true);
+  }
+
+  private getOrCreateContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return null;
+
+      const ctx = new AudioCtx();
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-12, ctx.currentTime);
+      compressor.knee.setValueAtTime(10, ctx.currentTime);
+      compressor.ratio.setValueAtTime(4, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.002, ctx.currentTime);
+      compressor.release.setValueAtTime(0.09, ctx.currentTime);
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(this.muted ? 0 : 1.0, ctx.currentTime);
+
+      master.connect(compressor);
+      compressor.connect(ctx.destination);
+
+      this.ctx = ctx;
+      this.masterGain = master;
+    }
+    return this.ctx;
+  }
+
+  private withRunningContext(fn: (ctx: AudioContext, out: GainNode) => void): void {
+    if (this.muted) return;
+    const ctx = this.getOrCreateContext();
+    const out = this.masterGain;
+    if (!ctx || !out) return;
+
+    if (ctx.state === 'running') {
+      fn(ctx, out);
+    } else if (ctx.state === 'suspended') {
+      void ctx.resume().then(() => {
+        if (!this.muted && ctx.state === 'running') {
+          fn(ctx, out);
+        }
+      });
+    }
+  }
+
+  /**
+   * Short 4ms sharply decaying broadband impulse click for crisp physical contact.
+   */
+  private getImpulseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.impulseBuffer && this.impulseBuffer.sampleRate === ctx.sampleRate) {
+      return this.impulseBuffer;
+    }
+    const len = Math.floor(ctx.sampleRate * 0.012);
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.exp((-i / len) * 9);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    this.impulseBuffer = buffer;
+    return buffer;
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
+    const len = Math.floor(ctx.sampleRate * 0.16);
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buffer;
+    return buffer;
+  }
+
+  /**
+   * Dry leather cue-tip & maple-shaft strike against cue ball ("tock").
+   */
+  public playCueStrike(
+    speed: number,
+    isLawrencePower = false,
+    isYunGhost = false
+  ): void {
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+      const norm = Math.max(0.22, Math.min(1, speed / 1450));
+
+      // 1. Dry woody shaft-tip contact impulse (bandpass around 920 Hz)
+      const click = ctx.createBufferSource();
+      click.buffer = this.getImpulseBuffer(ctx);
+      const bp1 = ctx.createBiquadFilter();
+      bp1.type = 'bandpass';
+      bp1.frequency.setValueAtTime(920 + norm * 260, now);
+      bp1.Q.setValueAtTime(2.6, now);
+
+      const g1 = ctx.createGain();
+      g1.gain.setValueAtTime(0.85 * norm, now);
+      g1.gain.exponentialRampToValueAtTime(0.001, now + 0.028);
+
+      click.connect(bp1);
+      bp1.connect(g1);
+      g1.connect(out);
+      click.start(now);
+
+      // 2. Subtle cue-ball phenolic ping (2.5 kHz, very short 18ms)
+      const body = ctx.createOscillator();
+      const g2 = ctx.createGain();
+      body.type = 'sine';
+      body.frequency.setValueAtTime(2520, now);
+      g2.gain.setValueAtTime(0.22 * norm, now);
+      g2.gain.exponentialRampToValueAtTime(0.0008, now + 0.018);
+      body.connect(g2);
+      g2.connect(out);
+      body.start(now);
+      body.stop(now + 0.022);
+
+      // 3. Low woody thump (165 Hz) for physical strike weight
+      const low = ctx.createOscillator();
+      const gLow = ctx.createGain();
+      low.type = 'sine';
+      low.frequency.setValueAtTime(175, now);
+      low.frequency.exponentialRampToValueAtTime(88, now + 0.045);
+      gLow.gain.setValueAtTime(0.36 * norm, now);
+      gLow.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+      low.connect(gLow);
+      gLow.connect(out);
+      low.start(now);
+      low.stop(now + 0.055);
+
+      // 4. Lawrence empowered heavy impact punch
+      if (isLawrencePower) {
+        const punch = ctx.createOscillator();
+        const pGain = ctx.createGain();
+        punch.type = 'sine';
+        punch.frequency.setValueAtTime(135, now);
+        punch.frequency.exponentialRampToValueAtTime(44, now + 0.22);
+        pGain.gain.setValueAtTime(0.65, now);
+        pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+        punch.connect(pGain);
+        pGain.connect(out);
+        punch.start(now);
+        punch.stop(now + 0.25);
+      }
+
+      // 5. Yun phantom spectral shimmer on ghost strike
+      if (isYunGhost) {
+        const ghost = ctx.createOscillator();
+        const gGain = ctx.createGain();
+        ghost.type = 'sine';
+        ghost.frequency.setValueAtTime(560, now);
+        ghost.frequency.exponentialRampToValueAtTime(1120, now + 0.18);
+        gGain.gain.setValueAtTime(0.24, now);
+        gGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+        ghost.connect(gGain);
+        gGain.connect(out);
+        ghost.start(now);
+        ghost.stop(now + 0.21);
+      }
+    });
+  }
+
+  /**
+   * Authentic phenolic resin billiard ball-to-ball "CLACK":
+   * Broadband 1.5ms contact click + 4 fixed inharmonic solid-sphere modal resonances
+   * with rapid natural decay (~14-26ms). No synthetic pitch bending.
+   */
+  public playBallCollision(impactSpeed: number): void {
+    if (impactSpeed < 16) return;
+    const nowMs = performance.now();
+    // Allow rapid break-rack cascades while preventing exact same-frame clipping
+    if (nowMs - this.lastBallClackMs < 14) return;
+    this.lastBallClackMs = nowMs;
+
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+      // Perceptual velocity curve: soft taps stay delicate, hard hits snap sharply
+      const intensity = Math.pow(Math.max(0.08, Math.min(1, impactSpeed / 920)), 0.85);
+      const jitter = 0.97 + Math.random() * 0.06;
+
+      // 1. Ultra-crisp contact impulse (high-passed noise burst, ~3ms)
+      const click = ctx.createBufferSource();
+      click.buffer = this.getImpulseBuffer(ctx);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(4800 * jitter, now);
+      hp.Q.setValueAtTime(1.1, now);
+      const cGain = ctx.createGain();
+      cGain.gain.setValueAtTime(0.95 * intensity, now);
+      cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.012);
+      click.connect(hp);
+      hp.connect(cGain);
+      cGain.connect(out);
+      click.start(now);
+
+      // 2. Phenolic sphere acoustic modal resonances (fixed frequencies, fast decay)
+      const modes: Array<{ freq: number; amp: number; decay: number }> = [
+        { freq: 2680 * jitter, amp: 0.42, decay: 0.024 },
+        { freq: 4180 * jitter, amp: 0.34, decay: 0.019 },
+        { freq: 6350 * jitter, amp: 0.22, decay: 0.014 },
+        { freq: 8750 * jitter, amp: 0.12, decay: 0.009 },
+      ];
+
+      for (const m of modes) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(m.freq, now);
+        g.gain.setValueAtTime(m.amp * intensity, now);
+        g.gain.exponentialRampToValueAtTime(0.0006, now + m.decay);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(now);
+        osc.stop(now + m.decay + 0.004);
+      }
+    });
+  }
+
+  /**
+   * Muffled rubber cushion rebound thud.
+   */
+  public playCushionBounce(impactSpeed: number): void {
+    if (impactSpeed < 20) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastCushionThudMs < 24) return;
+    this.lastCushionThudMs = nowMs;
+
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+      const intensity = Math.max(0.16, Math.min(1, impactSpeed / 850));
+
+      // Muffled low-pass thump
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.getNoiseBuffer(ctx);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(240 + intensity * 140, now);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.45 * intensity, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      noise.connect(lp);
+      lp.connect(nGain);
+      nGain.connect(out);
+      noise.start(now);
+      noise.stop(now + 0.06);
+
+      // Soft rubber body resonance
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(115, now);
+      osc.frequency.exponentialRampToValueAtTime(56, now + 0.065);
+      g.gain.setValueAtTime(0.32 * intensity, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.075);
+    });
+  }
+
+  /**
+   * Realistic hollow pocket drop + leather/rail rattle.
+   */
+  public playPocketDrop(isCueBall = false): void {
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+      // Two staggered dull woody/leather drop impacts
+      const hits = isCueBall ? [0, 0.065] : [0, 0.055, 0.11];
+      hits.forEach((delay, idx) => {
+        const t = now + delay;
+        const amp = 0.42 / (idx + 1);
+
+        const noise = ctx.createBufferSource();
+        noise.buffer = this.getImpulseBuffer(ctx);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(isCueBall ? 280 : 420 - idx * 60, t);
+        bp.Q.setValueAtTime(2.0, t);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(amp, t);
+        ng.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+        noise.connect(bp);
+        bp.connect(ng);
+        ng.connect(out);
+        noise.start(t);
+
+        const osc = ctx.createOscillator();
+        const og = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(isCueBall ? 150 : 210 - idx * 25, t);
+        osc.frequency.exponentialRampToValueAtTime(75, t + 0.08);
+        og.gain.setValueAtTime(amp * 0.75, t);
+        og.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+        osc.connect(og);
+        og.connect(out);
+        osc.start(t);
+        osc.stop(t + 0.09);
+      });
+    });
+  }
+
+  public playSkillToggle(characterId: CharacterId, armed: boolean): void {
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      if (characterId === 'lawrence') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(armed ? 180 : 260, now);
+        osc.frequency.exponentialRampToValueAtTime(armed ? 340 : 140, now + 0.1);
+        gain.gain.setValueAtTime(0.24, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      } else if (characterId === 'yun') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(armed ? 420 : 640, now);
+        osc.frequency.exponentialRampToValueAtTime(armed ? 780 : 380, now + 0.16);
+        gain.gain.setValueAtTime(0.24, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      } else {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(armed ? 580 : 720, now);
+        osc.frequency.exponentialRampToValueAtTime(armed ? 920 : 480, now + 0.11);
+        gain.gain.setValueAtTime(0.22, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+      }
+
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.14);
+    });
+  }
+
+  public playFoul(): void {
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(240, now);
+      osc.frequency.setValueAtTime(175, now + 0.1);
+      gain.gain.setValueAtTime(0.28, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    });
+  }
+
+  public playVictory(): void {
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((freq, idx) => {
+        const start = now + idx * 0.085;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.26, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.4);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(start);
+        osc.stop(start + 0.42);
+      });
+    });
+  }
+}
+
+export const soundEngine = new BilliardsSoundEngine();
