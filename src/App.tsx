@@ -27,6 +27,11 @@ import {
   type OnlineCanvasSession,
 } from './components/BilliardsCanvas';
 import { CharacterSelectScreen } from './components/CharacterSelectScreen';
+import {
+  PlayerCardTopFlames,
+  PowerBarFlames,
+  StreakFireBadge,
+} from './components/DynamicFlame';
 import type { OnlineMatchStartConfig } from './components/OnlineLobbyPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { GAME_CONFIG } from './config/gameConfig';
@@ -120,6 +125,7 @@ interface PlayerHudCardProps {
   eightBallOnTable: boolean;
   shotsTaken: number;
   foulsCommitted: number;
+  streakCount: number;
   align: 'left' | 'right';
   onToggleSkill: () => void;
 }
@@ -139,6 +145,7 @@ function PlayerHudCard({
   eightBallOnTable,
   shotsTaken,
   foulsCommitted,
+  streakCount,
   align,
   onToggleSkill,
 }: PlayerHudCardProps) {
@@ -150,19 +157,24 @@ function PlayerHudCard({
   const isYun = skill.characterId === 'yun';
   const isReady = canActivateSkill(skill, tableState);
   const isYunOpenBlocked = isYun && tableState === 'open';
+  const isOnFire = streakCount >= 2;
 
-  const activeBorder = isLawrence
-    ? 'bg-orange-950/35 border-orange-400/75 shadow-[0_0_26px_rgba(249,115,22,0.22)]'
-    : isYun
-      ? 'bg-violet-950/40 border-violet-400/75 shadow-[0_0_26px_rgba(167,139,250,0.25)]'
-      : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
+  const activeBorder = isOnFire
+    ? 'bg-gradient-to-br from-orange-950/60 via-amber-950/40 to-rose-950/50 border-orange-400/90 shadow-[0_0_32px_rgba(249,115,22,0.38)]'
+    : isLawrence
+      ? 'bg-orange-950/35 border-orange-400/75 shadow-[0_0_26px_rgba(249,115,22,0.22)]'
+      : isYun
+        ? 'bg-violet-950/40 border-violet-400/75 shadow-[0_0_26px_rgba(167,139,250,0.25)]'
+        : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
 
   return (
     <div
-      className={`rounded-2xl px-4 py-3 border transition-all duration-200 flex flex-col justify-between gap-2 ${
+      className={`relative rounded-2xl px-4 py-3 border transition-all duration-200 flex flex-col justify-between gap-2 overflow-visible ${
         isActive ? activeBorder : 'bg-slate-900/65 border-white/10 opacity-75'
       }`}
     >
+      {/* Continuous live flame wall burning along the entire top edge of the player card */}
+      {isOnFire && <PlayerCardTopFlames intense={streakCount >= 3} />}
       {/* Top Row: Avatar, Player & Character Title */}
       <div
         className={`flex items-center justify-between gap-2 ${
@@ -244,6 +256,9 @@ function PlayerHudCard({
             </div>
           </div>
         </div>
+
+        {/* Clean Streak Count Pill Badge when >= 2 consecutive pocketed balls */}
+        {isOnFire && <StreakFireBadge label={th.streakBadge(streakCount)} />}
       </div>
 
       {/* Middle Row: Remaining Target Balls */}
@@ -697,7 +712,7 @@ export default function App() {
     : false;
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#0f2922_0%,_#060d14_65%,_#02060a_100%)] text-slate-100 flex flex-col items-center justify-center px-4 py-4 gap-3">
+    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#0f2922_0%,_#060d14_65%,_#02060a_100%)] text-slate-100 flex flex-col items-center justify-center px-4 pt-8 pb-4 gap-3">
       {/* Top 2-Player Match & Skill HUD */}
       <header className="w-full max-w-[1140px] flex flex-col gap-2.5">
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_250px_1fr] gap-3 items-stretch">
@@ -720,6 +735,7 @@ export default function App() {
             eightBallOnTable={hud.eightBallOnTable}
             shotsTaken={p1.shotsTaken}
             foulsCommitted={p1.foulsCommitted}
+            streakCount={p1.streakCount}
             align="left"
             onToggleSkill={handleToggleSkill}
           />
@@ -843,6 +859,7 @@ export default function App() {
             eightBallOnTable={hud.eightBallOnTable}
             shotsTaken={p2.shotsTaken}
             foulsCommitted={p2.foulsCommitted}
+            streakCount={p2.streakCount}
             align="right"
             onToggleSkill={handleToggleSkill}
           />
@@ -896,33 +913,52 @@ export default function App() {
       />
 
       {/* Bottom Power Gauge & Controls Bar */}
-      <footer className="w-full max-w-[1140px] bg-slate-900/75 border border-white/10 backdrop-blur-md rounded-2xl px-5 py-3 flex flex-col gap-2 shadow-lg">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <footer className="w-full max-w-[1140px] bg-slate-900/75 border border-white/10 backdrop-blur-md rounded-2xl px-5 py-3 flex flex-col gap-2 shadow-lg overflow-visible">
+        <div className="flex flex-wrap items-center justify-between gap-4 overflow-visible">
           {/* Power Bar */}
-          <div className="flex items-center gap-3 flex-1 min-w-[260px]">
+          <div className="flex items-center gap-3 flex-1 min-w-[260px] overflow-visible">
             <span className="text-xs font-semibold text-slate-300 whitespace-nowrap flex items-center gap-1.5">
-              {isLawrencePower ? (
-                <Flame className="w-3.5 h-3.5 text-orange-400" />
+              {isLawrencePower || powerPct >= 99 ? (
+                <Flame className="w-3.5 h-3.5 text-orange-400 animate-pulse" />
               ) : (
                 <Crosshair className="w-3.5 h-3.5 text-emerald-400" />
               )}
               {isLawrencePower ? th.powerBoosted : th.powerNormal}
             </span>
-            <div className="relative flex-1 h-3 bg-slate-950 rounded-full overflow-hidden border border-white/10">
+            <div className="relative flex-1 h-3.5 overflow-visible">
               <div
-                className={`h-full transition-[width] duration-75 rounded-full ${
-                  isLawrencePower
-                    ? 'bg-gradient-to-r from-amber-400 via-orange-500 to-rose-600'
-                    : powerPct >= 99
-                      ? 'bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500'
-                      : 'bg-gradient-to-r from-emerald-400 via-lime-400 to-amber-400'
+                className={`relative w-full h-full bg-slate-950 rounded-full overflow-hidden border transition-shadow ${
+                  powerPct >= 99
+                    ? 'border-orange-400/90 shadow-[0_0_20px_rgba(249,115,22,0.7)]'
+                    : 'border-white/10'
                 }`}
-                style={{ width: `${powerPct}%` }}
-              />
+              >
+                <div
+                  className={`h-full transition-[width] duration-75 rounded-full ${
+                    powerPct >= 99
+                      ? 'animate-fire-bar'
+                      : isLawrencePower
+                        ? 'bg-gradient-to-r from-amber-400 via-orange-500 to-rose-600'
+                        : 'bg-gradient-to-r from-emerald-400 via-lime-400 to-amber-400'
+                  }`}
+                  style={{
+                    width: `${powerPct}%`,
+                    ...(powerPct >= 99
+                      ? {
+                          backgroundImage: isLawrencePower
+                            ? 'linear-gradient(90deg, #dc2626, #f97316, #fde047, #f97316, #dc2626)'
+                            : 'linear-gradient(90deg, #ea580c, #facc15, #f97316, #ef4444, #ea580c)',
+                        }
+                      : {}),
+                  }}
+                />
+              </div>
+              {/* Dynamic flickering flames along the power bar when fully charged (100%) */}
+              {powerPct >= 99 && <PowerBarFlames isBoosted={isLawrencePower} />}
             </div>
             <span
               className={`text-xs font-mono font-bold w-16 text-right ${
-                isLawrencePower ? 'text-orange-300' : 'text-emerald-300'
+                powerPct >= 99 || isLawrencePower ? 'text-orange-300' : 'text-emerald-300'
               }`}
             >
               {powerPct}%{isLawrencePower ? '×1.5' : ''}

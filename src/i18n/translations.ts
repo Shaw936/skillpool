@@ -55,6 +55,7 @@ export interface Translations {
     groupPrefix: string;
     shotsLabel: (n: number) => string;
     foulsLabel: (n: number) => string;
+    streakBadge: (n: number) => string;
     openTableHint: string;
     pocketEightToWin: string;
     ballTooltip: (id: number) => string;
@@ -273,6 +274,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       groupPrefix: '花色：',
       shotsLabel: (n) => `出杆 ${n}`,
       foulsLabel: (n) => `犯规 ${n}`,
+      streakBadge: (n) => `${n} 连击`,
       openTableHint: '开放球台（合法进袋后自动锁定花色）',
       pocketEightToWin: '击进 8 号黑八即获胜',
       ballTooltip: (id) => `${id}号球`,
@@ -511,6 +513,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       groupPrefix: 'Group: ',
       shotsLabel: (n) => `Shots ${n}`,
       foulsLabel: (n) => `Fouls ${n}`,
+      streakBadge: (n) => `${n}x STREAK`,
       openTableHint: 'Open table (first legal pot assigns Solids / Stripes)',
       pocketEightToWin: 'Legally pocket the 8-ball to win',
       ballTooltip: (id) => `Ball #${id}`,

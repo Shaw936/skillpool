@@ -145,6 +145,8 @@ export interface PlayerMatchState {
   group: AssignedGroup;
   shotsTaken: number;
   foulsCommitted: number;
+  /** Consecutive legally pocketed balls in the current active streak */
+  streakCount: number;
 }
 
 export interface MatchState {

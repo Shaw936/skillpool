@@ -63,6 +63,7 @@ export function createInitialMatchState(
         group: null,
         shotsTaken: 0,
         foulsCommitted: 0,
+        streakCount: 0,
       },
       2: {
         id: 2,
@@ -70,6 +71,7 @@ export function createInitialMatchState(
         group: null,
         shotsTaken: 0,
         foulsCommitted: 0,
+        streakCount: 0,
       },
     },
     turnNumber: 1,
@@ -234,6 +236,8 @@ export function evaluateShot(
   // --- 2. Break Shot Special Resolution ---
   if (state.isBreakShot) {
     if (eightPocketed && foulReason === null) {
+      const breakPotted = pocketedSolids.length + pocketedStripes.length;
+      nextPlayers[shooterId].streakCount += breakPotted;
       return {
         nextState: {
           ...state,
@@ -248,13 +252,15 @@ export function evaluateShot(
         },
         shouldRespotEightBall: true,
         turnSwitched: false,
-        legallyPocketedOwnCount: pocketedSolids.length + pocketedStripes.length,
+        legallyPocketedOwnCount: breakPotted,
         isFoul: false,
       };
     }
 
     if (foulReason !== null) {
       nextPlayers[shooterId].foulsCommitted += 1;
+      nextPlayers[shooterId].streakCount = 0;
+      nextPlayers[opponentId].streakCount = 0;
       return {
         nextState: {
           ...state,
@@ -277,6 +283,7 @@ export function evaluateShot(
 
     const breakObjectCount = pocketedSolids.length + pocketedStripes.length;
     if (breakObjectCount > 0) {
+      nextPlayers[shooterId].streakCount += breakObjectCount;
       return {
         nextState: {
           ...state,
@@ -296,6 +303,8 @@ export function evaluateShot(
       };
     }
 
+    nextPlayers[shooterId].streakCount = 0;
+    nextPlayers[opponentId].streakCount = 0;
     return {
       nextState: {
         ...state,
@@ -319,6 +328,7 @@ export function evaluateShot(
   // --- 3. Non-Break 8-Ball Pocketed (Instant Win or Instant Loss) ---
   if (eightPocketed) {
     if (!wasOnEightBall) {
+      nextPlayers[shooterId].streakCount = 0;
       const reason = b.earlyEightLoss(shooter.name);
       return {
         nextState: {
@@ -340,6 +350,7 @@ export function evaluateShot(
 
     if (foulReason !== null) {
       nextPlayers[shooterId].foulsCommitted += 1;
+      nextPlayers[shooterId].streakCount = 0;
       const reason = b.eightFoulLoss(
         shooter.name,
         formatFoulReason(foulReason, locale)
@@ -362,6 +373,7 @@ export function evaluateShot(
       };
     }
 
+    nextPlayers[shooterId].streakCount += 1;
     const reason = b.cleanEightWin(shooter.name);
     return {
       nextState: {
@@ -384,6 +396,8 @@ export function evaluateShot(
   // --- 4. Non-Break Foul (8-ball NOT pocketed) -> Opponent Ball-in-Hand ---
   if (foulReason !== null) {
     nextPlayers[shooterId].foulsCommitted += 1;
+    nextPlayers[shooterId].streakCount = 0;
+    nextPlayers[opponentId].streakCount = 0;
     return {
       nextState: {
         ...state,
@@ -418,7 +432,6 @@ export function evaluateShot(
       } else if (hasStripe && !hasSolid) {
         lockedGroup = 'stripe';
       } else {
-        // Both solids and stripes pocketed on same legal shot: lock by first-contact ball group
         const firstGroup = firstHit !== null ? getBallGroup(firstHit) : 'solid';
         lockedGroup = firstGroup === 'stripe' ? 'stripe' : 'solid';
       }
@@ -428,6 +441,7 @@ export function evaluateShot(
       nextPlayers[opponentId].group = oppGroup;
 
       const ownCount = lockedGroup === 'solid' ? pocketedSolids.length : pocketedStripes.length;
+      nextPlayers[shooterId].streakCount += ownCount;
       const remAfter = getRemainingBallsForGroup(balls, lockedGroup).length;
       const lockedLabel = formatGroupName(lockedGroup, locale);
 
@@ -452,7 +466,8 @@ export function evaluateShot(
       };
     }
 
-    // Legal shot on open table, no balls pocketed -> switch turn, stay open
+    nextPlayers[shooterId].streakCount = 0;
+    nextPlayers[opponentId].streakCount = 0;
     return {
       nextState: {
         ...state,
@@ -473,6 +488,7 @@ export function evaluateShot(
 
   // --- 6. Assigned Table Legal Shot (8-ball NOT pocketed) ---
   if (ownPocketedThisShot > 0) {
+    nextPlayers[shooterId].streakCount += ownPocketedThisShot;
     const justCleared = remainingOwnAfter === 0;
     return {
       nextState: {
@@ -494,6 +510,8 @@ export function evaluateShot(
   }
 
   // No own ball pocketed (either nothing pocketed, or only opponent ball pocketed) -> switch turn
+  nextPlayers[shooterId].streakCount = 0;
+  nextPlayers[opponentId].streakCount = 0;
   const oppGroupRem = getRemainingBallsForGroup(balls, nextPlayers[opponentId].group).length;
   const isOppOnEight =
     nextPlayers[opponentId].group !== null && oppGroupRem === 0;
