@@ -39,6 +39,8 @@ export interface RenderOptions {
   ghostPassGroup?: 'solid' | 'stripe' | null;
   /** Whether Yun's ghost cue ball also phases through the 8-ball on this shot */
   ghostPassEight?: boolean;
+  /** First target ball ID currently imbued with Yun's Ghost Conduction aura */
+  ghostedTargetBallId?: number | null;
   /** Jump shot (W) airborne clearance & landing preview */
   jumpPreview?: JumpPreview | null;
   /** Curve / Massé shot (E) curved aiming preview */
@@ -76,6 +78,7 @@ export function renderBilliardsScene(
     isYunGhost = false,
     ghostPassGroup = null,
     ghostPassEight = false,
+    ghostedTargetBallId = null,
     jumpPreview = null,
     curvePreview = null,
     strikeFollowThrough = null,
@@ -149,20 +152,27 @@ export function renderBilliardsScene(
     }
   }
   const cueIsAirborne = Boolean(cueBall && !cueBall.pocketed && (cueBall.z ?? 0) > 0);
+  const ghostedTargetBall =
+    ghostedTargetBallId !== null
+      ? balls.find((b) => b.id === ghostedTargetBallId && !b.pocketed) ?? null
+      : null;
   for (const ball of balls) {
     if (!ball.pocketed) {
       // During Ball-in-Hand placement, hide the old cue ball so the cursor ghost is unambiguous
       if (ballInHandPreview && ball.id === 0) continue;
-      // Draw ghost or airborne cue ball LAST so it visibly passes/flies over other balls
+      // Draw ghost/airborne cue ball and ghost-conducted target ball LAST so they visibly pass over blockers
       if ((isYunGhost || cueIsAirborne) && ball.id === 0) continue;
+      if (ghostedTargetBall && ball.id === ghostedTargetBall.id) continue;
       const isPassable = Boolean(
         isYunGhost &&
-          ghostPassGroup &&
-          (ball.group === ghostPassGroup ||
+          ((ghostPassGroup !== null && ball.group === ghostPassGroup) ||
             (ghostPassEight && ball.group === 'eight'))
       );
       drawBall(ctx, ball, false, isPassable);
     }
+  }
+  if (ghostedTargetBall) {
+    drawBall(ctx, ghostedTargetBall, true, false);
   }
   if ((isYunGhost || cueIsAirborne) && cueBall && !cueBall.pocketed && !ballInHandPreview) {
     drawBall(ctx, cueBall, isYunGhost, false);
@@ -687,6 +697,47 @@ function drawImpactRings(
       continue;
     }
 
+    if (ring.isPortal) {
+      const radius = 8 + (ring.maxRadius - 8) * eased;
+      const fade = Math.max(0, 1 - t);
+
+      // Soft violet/fuchsia dimensional rift glow
+      const portalGrad = ctx.createRadialGradient(
+        ring.x,
+        ring.y,
+        2,
+        ring.x,
+        ring.y,
+        radius
+      );
+      portalGrad.addColorStop(0, `rgba(232, 121, 249, ${(fade * 0.55).toFixed(3)})`);
+      portalGrad.addColorStop(0.55, `rgba(168, 85, 247, ${(fade * 0.34).toFixed(3)})`);
+      portalGrad.addColorStop(1, 'rgba(139, 92, 246, 0)');
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = portalGrad;
+      ctx.fill();
+
+      // Outer violet rift ring
+      ctx.globalAlpha = Math.min(1, fade * 0.95);
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = Math.max(1.2, 4.2 * fade);
+      ctx.stroke();
+
+      // Inner bright fuchsia-white core ring
+      const innerR = Math.max(3, radius * 0.58);
+      ctx.globalAlpha = Math.min(1, fade * 0.85);
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, innerR, 0, Math.PI * 2);
+      ctx.strokeStyle = '#f5d0fe';
+      ctx.lineWidth = Math.max(1, 2.2 * fade);
+      ctx.stroke();
+      continue;
+    }
+
     const radius = 5 + (ring.maxRadius - 5) * eased;
     const alpha = Math.max(0, (1 - t) * 0.85);
     ctx.globalAlpha = alpha;
@@ -954,6 +1005,33 @@ function drawTrajectoryPreview(
     ctx.setLineDash(isJebsonInsight ? [9, 5] : [7, 6]);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // Draw violet entry & exit portal markers when Yun's Rail Warp is previewed
+    if (preview.railWarp) {
+      const { entryPortal, exitPortal } = preview.railWarp;
+      const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.009);
+      const drawPortalNode = (pt: Vec2, isExit: boolean) => {
+        const haloR = 13 + pulse * 4;
+        const pGrad = ctx.createRadialGradient(pt.x, pt.y, 2, pt.x, pt.y, haloR);
+        pGrad.addColorStop(0, isExit ? 'rgba(240, 171, 252, 0.95)' : 'rgba(192, 132, 252, 0.95)');
+        pGrad.addColorStop(0.55, isExit ? 'rgba(217, 70, 239, 0.45)' : 'rgba(139, 92, 246, 0.45)');
+        pGrad.addColorStop(1, 'rgba(139, 92, 246, 0)');
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, haloR, 0, Math.PI * 2);
+        ctx.fillStyle = pGrad;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = isExit ? '#f5d0fe' : '#ddd6fe';
+        ctx.fill();
+        ctx.strokeStyle = isExit ? '#d946ef' : '#a855f7';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      };
+      drawPortalNode(entryPortal, false);
+      drawPortalNode(exitPortal, true);
+    }
 
     // Draw cushion bounce node markers for Jebson's multi-bounce cue path
     if (isJebsonInsight && preview.cuePath.length > 1) {

@@ -12,6 +12,8 @@ import {
   createSeededRandom,
   stepPhysics,
   strikeCueBall,
+  type GhostConductionState,
+  type RailWarpState,
   type ShockwaveTriggerState,
 } from '../engine/physics';
 import {
@@ -66,6 +68,7 @@ import type {
   MatchState,
   PlayerId,
   PlayerSkillState,
+  RailWarpEvent,
   ShotMode,
   ShotTelemetry,
   Vec2,
@@ -190,6 +193,27 @@ function spawnImpactSparks(origin: Vec2, intensity: number): BurstParticle[] {
   return particles;
 }
 
+function spawnPortalBurst(origin: Vec2): BurstParticle[] {
+  const colors = ['#e879f9', '#c084fc', '#a855f7', '#f5d0fe', '#818cf8'];
+  const particles: BurstParticle[] = [];
+  for (let i = 0; i < 18; i++) {
+    const dir = Math.random() * Math.PI * 2;
+    const speed = 55 + Math.random() * 175;
+    const maxLife = 0.24 + Math.random() * 0.22;
+    particles.push({
+      x: origin.x,
+      y: origin.y,
+      vx: Math.cos(dir) * speed,
+      vy: Math.sin(dir) * speed,
+      life: maxLife,
+      maxLife,
+      radius: 2.0 + Math.random() * 2.6,
+      color: colors[Math.floor(Math.random() * colors.length)],
+    });
+  }
+  return particles;
+}
+
 export function BilliardsCanvas({
   matchVersion,
   locale,
@@ -239,6 +263,15 @@ export function BilliardsCanvas({
   const isLawrenceShotRef = useRef(false);
   /** Mutable one-shot trigger state for Lawrence's first-contact radial shockwave */
   const lawrenceShockwaveRef = useRef<ShockwaveTriggerState>({ armed: false });
+  /** True during a shot fired with Yun's Ghost Cue · Rail Warp */
+  const isYunShotRef = useRef(false);
+  /** Mutable remaining rail-warp counter for Yun's active shot (1 per shot) */
+  const yunRailWarpRef = useRef<RailWarpState>({ remainingWarps: 0 });
+  /** Mutable ghost conduction state tracking the first object ball struck by Yun's ghost cue */
+  const yunGhostConductionRef = useRef<GhostConductionState>({
+    active: false,
+    ghostedTargetBallId: null,
+  });
   /** Opponent ball group bypassed by Yun's Ghost Cue during the active shot */
   const ghostPassGroupRef = useRef<'solid' | 'stripe' | null>(null);
   /** Whether Yun's Ghost Cue also bypasses the 8-ball during the active shot */
@@ -393,10 +426,20 @@ export function BilliardsCanvas({
     isLawrenceShotRef.current = skillTriggered === 'lawrence';
     lawrenceShockwaveRef.current = { armed: skillTriggered === 'lawrence' };
     isJebsonPrecisionShotRef.current = skillTriggered === 'jebson';
+    isYunShotRef.current = skillTriggered === 'yun';
+    yunRailWarpRef.current = {
+      remainingWarps:
+        skillTriggered === 'yun' ? GAME_CONFIG.skills.yun.maxWarpsPerShot : 0,
+    };
+    yunGhostConductionRef.current = {
+      active: skillTriggered === 'yun',
+      ghostedTargetBallId: null,
+    };
     if (skillTriggered === 'yun') {
       const shooterGroup = matchRef.current.players[shooterId].group;
       ghostPassGroupRef.current = getOpponentGroup(shooterGroup);
       ghostPassEightRef.current =
+        matchRef.current.tableState === 'open' ||
         getRemainingBallsForGroup(ballsRef.current, shooterGroup).length > 0;
     } else {
       ghostPassGroupRef.current = null;
@@ -646,6 +689,9 @@ export function BilliardsCanvas({
       skillsRef.current = payload.skills;
       isLawrenceShotRef.current = false;
       lawrenceShockwaveRef.current = { armed: false };
+      isYunShotRef.current = false;
+      yunRailWarpRef.current = { remainingWarps: 0 };
+      yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
       ghostPassGroupRef.current = null;
       ghostPassEightRef.current = false;
       shotModeRef.current = 'normal';
@@ -707,6 +753,9 @@ export function BilliardsCanvas({
     hitstopUsedThisShotRef.current = false;
     isLawrenceShotRef.current = false;
     lawrenceShockwaveRef.current = { armed: false };
+    isYunShotRef.current = false;
+    yunRailWarpRef.current = { remainingWarps: 0 };
+    yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
     isJebsonPrecisionShotRef.current = false;
     ghostPassGroupRef.current = null;
     ghostPassEightRef.current = false;
@@ -963,6 +1012,7 @@ export function BilliardsCanvas({
       let strongestImpactPoint: Vec2 | null = null;
       let maxCushionImpact = 0;
       let shockwavePointThisFrame: Vec2 | null = null;
+      let railWarpThisFrame: RailWarpEvent | null = null;
       const pocketedThisFrame: number[] = [];
 
       const activeCushionDeviation = isJebsonPrecisionShotRef.current
@@ -981,13 +1031,18 @@ export function BilliardsCanvas({
           shotRandRef.current,
           activeGhostGroup,
           activeGhostEight,
-          lawrenceShockwaveRef.current
+          lawrenceShockwaveRef.current,
+          yunRailWarpRef.current,
+          yunGhostConductionRef.current
         );
         if (stepRes.subStepsUsed > maxSubStepsThisFrame) {
           maxSubStepsThisFrame = stepRes.subStepsUsed;
         }
         if (stepRes.shockwavePoint) {
           shockwavePointThisFrame = stepRes.shockwavePoint;
+        }
+        if (stepRes.railWarpEvent) {
+          railWarpThisFrame = stepRes.railWarpEvent;
         }
         for (const bc of stepRes.ballCollisions) {
           if (bc.impactSpeed > maxBallImpact) {
@@ -1026,6 +1081,36 @@ export function BilliardsCanvas({
           GAME_CONFIG.skills.lawrence.screenShakeIntensity * 1.15
         );
         soundEngine.playBallCollision(2200);
+      }
+
+      // Yun Rail Warp VFX: synchronized violet portal rifts at entry & exit rails
+      if (railWarpThisFrame) {
+        const portalDur = GAME_CONFIG.skills.yun.warpPortalVisualDuration;
+        impactRingsRef.current.push(
+          {
+            x: railWarpThisFrame.entryPortal.x,
+            y: railWarpThisFrame.entryPortal.y,
+            life: portalDur,
+            maxLife: portalDur,
+            maxRadius: 48,
+            color: '#c084fc',
+            isPortal: true,
+          },
+          {
+            x: railWarpThisFrame.exitPortal.x,
+            y: railWarpThisFrame.exitPortal.y,
+            life: portalDur,
+            maxLife: portalDur,
+            maxRadius: 48,
+            color: '#e879f9',
+            isPortal: true,
+          }
+        );
+        particlesRef.current.push(
+          ...spawnPortalBurst(railWarpThisFrame.entryPortal),
+          ...spawnPortalBurst(railWarpThisFrame.exitPortal)
+        );
+        soundEngine.playSkillToggle('yun', true);
       }
 
       if (maxBallImpact > 0) {
@@ -1077,25 +1162,31 @@ export function BilliardsCanvas({
         lastSubStepsRef.current = maxSubStepsThisFrame;
       }
 
-      // Emit subtle violet phantom trail particles while Yun's ghost cue ball is moving
-      if (activeGhostGroup && matchRef.current.phase === 'shooting') {
-        const movingCue = ballsRef.current.find((b) => b.id === 0);
-        if (
-          movingCue &&
-          !movingCue.pocketed &&
-          Math.hypot(movingCue.vx, movingCue.vy) > 45 &&
-          Math.random() < 0.65
-        ) {
-          particlesRef.current.push({
-            x: movingCue.x + (Math.random() - 0.5) * 10,
-            y: movingCue.y + (Math.random() - 0.5) * 10,
-            vx: -movingCue.vx * 0.06 + (Math.random() - 0.5) * 18,
-            vy: -movingCue.vy * 0.06 + (Math.random() - 0.5) * 18,
-            life: 0.24,
-            maxLife: 0.24,
-            radius: 2.8 + Math.random() * 2.2,
-            color: Math.random() < 0.5 ? '#c084fc' : '#a78bfa',
-          });
+      // Emit subtle violet phantom trail particles while Yun's ghost cue or ghost-conducted target ball is moving
+      if (isYunShotRef.current && matchRef.current.phase === 'shooting') {
+        const ghostIds = [0];
+        if (yunGhostConductionRef.current.ghostedTargetBallId !== null) {
+          ghostIds.push(yunGhostConductionRef.current.ghostedTargetBallId);
+        }
+        for (const gid of ghostIds) {
+          const movingBall = ballsRef.current.find((b) => b.id === gid);
+          if (
+            movingBall &&
+            !movingBall.pocketed &&
+            Math.hypot(movingBall.vx, movingBall.vy) > 45 &&
+            Math.random() < 0.6
+          ) {
+            particlesRef.current.push({
+              x: movingBall.x + (Math.random() - 0.5) * 10,
+              y: movingBall.y + (Math.random() - 0.5) * 10,
+              vx: -movingBall.vx * 0.06 + (Math.random() - 0.5) * 18,
+              vy: -movingBall.vy * 0.06 + (Math.random() - 0.5) * 18,
+              life: 0.24,
+              maxLife: 0.24,
+              radius: 2.8 + Math.random() * 2.2,
+              color: Math.random() < 0.5 ? '#c084fc' : '#a78bfa',
+            });
+          }
         }
       }
 
@@ -1126,10 +1217,14 @@ export function BilliardsCanvas({
         matchRef.current.phase === 'shooting' &&
         !areAnyBallsMoving(ballsRef.current)
       ) {
-        const wasGhostShot = ghostPassGroupRef.current !== null;
+        const wasGhostShot = isYunShotRef.current;
+        const conductedTargetId = yunGhostConductionRef.current.ghostedTargetBallId;
         const wasLawrenceShot = isLawrenceShotRef.current;
         isLawrenceShotRef.current = false;
         lawrenceShockwaveRef.current = { armed: false };
+        isYunShotRef.current = false;
+        yunRailWarpRef.current = { remainingWarps: 0 };
+        yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
         ghostPassGroupRef.current = null;
         ghostPassEightRef.current = false;
 
@@ -1138,26 +1233,29 @@ export function BilliardsCanvas({
           !sess || matchRef.current.currentPlayer === sess.myPlayerId;
 
         if (isAuthoritativeShooter) {
-          // Safety guard: if ghost cue ball came to rest overlapping an opponent ball,
+          // Safety guard: if ghost cue ball or ghost-conducted target ball came to rest overlapping another ball,
           // gently nudge it to the nearest non-overlapping valid spot.
           if (wasGhostShot) {
-            const cue = ballsRef.current.find((b) => b.id === 0);
-            if (cue && !cue.pocketed) {
-              const minD = GAME_CONFIG.physics.ballRadius * 2;
-              const overlaps = ballsRef.current.some(
-                (other) =>
-                  other.id !== 0 &&
-                  !other.pocketed &&
-                  Math.hypot(cue.x - other.x, cue.y - other.y) < minD - 0.1
-              );
-              if (overlaps) {
-                const safe = findNearestValidSpot(
-                  { x: cue.x, y: cue.y },
-                  ballsRef.current,
-                  0
+            const idsToCheck = conductedTargetId !== null ? [0, conductedTargetId] : [0];
+            const minD = GAME_CONFIG.physics.ballRadius * 2;
+            for (const checkId of idsToCheck) {
+              const target = ballsRef.current.find((b) => b.id === checkId);
+              if (target && !target.pocketed) {
+                const overlaps = ballsRef.current.some(
+                  (other) =>
+                    other.id !== checkId &&
+                    !other.pocketed &&
+                    Math.hypot(target.x - other.x, target.y - other.y) < minD - 0.1
                 );
-                cue.x = safe.x;
-                cue.y = safe.y;
+                if (overlaps) {
+                  const safe = findNearestValidSpot(
+                    { x: target.x, y: target.y },
+                    ballsRef.current,
+                    checkId
+                  );
+                  target.x = safe.x;
+                  target.y = safe.y;
+                }
               }
             }
           }
@@ -1271,19 +1369,19 @@ export function BilliardsCanvas({
       const isYunArmed =
         showAimOverlay &&
         activeSkill.characterId === 'yun' &&
-        activeSkill.isArmed &&
-        matchRef.current.tableState === 'assigned';
+        activeSkill.isArmed;
       const activePlayerGroup =
         matchRef.current.players[matchRef.current.currentPlayer].group;
       const aimGhostGroup = isYunArmed ? getOpponentGroup(activePlayerGroup) : null;
       const aimGhostEight =
         isYunArmed &&
-        getRemainingBallsForGroup(ballsRef.current, activePlayerGroup).length > 0;
+        (matchRef.current.tableState === 'open' ||
+          getRemainingBallsForGroup(ballsRef.current, activePlayerGroup).length > 0);
       const renderGhostGroup = ghostPassGroupRef.current ?? aimGhostGroup;
-      const renderGhostEight = ghostPassGroupRef.current
+      const renderGhostEight = isYunShotRef.current
         ? ghostPassEightRef.current
         : aimGhostEight;
-      const isYunGhostVisual = Boolean(renderGhostGroup);
+      const isYunGhostVisual = isYunArmed || isYunShotRef.current;
 
       const cueBall = ballsRef.current.find((b) => b.id === 0);
       const currentShotMode = shotModeRef.current;
@@ -1335,10 +1433,13 @@ export function BilliardsCanvas({
               ballsRef.current,
               isJebsonArmed
                 ? GAME_CONFIG.aim.jebsonPreview
-                : GAME_CONFIG.aim.normalPreview,
+                : isYunArmed
+                  ? GAME_CONFIG.aim.yunPreview
+                  : GAME_CONFIG.aim.normalPreview,
               undefined,
               aimGhostGroup,
-              aimGhostEight
+              aimGhostEight,
+              isYunArmed ? GAME_CONFIG.skills.yun.maxWarpsPerShot : 0
             )
           : null;
 
@@ -1352,6 +1453,7 @@ export function BilliardsCanvas({
         isYunGhost: isYunGhostVisual,
         ghostPassGroup: renderGhostGroup,
         ghostPassEight: renderGhostEight,
+        ghostedTargetBallId: yunGhostConductionRef.current.ghostedTargetBallId,
         jumpPreview,
         curvePreview,
         strikeFollowThrough: followThroughRef.current,

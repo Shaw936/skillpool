@@ -5,6 +5,7 @@ import type {
   CushionCollisionEvent,
   CushionSegment,
   PhysicsStepEvents,
+  RailWarpEvent,
   ShotMode,
   ShotTelemetry,
   TableGeometry,
@@ -367,6 +368,161 @@ export interface ShockwaveTriggerState {
   armed: boolean;
 }
 
+export interface RailWarpState {
+  remainingWarps: number;
+}
+
+export interface GhostConductionState {
+  /** True while Yun's Ghost Cue shot is active */
+  active: boolean;
+  /** ID of the first object ball struck by the cue ball during this shot (gains ghost pass-through) */
+  ghostedTargetBallId: number | null;
+}
+
+/**
+ * Pure deterministic rail-warp coordinate mapping shared by BOTH `physics.ts`
+ * and `trajectory.ts` so aiming previews and actual shots match to sub-pixel precision.
+ * Only main flat rails trigger warp (pocket jaws return null).
+ */
+export function computeRailWarpMapping(
+  entryBallPos: Vec2,
+  segmentId: string
+): RailWarpEvent | null {
+  const { playWidth: W, playHeight: H } = GAME_CONFIG.table;
+  const r = GAME_CONFIG.physics.ballRadius;
+  const margin = GAME_CONFIG.skills.yun.warpExitMargin;
+  const minX = r + margin;
+  const maxX = W - r - margin;
+  const minY = r + margin;
+  const maxY = H - r - margin;
+
+  if (segmentId === 'top-left-rail' || segmentId === 'top-right-rail') {
+    const x = Math.max(minX, Math.min(maxX, entryBallPos.x));
+    return {
+      entryPortal: { x, y: 0 },
+      exitPortal: { x, y: H },
+      entryBallPos: { x, y: r },
+      exitBallPos: { x, y: maxY },
+    };
+  }
+  if (segmentId === 'bottom-left-rail' || segmentId === 'bottom-right-rail') {
+    const x = Math.max(minX, Math.min(maxX, entryBallPos.x));
+    return {
+      entryPortal: { x, y: H },
+      exitPortal: { x, y: 0 },
+      entryBallPos: { x, y: H - r },
+      exitBallPos: { x, y: minY },
+    };
+  }
+  if (segmentId === 'left-rail') {
+    const y = Math.max(minY, Math.min(maxY, entryBallPos.y));
+    return {
+      entryPortal: { x: 0, y },
+      exitPortal: { x: W, y },
+      entryBallPos: { x: r, y },
+      exitBallPos: { x: maxX, y },
+    };
+  }
+  if (segmentId === 'right-rail') {
+    const y = Math.max(minY, Math.min(maxY, entryBallPos.y));
+    return {
+      entryPortal: { x: W, y },
+      exitPortal: { x: 0, y },
+      entryBallPos: { x: W - r, y },
+      exitBallPos: { x: minX, y },
+    };
+  }
+  return null;
+}
+
+/**
+ * Checks whether a main-rail collision normal is aligned with the flat rail face
+ * (excluding pocket corner knuckles so balls heading into pockets scratch normally).
+ */
+export function isFlatMainRailNormal(segmentId: string, normal: Vec2): boolean {
+  if (
+    segmentId === 'top-left-rail' ||
+    segmentId === 'top-right-rail' ||
+    segmentId === 'bottom-left-rail' ||
+    segmentId === 'bottom-right-rail'
+  ) {
+    return Math.abs(normal.y) > 0.85;
+  }
+  if (segmentId === 'left-rail' || segmentId === 'right-rail') {
+    return Math.abs(normal.x) > 0.85;
+  }
+  return false;
+}
+
+/**
+ * Attempts to trigger Yun's Rail Warp when the cue ball contacts a flat main rail.
+ * Returns the RailWarpEvent if warped, or null to fall back to normal cushion bounce.
+ */
+function tryTriggerRailWarp(
+  ball: Ball,
+  seg: CushionSegment,
+  radius: number,
+  subDt: number,
+  railWarpState: RailWarpState
+): RailWarpEvent | null {
+  if (ball.id !== 0 || seg.isJaw || railWarpState.remainingWarps <= 0) return null;
+
+  const closest = closestPointOnSegment(ball.x, ball.y, seg.a, seg.b);
+  const dx = ball.x - closest.x;
+  const dy = ball.y - closest.y;
+  const distSq = dx * dx + dy * dy;
+  if (distSq >= radius * radius) return null;
+
+  const dist = Math.sqrt(distSq);
+  let nx: number;
+  let ny: number;
+  if (dist > 1e-6) {
+    nx = dx / dist;
+    ny = dy / dist;
+  } else {
+    const sx = seg.b.x - seg.a.x;
+    const sy = seg.b.y - seg.a.y;
+    const sLen = Math.hypot(sx, sy) || 1;
+    nx = -sy / sLen;
+    ny = sx / sLen;
+    const toCenterX = GAME_CONFIG.table.playWidth * 0.5 - ball.x;
+    const toCenterY = GAME_CONFIG.table.playHeight * 0.5 - ball.y;
+    if (nx * toCenterX + ny * toCenterY < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+  }
+
+  if (!isFlatMainRailNormal(seg.id, { x: nx, y: ny })) return null;
+
+  const vn = ball.vx * nx + ball.vy * ny;
+  if (vn >= 0) return null;
+
+  const penetration = radius - dist;
+  const rawTBack = penetration / -vn;
+  const useToi = rawTBack > 0 && rawTBack <= subDt * 1.05;
+  const tBack = useToi ? Math.min(rawTBack, subDt) : 0;
+
+  const entryBallPos: Vec2 = useToi
+    ? { x: ball.x - ball.vx * tBack, y: ball.y - ball.vy * tBack }
+    : { x: ball.x + nx * penetration, y: ball.y + ny * penetration };
+
+  const mapping = computeRailWarpMapping(entryBallPos, seg.id);
+  if (!mapping) return null;
+
+  const retention = GAME_CONFIG.skills.yun.warpSpeedRetention;
+  ball.vx *= retention;
+  ball.vy *= retention;
+  ball.curveAccel = 0;
+
+  // Emerge cleanly inside the opposite rail and advance by the remainder of the sub-step
+  ball.x = mapping.exitBallPos.x + ball.vx * tBack;
+  ball.y = mapping.exitBallPos.y + ball.vy * tBack;
+
+  railWarpState.remainingWarps -= 1;
+  return mapping;
+}
+
 /**
  * Advances the entire 2D billiards physics simulation by `dt` seconds using
  * adaptive high-precision sub-stepping to strictly prevent tunneling even at
@@ -381,7 +537,9 @@ export function stepPhysics(
   randFn: () => number = Math.random,
   ghostPassGroup: 'solid' | 'stripe' | null = null,
   ghostPassEight = false,
-  shockwaveState?: ShockwaveTriggerState
+  shockwaveState?: ShockwaveTriggerState,
+  railWarpState?: RailWarpState,
+  ghostConductionState?: GhostConductionState
 ): PhysicsStepEvents {
   const {
     ballRadius,
@@ -399,6 +557,7 @@ export function stepPhysics(
   const stepCushionCollisions: CushionCollisionEvent[] = [];
   const newlyPocketedIds: number[] = [];
   let shockwavePoint: Vec2 | null = null;
+  let railWarpEvent: RailWarpEvent | null = null;
 
   // Advance sink animations for already-pocketed balls
   const sinkRate = dt / GAME_CONFIG.visuals.sinkAnimDuration;
@@ -544,14 +703,22 @@ export function stepPhysics(
             }
           }
 
-          // Yun's Ghost Cue skill: cue ball phases straight through opponent's group balls (and 8-ball before clearing)
-          if (ghostPassGroup) {
-            const isCueGhostPair =
-              (a.id === 0 &&
-                (b.group === ghostPassGroup || (ghostPassEight && b.group === 'eight'))) ||
-              (b.id === 0 &&
-                (a.group === ghostPassGroup || (ghostPassEight && a.group === 'eight')));
-            if (isCueGhostPair) {
+          // Yun's Ghost Cue + Ghost Conduction: cue ball AND first-struck target ball phase straight
+          // through opponent's group balls and/or 8-ball (before clearing, including Open Table)
+          if (ghostPassGroup || ghostPassEight) {
+            const conductedId = ghostConductionState?.active
+              ? ghostConductionState.ghostedTargetBallId
+              : null;
+            const aIsGhost = a.id === 0 || (conductedId !== null && a.id === conductedId);
+            const bIsGhost = b.id === 0 || (conductedId !== null && b.id === conductedId);
+            const aIsPhasable =
+              (ghostPassGroup !== null && a.group === ghostPassGroup) ||
+              (ghostPassEight && a.group === 'eight');
+            const bIsPhasable =
+              (ghostPassGroup !== null && b.group === ghostPassGroup) ||
+              (ghostPassEight && b.group === 'eight');
+
+            if ((aIsGhost && bIsPhasable) || (bIsGhost && aIsPhasable)) {
               continue;
             }
           }
@@ -572,6 +739,16 @@ export function stepPhysics(
                 if (col.ballAId === 0) telemetry.firstContactBallId = col.ballBId;
                 else if (col.ballBId === 0) telemetry.firstContactBallId = col.ballAId;
               }
+            }
+
+            // Yun Ghost Conduction: first object ball struck by cue ball enters Ghost state for this shot
+            if (
+              ghostConductionState?.active &&
+              ghostConductionState.ghostedTargetBallId === null &&
+              (col.ballAId === 0 || col.ballBId === 0)
+            ) {
+              ghostConductionState.ghostedTargetBallId =
+                col.ballAId === 0 ? col.ballBId : col.ballAId;
             }
 
             // Lawrence first-contact Shockwave: deterministic radial push on nearby object balls
@@ -603,6 +780,21 @@ export function stepPhysics(
       for (const b of balls) {
         if (b.pocketed) continue;
         for (const seg of geometry.cushions) {
+          // Yun's Rail Warp: first contact with a main rail teleports cue ball to the opposite rail
+          if (b.id === 0 && railWarpState && railWarpState.remainingWarps > 0 && !seg.isJaw) {
+            const warped = tryTriggerRailWarp(b, seg, ballRadius, subDt, railWarpState);
+            if (warped) {
+              railWarpEvent = warped;
+              if (telemetry) {
+                telemetry.cushionHitCount++;
+                if (telemetry.firstContactBallId !== null) {
+                  telemetry.cushionHitAfterContact = true;
+                }
+              }
+              break;
+            }
+          }
+
           const cCol = resolveBallCushion(
             b,
             seg,
@@ -680,5 +872,6 @@ export function stepPhysics(
     allBallsStopped: !areAnyBallsMoving(balls),
     subStepsUsed: subSteps,
     shockwavePoint,
+    railWarpEvent,
   };
 }

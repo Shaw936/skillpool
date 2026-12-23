@@ -84,6 +84,17 @@ export interface ShotTelemetry {
   maxImpactSpeed: number;
 }
 
+export interface RailWarpEvent {
+  /** Portal center on the entry rail edge */
+  entryPortal: Vec2;
+  /** Portal center on the opposite exit rail edge */
+  exitPortal: Vec2;
+  /** Cue ball center at moment of entry */
+  entryBallPos: Vec2;
+  /** Cue ball center upon emerging from opposite rail */
+  exitBallPos: Vec2;
+}
+
 export interface PhysicsStepEvents {
   ballCollisions: BallCollisionEvent[];
   cushionCollisions: CushionCollisionEvent[];
@@ -92,6 +103,8 @@ export interface PhysicsStepEvents {
   subStepsUsed: number;
   /** Non-null on the exact step Lawrence's first-contact shockwave detonates */
   shockwavePoint?: Vec2 | null;
+  /** Non-null on the exact step Yun's Ghost Cue warps through a rail */
+  railWarpEvent?: RailWarpEvent | null;
 }
 
 export interface TrajectorySegment {
@@ -116,6 +129,8 @@ export interface TrajectoryPreview {
   hitBallId: number | null;
   targetPath: TrajectorySegment[];
   cueDeflectionPath: TrajectorySegment[];
+  /** Non-null when Yun's Rail Warp previews a portal jump across opposite cushions */
+  railWarp?: RailWarpEvent | null;
 }
 
 export interface AimState {
@@ -204,6 +219,8 @@ export interface ImpactFlashRing {
   color: string;
   /** True for Lawrence's first-contact radial shockwave ripple */
   isShockwave?: boolean;
+  /** True for Yun's Rail Warp violet portal rift animation */
+  isPortal?: boolean;
 }
 
 

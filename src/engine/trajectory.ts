@@ -1,8 +1,13 @@
 import { GAME_CONFIG, TABLE_GEOMETRY } from '../config/gameConfig';
-import { computeShotSpeed } from './physics';
+import {
+  computeRailWarpMapping,
+  computeShotSpeed,
+  isFlatMainRailNormal,
+} from './physics';
 import type {
   Ball,
   CushionSegment,
+  RailWarpEvent,
   ShotMode,
   TableGeometry,
   TrajectoryPreview,
@@ -44,6 +49,7 @@ interface RayHit {
   kind: 'ball' | 'cushion' | 'pocket';
   ballId?: number;
   isJaw?: boolean;
+  segmentId?: string;
 }
 
 const EPS = 1e-5;
@@ -199,6 +205,7 @@ function castBallRay(
         normal: hit.normal,
         kind: 'cushion',
         isJaw: seg.isJaw,
+        segmentId: seg.id,
       };
     }
   }
@@ -235,11 +242,13 @@ export function computeTrajectoryPreview(
   options: TrajectoryPreviewOptions = GAME_CONFIG.aim.normalPreview,
   geometry: TableGeometry = TABLE_GEOMETRY,
   ghostPassGroup: 'solid' | 'stripe' | null = null,
-  ghostPassEight = false
+  ghostPassEight = false,
+  railWarpCount = 0
 ): TrajectoryPreview {
   const cuePath: TrajectorySegment[] = [];
   const targetPath: TrajectorySegment[] = [];
   const cueDeflectionPath: TrajectorySegment[] = [];
+  let railWarp: RailWarpEvent | null = null;
 
   if (cueBall.pocketed) {
     return {
@@ -248,14 +257,18 @@ export function computeTrajectoryPreview(
       hitBallId: null,
       targetPath,
       cueDeflectionPath,
+      railWarp: null,
     };
   }
 
   const maxRayDist = 1800;
   const ignoreCue = new Set<number>([cueBall.id]);
-  if (ghostPassGroup) {
+  if (ghostPassGroup || ghostPassEight) {
     for (const b of balls) {
-      if (b.group === ghostPassGroup || (ghostPassEight && b.group === 'eight')) {
+      if (
+        (ghostPassGroup !== null && b.group === ghostPassGroup) ||
+        (ghostPassEight && b.group === 'eight')
+      ) {
         ignoreCue.add(b.id);
       }
     }
@@ -263,14 +276,18 @@ export function computeTrajectoryPreview(
 
   let currOrigin: Vec2 = { x: cueBall.x, y: cueBall.y };
   let currDir: Vec2 = { x: Math.cos(angleRad), y: Math.sin(angleRad) };
+  let remainingWarps = railWarpCount;
 
   let ghostBall: Vec2 | null = null;
   let hitBallId: number | null = null;
   let hitTargetBall: Ball | null = null;
   let impactDir: Vec2 = currDir;
 
-  // Trace cue ball path (up to maxCueBounces cushion reflections before hitting a ball or pocket)
-  for (let bounce = 0; bounce <= options.maxCueBounces; bounce++) {
+  // Trace cue ball path (supports Yun's Rail Warp + Jebson's multi-cushion reflections)
+  let bounce = 0;
+  let safetyIters = 0;
+  while (bounce <= options.maxCueBounces && safetyIters < 8) {
+    safetyIters++;
     const hit = castBallRay(currOrigin, currDir, balls, ignoreCue, maxRayDist, geometry);
     if (!hit) {
       cuePath.push({
@@ -298,7 +315,24 @@ export function computeTrajectoryPreview(
       break;
     }
 
-    // Cushion hit
+    // Yun Rail Warp: hitting a flat main rail warps to the opposite rail along the same direction
+    if (
+      hit.kind === 'cushion' &&
+      !hit.isJaw &&
+      hit.segmentId &&
+      remainingWarps > 0 &&
+      isFlatMainRailNormal(hit.segmentId, hit.normal)
+    ) {
+      const mapping = computeRailWarpMapping(hit.point, hit.segmentId);
+      if (mapping) {
+        railWarp = mapping;
+        remainingWarps -= 1;
+        currOrigin = mapping.exitBallPos;
+        continue;
+      }
+    }
+
+    // Normal cushion hit
     if (bounce === options.maxCueBounces) {
       ghostBall = hit.point;
       break;
@@ -313,6 +347,7 @@ export function computeTrajectoryPreview(
       x: hit.point.x + hit.normal.x * 0.05,
       y: hit.point.y + hit.normal.y * 0.05,
     };
+    bounce++;
   }
 
   // If the cue ball strikes a target ball, compute target-ball trajectory and cue-ball separation path
@@ -323,11 +358,21 @@ export function computeTrajectoryPreview(
     const tLen = Math.hypot(tdx, tdy) || 1;
     const targetDir: Vec2 = { x: tdx / tLen, y: tdy / tLen };
 
-    // Trace target ball path (supports up to maxTargetBounces cushion bounces)
+    // Trace target ball path (supports up to maxTargetBounces cushion bounces + Yun Ghost Conduction)
     let tOrigin: Vec2 = { x: hitTargetBall.x, y: hitTargetBall.y };
     let tDir: Vec2 = targetDir;
     let remainingLen = options.targetGuideMaxLength;
     const ignoreTarget = new Set<number>([cueBall.id, hitTargetBall.id]);
+    if (ghostPassGroup || ghostPassEight) {
+      for (const b of balls) {
+        if (
+          (ghostPassGroup !== null && b.group === ghostPassGroup) ||
+          (ghostPassEight && b.group === 'eight')
+        ) {
+          ignoreTarget.add(b.id);
+        }
+      }
+    }
 
     for (let bounce = 0; bounce <= options.maxTargetBounces && remainingLen > 1; bounce++) {
       const tHit = castBallRay(tOrigin, tDir, balls, ignoreTarget, remainingLen, geometry);
@@ -393,6 +438,7 @@ export function computeTrajectoryPreview(
     hitBallId,
     targetPath,
     cueDeflectionPath,
+    railWarp,
   };
 }
 
@@ -562,8 +608,8 @@ export function computeCurvePreview(
     for (const b of balls) {
       if (b.id === 0 || b.pocketed) continue;
       if (
-        ghostPassGroup &&
-        (b.group === ghostPassGroup || (ghostPassEight && b.group === 'eight'))
+        (ghostPassGroup !== null && b.group === ghostPassGroup) ||
+        (ghostPassEight && b.group === 'eight')
       ) {
         continue;
       }

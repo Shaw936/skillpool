@@ -59,25 +59,29 @@ export function createInitialSkillState(characterId: CharacterId): PlayerSkillSt
 
 /**
  * Returns whether the player is currently allowed to activate their skill.
- * Yun cannot activate Ghost Cue while the table is still Open (`tableState === 'open'`).
+ * Yun can now activate on both Open Table and Assigned Table.
  */
 export function canActivateSkill(
   skill: PlayerSkillState,
-  tableState: 'open' | 'assigned' = 'assigned'
+  _tableState: 'open' | 'assigned' = 'assigned'
 ): boolean {
   if (skill.cooldownRemaining > 0) return false;
-  if (skill.characterId === 'yun' && tableState !== 'assigned') return false;
   return true;
 }
 
 /**
- * Toggles skill armed state before shooting (free to toggle on/off with no cost until shot fires).
+ * Toggles skill armed state before shooting.
+ * Lawrence and Yun can toggle freely before shooting; Jebson's Trajectory Insight
+ * locks once activated until the shot is actually fired (prevents free-preview exploits).
  */
 export function toggleSkillArmed(
   skill: PlayerSkillState,
   tableState: 'open' | 'assigned' = 'assigned'
 ): PlayerSkillState {
   if (skill.isArmed) {
+    if (skill.characterId === 'jebson') {
+      return skill;
+    }
     return { ...skill, isArmed: false };
   }
   if (!canActivateSkill(skill, tableState)) {

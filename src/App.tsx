@@ -155,7 +155,6 @@ function PlayerHudCard({
   const isLawrence = skill.characterId === 'lawrence';
   const isYun = skill.characterId === 'yun';
   const isReady = canActivateSkill(skill, tableState);
-  const isYunOpenBlocked = isYun && tableState === 'open';
   const isOnFire = streakCount >= 2;
 
   const activeBorder = isOnFire
@@ -334,9 +333,7 @@ function PlayerHudCard({
                 {th.yunSkillHeader}
               </div>
               <div className="text-slate-400">
-                {isYunOpenBlocked ? (
-                  <span className="text-slate-400">{th.yunOpenTableLocked}</span>
-                ) : skill.cooldownRemaining === 0 ? (
+                {skill.cooldownRemaining === 0 ? (
                   <span className="text-emerald-300">
                     {th.yunReady(GAME_CONFIG.skills.yun.cooldownShots)}
                   </span>
@@ -361,11 +358,9 @@ function PlayerHudCard({
             >
               {skill.isArmed
                 ? th.yunActiveBtn
-                : isYunOpenBlocked
-                  ? th.yunOpenTableBtn
-                  : isReady
-                    ? th.yunActivateBtn
-                    : th.cdShort(skill.cooldownRemaining)}
+                : isReady
+                  ? th.yunActivateBtn
+                  : th.cdShort(skill.cooldownRemaining)}
             </button>
           </>
         ) : (
@@ -388,11 +383,11 @@ function PlayerHudCard({
             </div>
             <button
               type="button"
-              disabled={!canToggleSkill || (!isReady && !skill.isArmed)}
+              disabled={!canToggleSkill || skill.isArmed || !isReady}
               onClick={onToggleSkill}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition shrink-0 ${
                 skill.isArmed
-                  ? 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)] cursor-pointer'
+                  ? 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)] cursor-default'
                   : canToggleSkill && isReady
                     ? 'bg-sky-500/20 border-sky-400/60 text-sky-200 hover:bg-sky-500/35 cursor-pointer'
                     : 'bg-slate-800/60 border-white/5 text-slate-500 cursor-not-allowed'

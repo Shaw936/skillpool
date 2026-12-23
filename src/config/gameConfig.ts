@@ -103,6 +103,13 @@ export const GAME_CONFIG = {
       targetGuideMaxLength: 1400,
       cueDeflectionMaxLength: 260,
     } satisfies TrajectoryPreviewOptions,
+    /** Yun skill preview: ghost pass-through + 1 rail warp + ghost-conducted target deflection */
+    yunPreview: {
+      maxCueBounces: 0,
+      maxTargetBounces: 0,
+      targetGuideMaxLength: 220,
+      cueDeflectionMaxLength: 42,
+    } satisfies TrajectoryPreviewOptions,
   },
 
   skills: {
@@ -141,11 +148,19 @@ export const GAME_CONFIG = {
     yun: {
       id: 'yun' as const,
       name: 'Yun',
-      title: '幻影型 · 幽灵母球',
+      title: '幻影型 · 幽灵母球 · 穿库折跃',
       /** Cooldown in own shots/turns after activation */
-      cooldownShots: 3,
-      /** Ready once table groups are assigned */
+      cooldownShots: 2,
+      /** Ready from turn 1 (including Open Table) */
       initialCooldown: 0,
+      /** Maximum rail warps per empowered shot */
+      maxWarpsPerShot: 1,
+      /** Velocity retention ratio after warping through a rail (1.0 = full speed) */
+      warpSpeedRetention: 1.0,
+      /** Safety margin inside the opposite rail upon exit (px, prevents re-collision) */
+      warpExitMargin: 1.0,
+      /** Entry & exit violet portal ripple animation duration (seconds) */
+      warpPortalVisualDuration: 0.45,
     },
   },
 
