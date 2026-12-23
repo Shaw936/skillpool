@@ -4,6 +4,7 @@ import type {
   MatchState,
   PlayerId,
   PlayerSkillState,
+  RezeBombState,
   RuleMode,
   ShotMode,
   Vec2,
@@ -141,6 +142,8 @@ export interface RealtimeBroadcastMap {
     skills: Record<PlayerId, PlayerSkillState>;
     /** Synced Esdeath Frost Domain state (or null when inactive / melted) */
     frostDomain?: FrostDomainState | null;
+    /** Synced active Reze passive table bombs */
+    rezeBombs?: RezeBombState[];
   };
   rematch_ready: {
     playerId: PlayerId;
@@ -151,6 +154,11 @@ export interface RealtimeBroadcastMap {
   };
   surrender: {
     playerId: PlayerId;
+  };
+  /** Lightweight heartbeat/heal ping to re-sync Presence after silent WebSocket reconnects */
+  presence_ping: {
+    senderClientId: string;
+    timestamp: number;
   };
   /** Sent by a spectator who joins mid-match to request a live table snapshot from the host */
   spectator_sync_request: {
@@ -166,5 +174,6 @@ export interface RealtimeBroadcastMap {
     match: MatchState;
     skills: Record<PlayerId, PlayerSkillState>;
     frostDomain?: FrostDomainState | null;
+    rezeBombs?: RezeBombState[];
   };
 }

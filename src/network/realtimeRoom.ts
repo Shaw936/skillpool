@@ -69,6 +69,8 @@ const MAX_SILENT_RETRIES = 2;
 const RETRY_DELAY_MS = 1200;
 /** Max wait for initial Presence sync echo after SUBSCRIBED */
 const INITIAL_PRESENCE_WAIT_MS = 1800;
+/** Grace period before showing opponentDisconnected (absorbs transient Presence/WS hiccups) */
+const DISCONNECT_GRACE_MS = 6000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -83,6 +85,12 @@ export class RealtimeRoomService {
   private isConnecting = false;
   /** Monotonic session token so explicit leave() cleanly aborts any pending retry loop */
   private connectSessionId = 0;
+  /** Grace timer delaying opponentDisconnected so brief Presence flickers self-heal */
+  private disconnectGraceTimer: number | null = null;
+  /** Timestamp of last broadcast received from a remote peer */
+  private lastRemoteBroadcastAt = 0;
+  /** Cleanup for window visibility/online auto-retrack listeners */
+  private lifecycleCleanup: (() => void) | null = null;
 
   private snapshot: RoomSnapshot = {
     status: 'idle',
@@ -259,6 +267,7 @@ export class RealtimeRoomService {
         'rematch_ready',
         'return_to_room',
         'surrender',
+        'presence_ping',
         'spectator_sync_request',
         'spectator_sync_state',
       ];
@@ -282,6 +291,20 @@ export class RealtimeRoomService {
 
         for (const ev of eventNames) {
           channel.on('broadcast', { event: ev }, ({ payload }) => {
+            this.lastRemoteBroadcastAt = Date.now();
+            // Any live broadcast proves the remote peer is still connected: heal false disconnects
+            if (ev === 'presence_ping') {
+              if (this.channel === channel && this.myProfile) {
+                void channel.track(this.myProfile).catch(() => {});
+              }
+            }
+            if (this.disconnectGraceTimer !== null) {
+              window.clearTimeout(this.disconnectGraceTimer);
+              this.disconnectGraceTimer = null;
+            }
+            if (this.snapshot.opponentDisconnected) {
+              this.emitSnapshot({ opponentDisconnected: false });
+            }
             const set = this.broadcastListeners.get(ev);
             if (!set) return;
             for (const handler of set) {
@@ -314,7 +337,14 @@ export class RealtimeRoomService {
           }, SUBSCRIBE_TIMEOUT_MS);
 
           channel.subscribe((status) => {
-            if (settled) return;
+            // After initial connect, Supabase may silently reconnect the socket and fire SUBSCRIBED again.
+            // Presence is NOT auto-retracked by Supabase on reconnect, so we MUST re-track here!
+            if (settled) {
+              if (status === 'SUBSCRIBED' && this.channel === channel && this.myProfile) {
+                void channel.track(this.myProfile).catch(() => {});
+              }
+              return;
+            }
             if (status === 'SUBSCRIBED') {
               settled = true;
               window.clearTimeout(timer);
@@ -443,6 +473,7 @@ export class RealtimeRoomService {
         error: null,
         opponentDisconnected: false,
       });
+      this.installLifecycleRetrack();
       this.syncPresenceState();
 
       if (assignedRole === 'spectator') {
@@ -553,14 +584,49 @@ export class RealtimeRoomService {
       peersBySlot[this.myProfile.playerId] = this.myProfile;
     }
 
-    let opponentDisconnected = false;
+    let opponentDisconnected = this.snapshot.opponentDisconnected;
     if (this.myProfile.role !== 'spectator' && this.myProfile.playerId !== null) {
       const opponentId: PlayerId = this.myProfile.playerId === 1 ? 2 : 1;
       const hasOpponentNow = Boolean(peersBySlot[opponentId]);
       if (hasOpponentNow) {
         this.hadOpponentConnected = true;
+        if (this.disconnectGraceTimer !== null) {
+          window.clearTimeout(this.disconnectGraceTimer);
+          this.disconnectGraceTimer = null;
+        }
+        opponentDisconnected = false;
+      } else if (this.hadOpponentConnected) {
+        // Don't immediately pop up disconnect on transient Presence flickers:
+        // proactively ping the room so a silently reconnected peer re-tracks immediately,
+        // and only flag opponentDisconnected if still absent after DISCONNECT_GRACE_MS.
+        const recentlyHeardBroadcast =
+          Date.now() - this.lastRemoteBroadcastAt < DISCONNECT_GRACE_MS;
+        if (recentlyHeardBroadcast) {
+          opponentDisconnected = false;
+        }
+        if (this.disconnectGraceTimer === null && !opponentDisconnected) {
+          void this.refreshPresence();
+          this.disconnectGraceTimer = window.setTimeout(() => {
+            this.disconnectGraceTimer = null;
+            if (!this.channel || !this.myProfile) return;
+            const latestPeers = this.extractPresencePeers().filter(
+              (p) => p.role !== 'spectator' && (p.playerId === 1 || p.playerId === 2)
+            );
+            const oppStillMissing = !latestPeers.some(
+              (p) => p.clientId !== this.myClientId
+            );
+            const heardRecently =
+              Date.now() - this.lastRemoteBroadcastAt < DISCONNECT_GRACE_MS;
+            if (oppStillMissing && !heardRecently && this.hadOpponentConnected) {
+              this.emitSnapshot({ opponentDisconnected: true });
+            }
+          }, DISCONNECT_GRACE_MS);
+        }
+      } else {
+        opponentDisconnected = false;
       }
-      opponentDisconnected = this.hadOpponentConnected && !hasOpponentNow;
+    } else {
+      opponentDisconnected = false;
     }
 
     this.emitSnapshot({
@@ -571,6 +637,53 @@ export class RealtimeRoomService {
       spectators: spectatorsList,
       opponentDisconnected,
     });
+  }
+
+  private installLifecycleRetrack(): void {
+    this.removeLifecycleRetrack();
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const onRecover = () => {
+      if (document.visibilityState === 'visible') {
+        void this.refreshPresence();
+      }
+    };
+    const onOnline = () => {
+      void this.refreshPresence();
+    };
+    document.addEventListener('visibilitychange', onRecover);
+    window.addEventListener('online', onOnline);
+    this.lifecycleCleanup = () => {
+      document.removeEventListener('visibilitychange', onRecover);
+      window.removeEventListener('online', onOnline);
+    };
+  }
+
+  private removeLifecycleRetrack(): void {
+    if (this.lifecycleCleanup) {
+      this.lifecycleCleanup();
+      this.lifecycleCleanup = null;
+    }
+  }
+
+  /**
+   * Re-tracks our own Presence entry and pings the room so any silently reconnected
+   * peer also re-tracks immediately. Useful for auto-healing and manual "Retry Sync".
+   */
+  public async refreshPresence(): Promise<void> {
+    if (!this.channel || !this.myProfile || this.snapshot.status !== 'connected') return;
+    try {
+      await this.channel.track(this.myProfile);
+    } catch {
+      // Ignore transient track error
+    }
+    try {
+      await this.broadcast('presence_ping', {
+        senderClientId: this.myClientId,
+        timestamp: Date.now(),
+      });
+    } catch {
+      // Ignore transient broadcast error
+    }
   }
 
   /**
@@ -644,6 +757,11 @@ export class RealtimeRoomService {
     // Invalidate any in-flight connect/retry loop cleanly
     this.connectSessionId++;
     this.isConnecting = false;
+    if (this.disconnectGraceTimer !== null) {
+      window.clearTimeout(this.disconnectGraceTimer);
+      this.disconnectGraceTimer = null;
+    }
+    this.removeLifecycleRetrack();
     const ch = this.channel;
     this.channel = null;
     this.myProfile = null;

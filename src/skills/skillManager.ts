@@ -32,6 +32,8 @@ export function formatCharacterName(id: CharacterId, locale: Locale = 'en'): str
         return '鲁迪乌斯';
       case 'esdeath':
         return '艾斯德斯';
+      case 'reze':
+        return '蕾塞';
     }
   }
   switch (id) {
@@ -45,6 +47,8 @@ export function formatCharacterName(id: CharacterId, locale: Locale = 'en'): str
       return 'Rudeus';
     case 'esdeath':
       return 'Esdeath';
+    case 'reze':
+      return 'Reze';
   }
 }
 
@@ -72,7 +76,9 @@ export function createInitialSkillState(characterId: CharacterId): PlayerSkillSt
           ? GAME_CONFIG.skills.yun.initialCooldown
           : characterId === 'rudeus'
             ? GAME_CONFIG.skills.rudeus.initialCooldown
-            : GAME_CONFIG.skills.esdeath.initialCooldown;
+            : characterId === 'esdeath'
+              ? GAME_CONFIG.skills.esdeath.initialCooldown
+              : GAME_CONFIG.skills.reze.initialCooldown;
 
   return {
     characterId,
@@ -173,6 +179,15 @@ export function computeShotExecutionParams(
     };
   }
 
+  if (skill.characterId === 'reze' && skill.isArmed) {
+    return {
+      angleRad: baseAngleRad,
+      powerMultiplier: 1,
+      appliedDeviationDeg: 0,
+      triggeredSkill: 'reze',
+    };
+  }
+
   return {
     angleRad: baseAngleRad,
     powerMultiplier: 1,
@@ -223,7 +238,9 @@ export function onShotFiredSkillUpdate(
           ? GAME_CONFIG.skills.yun.cooldownShots
           : skill.characterId === 'rudeus'
             ? GAME_CONFIG.skills.rudeus.cooldownShots
-            : GAME_CONFIG.skills.esdeath.cooldownShots;
+            : skill.characterId === 'esdeath'
+              ? GAME_CONFIG.skills.esdeath.cooldownShots
+              : GAME_CONFIG.skills.reze.cooldownShots;
 
   if (skill.isArmed) {
     return {

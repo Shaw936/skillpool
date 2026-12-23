@@ -23,6 +23,9 @@ import type {
   FrostDomainState,
   GhostPassGroup,
   ImpactFlashRing,
+  IncinerationEffect,
+  PlayerId,
+  RezeBombState,
   RuleMode,
   TableGeometry,
   TrajectoryPreview,
@@ -64,6 +67,16 @@ export interface RenderOptions {
   isEsdeathPickingPocket?: boolean;
   /** Pocket currently preview-selected by Esdeath before releasing the shot */
   esdeathPreviewPocketId?: number | null;
+  /** True while Reze's Bomb Missile is armed (aiming) or flying (before first hit) */
+  isRezeMissile?: boolean;
+  /** Active passive Reze table bombs on the felt */
+  rezeBombs?: RezeBombState[];
+  /** Active ball incineration (burning-to-ash) animations */
+  incinerations?: IncinerationEffect[];
+  /** Local online player ID (1 | 2) for distinguishing own vs opponent bombs; null in local/spectator */
+  viewerPlayerId?: PlayerId | null;
+  /** Current UI locale ('zh' | 'en') for concise canvas labels */
+  locale?: 'zh' | 'en';
   /** Jump shot (W) airborne clearance & landing preview */
   jumpPreview?: JumpPreview | null;
   /** Curve / Massé shot (E) curved aiming preview */
@@ -109,6 +122,11 @@ export function renderBilliardsScene(
     frostDomainAlpha = 1,
     isEsdeathPickingPocket = false,
     esdeathPreviewPocketId = null,
+    isRezeMissile = false,
+    rezeBombs = [],
+    incinerations = [],
+    viewerPlayerId = null,
+    locale = 'zh',
     jumpPreview = null,
     curvePreview = null,
     strikeFollowThrough = null,
@@ -193,6 +211,13 @@ export function renderBilliardsScene(
     }
   }
 
+  // 6c. Reze passive table bombs on the felt
+  if (rezeBombs.length > 0) {
+    for (const bomb of rezeBombs) {
+      drawRezeTableBomb(ctx, bomb, viewerPlayerId, locale);
+    }
+  }
+
   // 7. Sinking balls first (receding into pockets), then active balls on felt
   for (const ball of balls) {
     if (ball.pocketed && ball.sinkProgress < 1) {
@@ -208,8 +233,8 @@ export function renderBilliardsScene(
     if (!ball.pocketed) {
       // During Ball-in-Hand placement, hide the old cue ball so the cursor ghost is unambiguous
       if (ballInHandPreview && ball.id === 0) continue;
-      // Draw ghost/airborne cue ball and ghost-conducted target ball LAST so they visibly pass over blockers
-      if ((isYunGhost || cueIsAirborne) && ball.id === 0) continue;
+      // Draw ghost/airborne/Reze-missile cue ball and ghost-conducted target ball LAST
+      if ((isYunGhost || cueIsAirborne || isRezeMissile) && ball.id === 0) continue;
       if (ghostedTargetBall && ball.id === ghostedTargetBall.id) continue;
       const isPassable = Boolean(
         isYunGhost &&
@@ -222,11 +247,20 @@ export function renderBilliardsScene(
   if (ghostedTargetBall) {
     drawBall(ctx, ghostedTargetBall, true, false);
   }
-  if ((isYunGhost || cueIsAirborne) && cueBall && !cueBall.pocketed && !ballInHandPreview) {
+  if (isRezeMissile && cueBall && !cueBall.pocketed && !ballInHandPreview) {
+    const speed = Math.hypot(cueBall.vx, cueBall.vy);
+    const missileAngle = speed > 12 ? Math.atan2(cueBall.vy, cueBall.vx) : aim.angle;
+    drawRezeMissileCueBall(ctx, cueBall, missileAngle, speed > 12);
+  } else if ((isYunGhost || cueIsAirborne) && cueBall && !cueBall.pocketed && !ballInHandPreview) {
     drawBall(ctx, cueBall, isYunGhost, false);
   }
 
-  // 7b. Collision impact flash rings & burst VFX particles
+  // 7b. Ball incineration (burning-to-ash) animations, collision rings & burst particles
+  if (incinerations.length > 0) {
+    for (const fx of incinerations) {
+      drawIncinerationEffect(ctx, fx);
+    }
+  }
   if (impactRings.length > 0) {
     drawImpactRings(ctx, impactRings);
   }
@@ -1964,6 +1998,484 @@ function drawBallInHandOverlay(
     ctx.lineCap = 'round';
     ctx.stroke();
   }
+
+  ctx.restore();
+}
+
+function drawRezeTableBomb(
+  ctx: CanvasRenderingContext2D,
+  bomb: RezeBombState,
+  viewerPlayerId: PlayerId | null,
+  locale: 'zh' | 'en'
+): void {
+  const { x, y, radius: r } = bomb;
+  const now = performance.now() * 0.001;
+  const pulse = 0.5 + 0.5 * Math.sin(now * 6.5 + bomb.id);
+
+  // Distinct visual styling for own vs opponent bombs (Online: Mine=Emerald vs Foe=Crimson; Local/Spec: P1=Crimson vs P2=Sky-Cyan)
+  const isOnlinePlayerView = viewerPlayerId !== null;
+  const isMine = isOnlinePlayerView ? bomb.owner === viewerPlayerId : bomb.owner === 1;
+  const ringRgb = isOnlinePlayerView
+    ? isMine
+      ? '16, 185, 129' // Emerald green for own bomb in online
+      : '244, 63, 94' // Crimson red for opponent bomb in online
+    : bomb.owner === 1
+      ? '244, 63, 94' // Crimson for P1 in local/spectator
+      : '56, 189, 248'; // Sky-cyan for P2 in local/spectator
+  const accentHex = isOnlinePlayerView
+    ? isMine
+      ? '#6ee7b7'
+      : '#fda4af'
+    : bomb.owner === 1
+      ? '#fda4af'
+      : '#7dd3fc';
+  const badgeBg = isOnlinePlayerView
+    ? isMine
+      ? 'rgba(6, 78, 59, 0.92)'
+      : 'rgba(136, 19, 55, 0.92)'
+    : bomb.owner === 1
+      ? 'rgba(136, 19, 55, 0.92)'
+      : 'rgba(12, 74, 110, 0.92)';
+  const tagText = isOnlinePlayerView
+    ? isMine
+      ? locale === 'zh'
+        ? '己方'
+        : 'MINE'
+      : locale === 'zh'
+        ? '对手'
+        : 'FOE'
+    : bomb.owner === 1
+      ? 'P1'
+      : 'P2';
+
+  ctx.save();
+
+  // Pulsing owner-colored danger zone ring on felt
+  ctx.beginPath();
+  ctx.arc(x, y, r + 6 + pulse * 4, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(${ringRgb}, ${0.42 + pulse * 0.38})`;
+  ctx.lineWidth = 2.2;
+  ctx.setLineDash(isMine ? [5, 3] : [3, 4]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const aura = ctx.createRadialGradient(x, y, r * 0.4, x, y, r + 11);
+  aura.addColorStop(0, `rgba(${ringRgb}, 0.34)`);
+  aura.addColorStop(1, `rgba(${ringRgb}, 0)`);
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(x, y, r + 11, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ground shadow
+  ctx.beginPath();
+  ctx.ellipse(x + 2, y + 4, r * 0.96, r * 0.85, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+  ctx.fill();
+
+  // Iron bomb body
+  const bodyGrad = ctx.createRadialGradient(
+    x - r * 0.32,
+    y - r * 0.32,
+    r * 0.12,
+    x,
+    y,
+    r
+  );
+  bodyGrad.addColorStop(0, '#52525b');
+  bodyGrad.addColorStop(0.35, '#27272a');
+  bodyGrad.addColorStop(0.8, '#09090b');
+  bodyGrad.addColorStop(1, '#020203');
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = `rgba(${ringRgb}, ${0.7 + pulse * 0.28})`;
+  ctx.stroke();
+
+  // Metallic upper sheen
+  ctx.beginPath();
+  ctx.ellipse(x - r * 0.34, y - r * 0.34, r * 0.28, r * 0.16, -0.7, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
+  ctx.fill();
+
+  // Owner core symbol right on the bomb sphere
+  ctx.fillStyle = accentHex;
+  ctx.font = '900 9px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`P${bomb.owner}`, x, y + 0.5);
+
+  // Metallic fuse cap / neck
+  ctx.save();
+  ctx.translate(x + r * 0.55, y - r * 0.65);
+  ctx.rotate(0.65);
+  ctx.fillStyle = '#3f3f46';
+  ctx.strokeStyle = '#71717a';
+  ctx.lineWidth = 1;
+  ctx.fillRect(-3.5, -3, 7, 5);
+  ctx.strokeRect(-3.5, -3, 7, 5);
+  ctx.restore();
+
+  // Curved burning fuse cord
+  const fuseStartX = x + r * 0.72;
+  const fuseStartY = y - r * 0.82;
+  const fuseTipX = x + r * 1.15;
+  const fuseTipY = y - r * 1.32;
+  ctx.beginPath();
+  ctx.moveTo(fuseStartX, fuseStartY);
+  ctx.quadraticCurveTo(x + r * 1.15, y - r * 0.9, fuseTipX, fuseTipY);
+  ctx.strokeStyle = '#d6d3d1';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // Animated crackling fuse spark star
+  const sparkR = 4.2 + pulse * 2.6;
+  const sparkGrad = ctx.createRadialGradient(fuseTipX, fuseTipY, 0.5, fuseTipX, fuseTipY, sparkR * 1.6);
+  sparkGrad.addColorStop(0, '#ffffff');
+  sparkGrad.addColorStop(0.35, '#fde047');
+  sparkGrad.addColorStop(0.75, '#f97316');
+  sparkGrad.addColorStop(1, `rgba(${ringRgb}, 0)`);
+  ctx.fillStyle = sparkGrad;
+  ctx.beginPath();
+  ctx.arc(fuseTipX, fuseTipY, sparkR * 1.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sharp spark cross rays
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 1.3;
+  for (let i = 0; i < 4; i++) {
+    const a = now * 7 + (i * Math.PI) / 4;
+    const len = sparkR * (i % 2 === 0 ? 1.15 : 0.85);
+    ctx.beginPath();
+    ctx.moveTo(fuseTipX - Math.cos(a) * len, fuseTipY - Math.sin(a) * len);
+    ctx.lineTo(fuseTipX + Math.cos(a) * len, fuseTipY + Math.sin(a) * len);
+    ctx.stroke();
+  }
+
+  // Crisp owner pill tag beneath the bomb
+  ctx.font = '800 9px system-ui, -apple-system, sans-serif';
+  const tw = ctx.measureText(tagText).width;
+  const pw = Math.max(22, tw + 8);
+  const ph = 13;
+  const px = x - pw / 2;
+  const py = y + r + 4;
+  roundRectPath(ctx, px, py, pw, ph, 5);
+  ctx.fillStyle = badgeBg;
+  ctx.fill();
+  ctx.strokeStyle = `rgba(${ringRgb}, 0.85)`;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = accentHex;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(tagText, x, py + ph / 2 + 0.5);
+
+  ctx.restore();
+}
+
+/**
+ * Renders the burning-to-ash incineration animation when a ball is destroyed by Reze's
+ * Bomb Missile or passive Table Bomb.
+ */
+function drawIncinerationEffect(
+  ctx: CanvasRenderingContext2D,
+  fx: IncinerationEffect
+): void {
+  const progress = Math.max(0, Math.min(1, 1 - fx.life / fx.maxLife));
+  const r = GAME_CONFIG.physics.ballRadius;
+  const { x, y } = fx;
+
+  ctx.save();
+
+  // 1. Scorched black char mark on the felt that lingers and fades softly
+  const scorchAlpha = progress < 0.2 ? progress * 3 : (1 - progress) * 0.65;
+  const scorchGrad = ctx.createRadialGradient(x, y, 2, x, y, r * (1.55 + progress * 0.35));
+  scorchGrad.addColorStop(0, `rgba(12, 10, 9, ${Math.min(0.75, scorchAlpha)})`);
+  scorchGrad.addColorStop(0.55, `rgba(127, 29, 29, ${Math.min(0.42, scorchAlpha * 0.6)})`);
+  scorchGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = scorchGrad;
+  ctx.beginPath();
+  ctx.arc(x, y, r * (1.55 + progress * 0.35), 0, Math.PI * 2);
+  ctx.fill();
+
+  // 2. Shrinking, charred & cracked incandescent ball body (0 -> 0.82)
+  if (progress < 0.82) {
+    const bodyT = progress / 0.82;
+    const curR = r * Math.max(0.12, 1 - Math.pow(bodyT, 1.55) * 0.85);
+    const alpha = Math.max(0, 1 - Math.pow(bodyT, 2.2));
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // Charred black sphere with molten orange-crimson inner glow
+    const charGrad = ctx.createRadialGradient(x, y, curR * 0.1, x, y, curR);
+    charGrad.addColorStop(0, progress < 0.25 ? '#ffffff' : '#f97316');
+    charGrad.addColorStop(0.4, progress < 0.25 ? '#fde047' : '#7f1d1d');
+    charGrad.addColorStop(0.75, '#1c1917');
+    charGrad.addColorStop(1, '#09090b');
+    ctx.beginPath();
+    ctx.arc(x, y, curR, 0, Math.PI * 2);
+    ctx.fillStyle = charGrad;
+    ctx.fill();
+
+    // Glowing molten magma cracks splitting across the burning ball
+    ctx.strokeStyle = progress < 0.35 ? '#fef08a' : '#fb923c';
+    ctx.lineWidth = Math.max(0.8, 2.2 * (1 - bodyT));
+    for (let i = 0; i < 6; i++) {
+      const baseAngle = (i * Math.PI) / 3 + fx.ballId * 0.7;
+      const midA = baseAngle + (i % 2 === 0 ? 0.28 : -0.25);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(midA) * curR * 0.55, y + Math.sin(midA) * curR * 0.55);
+      ctx.lineTo(x + Math.cos(baseAngle) * curR * 0.96, y + Math.sin(baseAngle) * curR * 0.96);
+      ctx.stroke();
+    }
+
+    // Incandescent rim
+    ctx.beginPath();
+    ctx.arc(x, y, curR, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(251, 146, 60, ${0.85 * (1 - bodyT)})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // 3. Rising licking flame tongues wrapping around the incinerating ball
+  if (progress < 0.9) {
+    const flameAlpha = Math.sin(Math.min(1, progress / 0.9) * Math.PI);
+    const tongues = 5;
+    for (let i = 0; i < tongues; i++) {
+      const phase = fx.ballId * 1.3 + i * 1.45;
+      const spreadX = Math.sin(phase + progress * 5) * r * (0.65 - progress * 0.25);
+      const liftY = -progress * 26 - (i % 3) * 6;
+      const fw = (5.5 - progress * 3) * (0.8 + 0.3 * Math.sin(phase));
+      const fh = (14 + (i % 2) * 8) * (1 - progress * 0.45);
+      const bx = x + spreadX;
+      const by = y + 4 + liftY * 0.45;
+
+      const fGrad = ctx.createLinearGradient(bx, by, bx, by - fh);
+      fGrad.addColorStop(0, `rgba(254, 240, 138, ${0.9 * flameAlpha})`);
+      fGrad.addColorStop(0.45, `rgba(249, 115, 22, ${0.82 * flameAlpha})`);
+      fGrad.addColorStop(0.85, `rgba(225, 29, 72, ${0.55 * flameAlpha})`);
+      fGrad.addColorStop(1, 'rgba(225, 29, 72, 0)');
+
+      ctx.beginPath();
+      ctx.moveTo(bx - fw, by);
+      ctx.quadraticCurveTo(bx - fw * 0.6, by - fh * 0.6, bx, by - fh);
+      ctx.quadraticCurveTo(bx + fw * 0.6, by - fh * 0.6, bx + fw, by);
+      ctx.closePath();
+      ctx.fillStyle = fGrad;
+      ctx.fill();
+    }
+  }
+
+  // 4. Drifting glowing ember specks + dark ash flakes floating away
+  const specks = 9;
+  for (let i = 0; i < specks; i++) {
+    const a = (i / specks) * Math.PI * 2 + fx.ballId;
+    const dist = r * 0.35 + progress * (22 + (i % 3) * 10);
+    const ex = x + Math.cos(a) * dist * 0.85;
+    const ey = y + Math.sin(a) * dist * 0.55 - progress * (18 + (i % 4) * 7);
+    const eAlpha = Math.max(0, 1 - progress * 1.08);
+    const isAsh = i % 3 === 0;
+    ctx.beginPath();
+    ctx.arc(ex, ey, isAsh ? 2.4 : 1.7, 0, Math.PI * 2);
+    ctx.fillStyle = isAsh
+      ? `rgba(41, 37, 36, ${eAlpha * 0.85})`
+      : i % 2 === 0
+        ? `rgba(253, 224, 71, ${eAlpha})`
+        : `rgba(251, 113, 133, ${eAlpha})`;
+    ctx.fill();
+  }
+
+  // 5. Initial blinding white-orange flash burst (0 -> 0.22)
+  if (progress < 0.22) {
+    const flashAlpha = 1 - progress / 0.22;
+    const flashR = r * (1.2 + progress * 4.5);
+    const flashGrad = ctx.createRadialGradient(x, y, 0, x, y, flashR);
+    flashGrad.addColorStop(0, `rgba(255, 255, 255, ${0.95 * flashAlpha})`);
+    flashGrad.addColorStop(0.45, `rgba(253, 224, 71, ${0.7 * flashAlpha})`);
+    flashGrad.addColorStop(1, 'rgba(244, 63, 94, 0)');
+    ctx.fillStyle = flashGrad;
+    ctx.beginPath();
+    ctx.arc(x, y, flashR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Renders Reze's Bomb-Devil Missile cue ball — matte-black torpedo/warhead dome
+ * with iconic grinning white teeth along the lower jaw, 4 splayed rear fins,
+ * and blazing white-to-crimson rocket exhaust jet oriented along velocity/aim.
+ */
+function drawRezeMissileCueBall(
+  ctx: CanvasRenderingContext2D,
+  ball: Ball,
+  angleRad: number,
+  isInFlight: boolean
+): void {
+  const r = GAME_CONFIG.physics.ballRadius;
+  const now = performance.now() * 0.001;
+  const flicker = 0.5 + 0.5 * Math.sin(now * 32);
+  const zHeight = ball.z ?? 0;
+  const liftScale = 1 + Math.min(0.32, zHeight / (r * 5));
+
+  ctx.save();
+  ctx.translate(ball.x, ball.y);
+  ctx.rotate(angleRad);
+  ctx.scale(liftScale, liftScale);
+
+  // Subtle crimson heat-distortion aura around warhead
+  const heatGlow = ctx.createRadialGradient(0, 0, r * 0.5, 0, 0, r * 2.2);
+  heatGlow.addColorStop(0, isInFlight ? 'rgba(244, 63, 94, 0.42)' : 'rgba(244, 63, 94, 0.24)');
+  heatGlow.addColorStop(1, 'rgba(244, 63, 94, 0)');
+  ctx.fillStyle = heatGlow;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Drop shadow on felt
+  ctx.save();
+  ctx.translate(3 + zHeight * 0.2, 4 + zHeight * 0.3);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r * 1.35, r * 0.85, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+  ctx.fill();
+  ctx.restore();
+
+  // 1. Blazing rocket exhaust plume behind tail fins (stronger in flight, idling while armed)
+  const flameLen = (isInFlight ? r * 2.45 : r * 1.25) + flicker * (isInFlight ? 10 : 4);
+  const flameWidth = isInFlight ? r * 0.85 : r * 0.5;
+  const exhaustGrad = ctx.createLinearGradient(-r * 0.75, 0, -r * 0.75 - flameLen, 0);
+  exhaustGrad.addColorStop(0, '#ffffff');
+  exhaustGrad.addColorStop(0.25, '#fde047');
+  exhaustGrad.addColorStop(0.55, '#fb7185');
+  exhaustGrad.addColorStop(0.85, 'rgba(225, 29, 72, 0.65)');
+  exhaustGrad.addColorStop(1, 'rgba(225, 29, 72, 0)');
+
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.75, -flameWidth);
+  ctx.quadraticCurveTo(
+    -r * 0.75 - flameLen * 0.55,
+    -flameWidth * 0.7,
+    -r * 0.75 - flameLen,
+    0
+  );
+  ctx.quadraticCurveTo(
+    -r * 0.75 - flameLen * 0.55,
+    flameWidth * 0.7,
+    -r * 0.75,
+    flameWidth
+  );
+  ctx.closePath();
+  ctx.fillStyle = exhaustGrad;
+  ctx.fill();
+
+  // Bright white inner exhaust core
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.78, -flameWidth * 0.45);
+  ctx.lineTo(-r * 0.78 - flameLen * 0.52, 0);
+  ctx.lineTo(-r * 0.78, flameWidth * 0.45);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.fill();
+
+  // 2. Four splayed Bomb-Devil tail fins flaring backward (matching reference silhouette)
+  const drawFin = (ySign: number, outerSpread: number, lengthBack: number, width: number) => {
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.45, ySign * r * 0.35);
+    ctx.lineTo(-r * lengthBack, ySign * r * outerSpread);
+    ctx.lineTo(-r * (lengthBack - 0.25), ySign * r * (outerSpread - width));
+    ctx.lineTo(-r * 0.78, ySign * r * 0.15);
+    ctx.closePath();
+    const finGrad = ctx.createLinearGradient(-r * 0.5, 0, -r * lengthBack, ySign * r * outerSpread);
+    finGrad.addColorStop(0, '#18181b');
+    finGrad.addColorStop(0.55, '#52525b');
+    finGrad.addColorStop(1, '#e4e4e7');
+    ctx.fillStyle = finGrad;
+    ctx.fill();
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  };
+  // Outer pair + inner pair of splayed fins
+  drawFin(-1, 1.15, 1.55, 0.34);
+  drawFin(1, 1.15, 1.55, 0.34);
+  drawFin(-1, 0.52, 1.48, 0.28);
+  drawFin(1, 0.52, 1.48, 0.28);
+
+  // 3. Matte-black rounded Bomb-Devil warhead helmet/dome body
+  ctx.beginPath();
+  // Smooth rounded nose at +1.28*r, tapered waist at -0.95*r
+  ctx.moveTo(-r * 0.92, -r * 0.58);
+  ctx.bezierCurveTo(-r * 0.25, -r * 1.05, r * 0.95, -r * 1.05, r * 1.24, -r * 0.18);
+  ctx.quadraticCurveTo(r * 1.32, 0, r * 1.22, r * 0.22);
+  // Lower jaw cutout / Bomb-Devil chin profile
+  ctx.lineTo(r * 0.52, r * 0.38);
+  ctx.lineTo(r * 0.68, r * 0.76);
+  ctx.bezierCurveTo(r * 0.1, r * 0.98, -r * 0.55, r * 0.85, -r * 0.92, r * 0.58);
+  ctx.closePath();
+
+  const hullGrad = ctx.createLinearGradient(-r * 0.4, -r * 0.95, r * 0.6, r * 0.9);
+  hullGrad.addColorStop(0, '#52525b');
+  hullGrad.addColorStop(0.22, '#27272a');
+  hullGrad.addColorStop(0.55, '#09090b');
+  hullGrad.addColorStop(1, '#020203');
+  ctx.fillStyle = hullGrad;
+  ctx.fill();
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = isInFlight ? '#fb7185' : '#fda4af';
+  ctx.stroke();
+
+  // Sharp metallic nose highlight along the upper warhead curve
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.15, -r * 0.72);
+  ctx.quadraticCurveTo(r * 0.55, -r * 0.8, r * 0.92, -r * 0.36);
+  ctx.strokeStyle = 'rgba(244, 244, 245, 0.72)';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  // Bright glowing metallic band near rear collar (matching the bright flare in reference)
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.58, -r * 0.68);
+  ctx.quadraticCurveTo(-r * 0.38, 0, -r * 0.58, r * 0.68);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  // 4. Iconic jagged white Bomb-Devil grinning teeth nestled in the jaw cutout
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(r * 0.08, r * 0.34);
+  ctx.lineTo(r * 0.68, r * 0.34);
+  ctx.lineTo(r * 0.58, r * 0.66);
+  ctx.lineTo(r * 0.08, r * 0.62);
+  ctx.closePath();
+  ctx.fillStyle = '#fef2f2';
+  ctx.fill();
+  ctx.strokeStyle = '#09090b';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Individual teeth vertical dividers + horizontal bite line
+  ctx.beginPath();
+  ctx.moveTo(r * 0.1, r * 0.49);
+  ctx.lineTo(r * 0.63, r * 0.49);
+  for (let tx = 0.22; tx <= 0.54; tx += 0.11) {
+    ctx.moveTo(r * tx, r * 0.34);
+    ctx.lineTo(r * tx, r * 0.64);
+  }
+  ctx.strokeStyle = '#18181b';
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+  ctx.restore();
 
   ctx.restore();
 }

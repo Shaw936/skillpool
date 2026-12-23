@@ -1,4 +1,5 @@
 import {
+  Bomb,
   Check,
   Eye,
   Flame,
@@ -75,6 +76,7 @@ export function CharacterSelectScreen({
     { id: 'yun', name: formatCharacterName('yun', locale), ...t.yun },
     { id: 'rudeus', name: formatCharacterName('rudeus', locale), ...t.rudeus },
     { id: 'esdeath', name: formatCharacterName('esdeath', locale), ...t.esdeath },
+    { id: 'reze', name: formatCharacterName('reze', locale), ...t.reze },
   ];
 
   const getCharTheme = (id: CharacterId) => {
@@ -127,6 +129,18 @@ export function CharacterSelectScreen({
           dot: 'bg-[#7dd3fc]',
           bar: 'bg-[#38bdf8]',
         };
+      case 'reze':
+        return {
+          picked: 'border-rose-400 shadow-[0_0_26px_rgba(244,63,94,0.52)]',
+          flowBg: 'linear-gradient(125deg, rgba(76,5,25,0.92), rgba(225,29,72,0.56), rgba(251,113,133,0.42), rgba(136,19,55,0.92))',
+          shimmer: 'linear-gradient(90deg, transparent, rgba(254,205,211,0.56), transparent)',
+          card: 'bg-rose-950/40 border-rose-400/55',
+          iconBox: 'bg-rose-500/20 border-rose-400/55 text-rose-300',
+          tag: 'bg-rose-500/20 text-rose-200 border-rose-400/40',
+          check: 'bg-rose-500 border-rose-200 text-slate-950',
+          dot: 'bg-rose-400',
+          bar: 'bg-rose-400',
+        };
       default:
         return {
           picked: 'border-sky-400 shadow-[0_0_24px_rgba(56,189,248,0.4)]',
@@ -152,6 +166,8 @@ export function CharacterSelectScreen({
         return <Layers className={sizeClass} />;
       case 'esdeath':
         return <Snowflake className={sizeClass} />;
+      case 'reze':
+        return <Bomb className={sizeClass} />;
       default:
         return <Eye className={sizeClass} />;
     }
@@ -344,8 +360,8 @@ export function CharacterSelectScreen({
                       </span>
                     </div>
 
-                    {/* 5-Character Compact Roster Strip (all 5 visible at once, zero scroll!) */}
-                    <div className="grid grid-cols-5 gap-2">
+                    {/* 6-Character Compact Roster Strip (all 6 visible at once, zero scroll!) */}
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                       {profiles.map((char) => {
                         const isPicked = selected === char.id;
                         const theme = getCharTheme(char.id);

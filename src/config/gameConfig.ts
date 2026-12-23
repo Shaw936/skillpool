@@ -204,6 +204,37 @@ export const GAME_CONFIG = {
       /** Visual fade-out duration (seconds) when the frost domain melts */
       meltFadeDuration: 0.3,
     },
+    reze: {
+      id: 'reze' as const,
+      name: 'Reze',
+      title: '爆破型 · 炸弹导弹与定时炸弹',
+      /** Cooldown in own shots/turns after firing Bomb Missile */
+      cooldownShots: 3,
+      /** Ready at match start */
+      initialCooldown: 0,
+      /** Massive radial shockwave radius (px) centered on the incinerated first-hit ball */
+      missileShockwaveRadius: 230,
+      /** Peak radial impulse (px/s) at center of missile detonation */
+      missileShockwaveMaxImpulse: 760,
+      /** Minimum radial impulse (px/s) near edge of missile detonation */
+      missileShockwaveMinImpulse: 180,
+      /** Screen shake amplitude (px) on missile explosion */
+      missileScreenShake: 12,
+      /** Passive table bomb collision/visual radius (px) */
+      bombRadius: 15,
+      /** Maximum active passive bombs per Reze player on the table simultaneously */
+      maxActiveBombsPerPlayer: 3,
+      /** Duration (seconds) of the ball burning-to-ash incineration animation */
+      incinerationAnimDuration: 1.0,
+      /** Cue ball speed multiplier when touching a passive bomb (+20% speed, same direction) */
+      bombCueSpeedMultiplier: 1.2,
+      /** Small shockwave radius (px) when an opponent ball touches Reze's bomb */
+      bombSmallShockwaveRadius: 120,
+      /** Peak radial impulse (px/s) for small bomb shockwave */
+      bombSmallShockwaveMaxImpulse: 420,
+      /** Minimum radial impulse (px/s) at edge of small bomb shockwave */
+      bombSmallShockwaveMinImpulse: 120,
+    },
   },
 
   visuals: {

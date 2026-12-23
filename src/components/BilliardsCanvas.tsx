@@ -11,6 +11,7 @@ import {
   computeShotModeParams,
   createEmptyShotTelemetry,
   createSeededRandom,
+  findRandomRezeBombSpot,
   removeCloneBalls,
   seedBallIceStatesForShot,
   spawnRudeusClones,
@@ -21,6 +22,7 @@ import {
   type FrostPhysicsContext,
   type GhostConductionState,
   type RailWarpState,
+  type RezePhysicsContext,
   type ShockwaveTriggerState,
 } from '../engine/physics';
 import {
@@ -82,10 +84,14 @@ import type {
   FrostDomainState,
   GhostPassGroup,
   ImpactFlashRing,
+  IncinerationEffect,
   MatchState,
   PlayerId,
   PlayerSkillState,
   RailWarpEvent,
+  RezeBombState,
+  RezeBombTriggerEvent,
+  RezeMissileDetonationEvent,
   RuleMode,
   ShotMode,
   ShotTelemetry,
@@ -105,6 +111,7 @@ export interface OnlineCanvasSession {
   initialMatch?: MatchState;
   initialSkills?: Record<PlayerId, PlayerSkillState>;
   initialFrostDomain?: FrostDomainState | null;
+  initialRezeBombs?: RezeBombState[];
 }
 
 export interface GameHudSnapshot {
@@ -303,6 +310,28 @@ function spawnIceSparks(origin: Vec2, count = 12): BurstParticle[] {
   return particles;
 }
 
+function spawnRezeExplosion(origin: Vec2, large: boolean): BurstParticle[] {
+  const colors = ['#ffffff', '#fde047', '#fb923c', '#f43f5e', '#e11d48', '#27272a'];
+  const count = large ? 42 : 18;
+  const particles: BurstParticle[] = [];
+  for (let i = 0; i < count; i++) {
+    const dir = Math.random() * Math.PI * 2;
+    const speed = large ? 90 + Math.random() * 340 : 60 + Math.random() * 190;
+    const maxLife = large ? 0.28 + Math.random() * 0.34 : 0.2 + Math.random() * 0.22;
+    particles.push({
+      x: origin.x + (Math.random() - 0.5) * 6,
+      y: origin.y + (Math.random() - 0.5) * 6,
+      vx: Math.cos(dir) * speed,
+      vy: Math.sin(dir) * speed,
+      life: maxLife,
+      maxLife,
+      radius: large ? 2.4 + Math.random() * 4.4 : 1.8 + Math.random() * 2.8,
+      color: colors[Math.floor(Math.random() * colors.length)],
+    });
+  }
+  return particles;
+}
+
 export function BilliardsCanvas({
   matchVersion,
   ruleMode = 'eight_ball',
@@ -381,6 +410,13 @@ export function BilliardsCanvas({
   const frostSimTimeRef = useRef(0);
   /** Short 300ms visual melt fade-out snapshot when Frost Domain expires */
   const meltingFrostRef = useRef<{ domain: FrostDomainState; life: number; maxLife: number } | null>(null);
+  /** True while Reze's Bomb Missile is flying and has not yet detonated on its first object ball */
+  const rezeMissileArmedRef = useRef(false);
+  /** Active passive Reze table bombs (up to 3 per Reze player) */
+  const rezeBombsRef = useRef<RezeBombState[]>([]);
+  const rezeBombNextIdRef = useRef(1);
+  /** Active burning-to-ash ball incineration animations */
+  const incinerationsRef = useRef<IncinerationEffect[]>([]);
   /** Mutable remaining rail-warp counter for Yun's active shot (1 per shot) */
   const yunRailWarpRef = useRef<RailWarpState>({ remainingWarps: 0 });
   /** Mutable ghost conduction state tracking the first object ball struck by Yun's ghost cue */
@@ -478,9 +514,12 @@ export function BilliardsCanvas({
     isRudeusShotRef.current = false;
     esdeathSelectedPocketRef.current = null;
     isLayingIceRef.current = false;
-    frostDomainRef.current = onlineSession?.initialFrostDomain ?? null;
+    frostDomainRef.current = null;
     meltingFrostRef.current = null;
     ballIceStatesRef.current.clear();
+    rezeMissileArmedRef.current = false;
+    rezeBombsRef.current = [];
+    incinerationsRef.current = [];
     removeCloneBalls(ballsRef.current);
     yunRailWarpRef.current = { remainingWarps: 0 };
     yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
@@ -614,6 +653,7 @@ export function BilliardsCanvas({
     isJebsonPrecisionShotRef.current = skillTriggered === 'jebson';
     isYunShotRef.current = skillTriggered === 'yun';
     isRudeusShotRef.current = skillTriggered === 'rudeus';
+    rezeMissileArmedRef.current = skillTriggered === 'reze';
     yunRailWarpRef.current = {
       remainingWarps:
         skillTriggered === 'yun' ? GAME_CONFIG.skills.yun.maxWarpsPerShot : 0,
@@ -717,9 +757,15 @@ export function BilliardsCanvas({
                 ? b.rudeusFired
                 : skillTriggered === 'esdeath'
                   ? b.esdeathFired
-                  : matchRef.current.bannerText,
+                  : skillTriggered === 'reze'
+                    ? b.rezeFired
+                    : matchRef.current.bannerText,
       bannerTone:
-        skillTriggered === 'lawrence' ? 'warning' : matchRef.current.bannerTone,
+        skillTriggered === 'lawrence'
+          ? 'warning'
+          : skillTriggered === 'reze'
+            ? 'danger'
+            : matchRef.current.bannerTone,
     };
     pushHudSnapshot();
   };
@@ -974,6 +1020,10 @@ export function BilliardsCanvas({
         }
         frostDomainRef.current = payload.frostDomain ?? null;
       }
+      rezeMissileArmedRef.current = false;
+      if (payload.rezeBombs !== undefined) {
+        rezeBombsRef.current = payload.rezeBombs.map((bm) => ({ ...bm }));
+      }
       yunRailWarpRef.current = { remainingWarps: 0 };
       yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
       ghostPassGroupRef.current = null;
@@ -1038,6 +1088,7 @@ export function BilliardsCanvas({
           2: { ...skillsRef.current[2] },
         },
         frostDomain: frostDomainRef.current,
+        rezeBombs: rezeBombsRef.current.map((bm) => ({ ...bm })),
       });
     });
 
@@ -1094,6 +1145,11 @@ export function BilliardsCanvas({
     meltingFrostRef.current = null;
     ballIceStatesRef.current.clear();
     frostSimTimeRef.current = 0;
+    rezeMissileArmedRef.current = false;
+    rezeBombsRef.current = onlineSession?.initialRezeBombs
+      ? onlineSession.initialRezeBombs.map((bm) => ({ ...bm }))
+      : [];
+    incinerationsRef.current = [];
     yunRailWarpRef.current = { remainingWarps: 0 };
     yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
     isJebsonPrecisionShotRef.current = false;
@@ -1397,6 +1453,18 @@ export function BilliardsCanvas({
         }
       }
 
+      // Advance active incineration (burning-to-ash) animations
+      if (incinerationsRef.current.length > 0) {
+        const aliveBurns: IncinerationEffect[] = [];
+        for (const fx of incinerationsRef.current) {
+          fx.life -= frameDt;
+          if (fx.life > 0) {
+            aliveBurns.push(fx);
+          }
+        }
+        incinerationsRef.current = aliveBurns;
+      }
+
       // Update collision impact shockwave rings
       if (impactRingsRef.current.length > 0) {
         const nextRings: ImpactFlashRing[] = [];
@@ -1440,6 +1508,8 @@ export function BilliardsCanvas({
       let maxIceBarrierImpact = 0;
       const iceBarrierHitPts: Vec2[] = [];
       const iceSlipPts: Vec2[] = [];
+      let rezeMissileDetonationThisFrame: RezeMissileDetonationEvent | null = null;
+      const rezeBombTriggersThisFrame: RezeBombTriggerEvent[] = [];
       const pocketedThisFrame: number[] = [];
 
       const activeCushionDeviation = isJebsonPrecisionShotRef.current
@@ -1463,6 +1533,33 @@ export function BilliardsCanvas({
           }
         : undefined;
 
+      const rezeCtx: RezePhysicsContext | undefined =
+        rezeMissileArmedRef.current || rezeBombsRef.current.length > 0
+          ? {
+              missileArmed: rezeMissileArmedRef.current,
+              bombs: rezeBombsRef.current,
+              isOwnersBall: (ball, owner) => {
+                if (ruleModeRef.current === 'snooker') {
+                  // In Snooker, during Reze's own turn any object ball hitting her bomb burns to score;
+                  // during the opponent's turn, it triggers the disruptive small shockwave.
+                  return matchRef.current.currentPlayer === owner && ball.id > 0;
+                }
+                const ownerGroup = matchRef.current.players[owner].group;
+                if (ownerGroup !== null) {
+                  if (ball.group === ownerGroup) return true;
+                  if (ball.group === 'eight') {
+                    return (
+                      matchRef.current.currentPlayer === owner &&
+                      getRemainingBallsForGroup(ballsRef.current, ownerGroup).length === 0
+                    );
+                  }
+                  return false;
+                }
+                return ball.group !== 'eight' && matchRef.current.currentPlayer === owner;
+              },
+            }
+          : undefined;
+
       while (!isHitstopped && accumulator >= fixedDt) {
         const stepRes = stepPhysics(
           ballsRef.current,
@@ -1476,10 +1573,14 @@ export function BilliardsCanvas({
           lawrenceShockwaveRef.current,
           yunRailWarpRef.current,
           yunGhostConductionRef.current,
-          frostCtx
+          frostCtx,
+          rezeCtx
         );
         if (frostCtx) {
           frostSimTimeRef.current = frostCtx.simTime;
+        }
+        if (rezeCtx) {
+          rezeMissileArmedRef.current = rezeCtx.missileArmed;
         }
         if (stepRes.subStepsUsed > maxSubStepsThisFrame) {
           maxSubStepsThisFrame = stepRes.subStepsUsed;
@@ -1489,6 +1590,12 @@ export function BilliardsCanvas({
         }
         if (stepRes.railWarpEvent) {
           railWarpThisFrame = stepRes.railWarpEvent;
+        }
+        if (stepRes.rezeMissileDetonation) {
+          rezeMissileDetonationThisFrame = stepRes.rezeMissileDetonation;
+        }
+        if (stepRes.rezeBombTriggers) {
+          rezeBombTriggersThisFrame.push(...stepRes.rezeBombTriggers);
         }
         if (stepRes.iceBarrierHits) {
           for (const ih of stepRes.iceBarrierHits) {
@@ -1570,6 +1677,105 @@ export function BilliardsCanvas({
         soundEngine.playSkillToggle('yun', true);
       }
 
+      // Reze Bomb Missile Detonation VFX: burning-to-ash ball animation + massive explosion rings + sparks + heavy shake
+      if (rezeMissileDetonationThisFrame) {
+        const pt = rezeMissileDetonationThisFrame.point;
+        const burnedBall = ballsRef.current.find(
+          (b) => b.id === rezeMissileDetonationThisFrame!.incineratedBallId
+        );
+        const burnDur = GAME_CONFIG.skills.reze.incinerationAnimDuration;
+        incinerationsRef.current.push({
+          ballId: rezeMissileDetonationThisFrame.incineratedBallId,
+          group: burnedBall?.group ?? 'solid',
+          x: pt.x,
+          y: pt.y,
+          life: burnDur,
+          maxLife: burnDur,
+        });
+        impactRingsRef.current.push(
+          {
+            x: pt.x,
+            y: pt.y,
+            life: 0.48,
+            maxLife: 0.48,
+            maxRadius: GAME_CONFIG.skills.reze.missileShockwaveRadius,
+            color: '#f43f5e',
+            isShockwave: true,
+          },
+          {
+            x: pt.x,
+            y: pt.y,
+            life: 0.28,
+            maxLife: 0.28,
+            maxRadius: GAME_CONFIG.skills.reze.missileShockwaveRadius * 0.55,
+            color: '#fde047',
+            isShockwave: true,
+          }
+        );
+        particlesRef.current.push(...spawnRezeExplosion(pt, true));
+        shakeDurationRef.current = 0.36;
+        shakeTimerRef.current = 0.36;
+        shakeAmplitudeRef.current = Math.max(
+          shakeAmplitudeRef.current,
+          GAME_CONFIG.skills.reze.missileScreenShake
+        );
+        soundEngine.playExplosion('large');
+      }
+
+      // Reze Passive Table Bomb trigger VFX
+      for (const trig of rezeBombTriggersThisFrame) {
+        if (trig.kind === 'cue_boost') {
+          impactRingsRef.current.push({
+            x: trig.point.x,
+            y: trig.point.y,
+            life: 0.26,
+            maxLife: 0.26,
+            maxRadius: 56,
+            color: '#fde047',
+            isShockwave: true,
+          });
+          particlesRef.current.push(...spawnRezeExplosion(trig.point, false));
+          soundEngine.playExplosion('boost');
+        } else if (trig.kind === 'own_burn') {
+          const burnedBall = ballsRef.current.find((b) => b.id === trig.ballId);
+          const burnDur = GAME_CONFIG.skills.reze.incinerationAnimDuration;
+          incinerationsRef.current.push({
+            ballId: trig.ballId,
+            group: burnedBall?.group ?? 'solid',
+            x: burnedBall?.x ?? trig.point.x,
+            y: burnedBall?.y ?? trig.point.y,
+            life: burnDur,
+            maxLife: burnDur,
+          });
+          impactRingsRef.current.push({
+            x: trig.point.x,
+            y: trig.point.y,
+            life: 0.32,
+            maxLife: 0.32,
+            maxRadius: 68,
+            color: '#f43f5e',
+            isShockwave: true,
+          });
+          particlesRef.current.push(...spawnRezeExplosion(trig.point, false));
+          soundEngine.playExplosion('small');
+        } else {
+          impactRingsRef.current.push({
+            x: trig.point.x,
+            y: trig.point.y,
+            life: 0.36,
+            maxLife: 0.36,
+            maxRadius: GAME_CONFIG.skills.reze.bombSmallShockwaveRadius,
+            color: '#fb923c',
+            isShockwave: true,
+          });
+          particlesRef.current.push(...spawnRezeExplosion(trig.point, false));
+          shakeDurationRef.current = 0.18;
+          shakeTimerRef.current = 0.18;
+          shakeAmplitudeRef.current = Math.max(shakeAmplitudeRef.current, 4.5);
+          soundEngine.playExplosion('small');
+        }
+      }
+
       if (maxBallImpact > 0) {
         soundEngine.playBallCollision(maxBallImpact);
 
@@ -1637,6 +1843,36 @@ export function BilliardsCanvas({
 
       if (maxSubStepsThisFrame > 0) {
         lastSubStepsRef.current = maxSubStepsThisFrame;
+      }
+
+      // Emit fiery crimson-white rocket exhaust & smoke trail behind Reze's flying Bomb Missile
+      if (rezeMissileArmedRef.current && matchRef.current.phase === 'shooting') {
+        const movingCue = ballsRef.current.find((b) => b.id === 0);
+        if (movingCue && !movingCue.pocketed) {
+          const speed = Math.hypot(movingCue.vx, movingCue.vy);
+          if (speed > 45) {
+            const ux = movingCue.vx / speed;
+            const uy = movingCue.vy / speed;
+            const px = -uy;
+            const py = ux;
+            const trailColors = ['#ffffff', '#fde047', '#fb7185', '#f43f5e', '#d4d4d8'];
+            for (let i = 0; i < 4; i++) {
+              const lateral = (Math.random() - 0.5) * 14;
+              const backOff = 14 + Math.random() * 10;
+              const maxLife = 0.2 + Math.random() * 0.22;
+              particlesRef.current.push({
+                x: movingCue.x - ux * backOff + px * lateral,
+                y: movingCue.y - uy * backOff + py * lateral,
+                vx: -ux * (40 + Math.random() * 110) + px * (Math.random() - 0.5) * 55,
+                vy: -uy * (40 + Math.random() * 110) + py * (Math.random() - 0.5) * 55,
+                life: maxLife,
+                maxLife,
+                radius: i === 0 ? 4.5 + Math.random() * 3.5 : 2.8 + Math.random() * 3.2,
+                color: trailColors[Math.floor(Math.random() * trailColors.length)],
+              });
+            }
+          }
+        }
       }
 
       // Emit fiery red flame trail behind cue ball while Lawrence's Power Smash shot is moving
@@ -1813,6 +2049,9 @@ export function BilliardsCanvas({
             }
           }
 
+          const prevShooterId = matchRef.current.currentPlayer;
+          rezeMissileArmedRef.current = false;
+
           const isSnooker = ruleModeRef.current === 'snooker';
           const evaluation = isSnooker
             ? evaluateSnookerShot(
@@ -1908,6 +2147,35 @@ export function BilliardsCanvas({
 
           matchRef.current = nextMatchState;
 
+          // Reze Passive: after legally scoring, spawn 1 bomb at a random clear spot (max 3 active bombs per Reze)
+          if (
+            skillsRef.current[prevShooterId].characterId === 'reze' &&
+            !evaluation.isFoul &&
+            evaluation.legallyPocketedOwnCount > 0 &&
+            nextMatchState.phase !== 'game_over' &&
+            rezeBombsRef.current.filter((bm) => bm.owner === prevShooterId).length <
+              GAME_CONFIG.skills.reze.maxActiveBombsPerPlayer
+          ) {
+            const spot = findRandomRezeBombSpot(ballsRef.current, rezeBombsRef.current);
+            if (spot) {
+              rezeBombsRef.current.push({
+                id: rezeBombNextIdRef.current++,
+                owner: prevShooterId,
+                x: spot.x,
+                y: spot.y,
+                radius: GAME_CONFIG.skills.reze.bombRadius,
+              });
+              impactRingsRef.current.push({
+                x: spot.x,
+                y: spot.y,
+                life: 0.34,
+                maxLife: 0.34,
+                maxRadius: 42,
+                color: '#fb7185',
+              });
+            }
+          }
+
           // Esdeath Frost Domain lifecycle: persists through Esdeath's streak AND opponent's entire turn,
           // then melts cleanly once opponent finishes their turn and control returns to Esdeath.
           if (frostDomainRef.current?.active) {
@@ -1967,6 +2235,7 @@ export function BilliardsCanvas({
                     pathPoints: [...frostDomainRef.current.pathPoints],
                   }
                 : null,
+              rezeBombs: rezeBombsRef.current.map((bm) => ({ ...bm })),
             });
           }
 
@@ -2000,6 +2269,10 @@ export function BilliardsCanvas({
       const isEsdeathArmed =
         showAimOverlay &&
         activeSkill.characterId === 'esdeath' &&
+        activeSkill.isArmed;
+      const isRezeArmed =
+        showAimOverlay &&
+        activeSkill.characterId === 'reze' &&
         activeSkill.isArmed;
       const isEsdeathPickingPocket = isEsdeathArmed;
       const esdeathPreviewPocketId = isEsdeathArmed
@@ -2114,6 +2387,11 @@ export function BilliardsCanvas({
         frostDomainAlpha: renderFrostAlpha,
         isEsdeathPickingPocket,
         esdeathPreviewPocketId,
+        isRezeMissile: isRezeArmed || rezeMissileArmedRef.current,
+        rezeBombs: rezeBombsRef.current,
+        incinerations: incinerationsRef.current,
+        viewerPlayerId: onlineRef.current?.myPlayerId ?? null,
+        locale: localeRef.current,
         jumpPreview: canShowAimGuide ? jumpPreview : null,
         curvePreview: canShowAimGuide ? curvePreview : null,
         strikeFollowThrough: followThroughRef.current,

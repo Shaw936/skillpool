@@ -16,6 +16,7 @@ class BilliardsSoundEngine {
   private lastCushionThudMs = 0;
   private impulseBuffer: AudioBuffer | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private explosionNoiseBuffer: AudioBuffer | null = null;
   private gestureListenersAttached = false;
 
   constructor() {
@@ -143,6 +144,24 @@ class BilliardsSoundEngine {
       data[i] = Math.random() * 2 - 1;
     }
     this.noiseBuffer = buffer;
+    return buffer;
+  }
+
+  private getExplosionNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.explosionNoiseBuffer && this.explosionNoiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.explosionNoiseBuffer;
+    }
+    const len = Math.floor(ctx.sampleRate * 1.2);
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    // Slightly brown-weighted dense noise for deep cinematic explosion roar
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.35 * white) / 1.35;
+      data[i] = Math.max(-1, Math.min(1, white * 0.62 + last * 1.15));
+    }
+    this.explosionNoiseBuffer = buffer;
     return buffer;
   }
 
@@ -402,6 +421,12 @@ class BilliardsSoundEngine {
         osc.frequency.exponentialRampToValueAtTime(armed ? 1480 : 660, now + 0.15);
         gain.gain.setValueAtTime(0.2, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+      } else if (characterId === 'reze') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(armed ? 160 : 320, now);
+        osc.frequency.exponentialRampToValueAtTime(armed ? 520 : 120, now + 0.13);
+        gain.gain.setValueAtTime(0.18, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
       } else {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(armed ? 580 : 720, now);
@@ -463,6 +488,109 @@ class BilliardsSoundEngine {
       g.connect(out);
       noise.start(now);
       noise.stop(now + 0.1);
+    });
+  }
+
+  /**
+   * Cinematic multi-layered explosion SFX for Reze's Bomb Missile detonation & passive bombs.
+   */
+  public playExplosion(scale: 'large' | 'small' | 'boost' = 'large'): void {
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+      if (scale === 'boost') {
+        // Sharp rocket ignition whoosh when cue ball gets +20% speed
+        const noise = ctx.createBufferSource();
+        noise.buffer = this.getExplosionNoiseBuffer(ctx);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(600, now);
+        bp.frequency.exponentialRampToValueAtTime(2400, now + 0.18);
+        bp.Q.setValueAtTime(1.4, now);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.32, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        noise.connect(bp);
+        bp.connect(ng);
+        ng.connect(out);
+        noise.start(now);
+        noise.stop(now + 0.24);
+
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(780, now + 0.16);
+        g.gain.setValueAtTime(0.24, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.2);
+        return;
+      }
+
+      const isLarge = scale === 'large';
+      const boomDur = isLarge ? 0.95 : 0.45;
+      const subVol = isLarge ? 0.9 : 0.55;
+      const roarVol = isLarge ? 0.85 : 0.5;
+
+      // 1. Instantaneous detonation snap / blast crack
+      const snap = ctx.createBufferSource();
+      snap.buffer = this.getExplosionNoiseBuffer(ctx);
+      const snapHp = ctx.createBiquadFilter();
+      snapHp.type = 'bandpass';
+      snapHp.frequency.setValueAtTime(isLarge ? 1900 : 1500, now);
+      snapHp.Q.setValueAtTime(0.8, now);
+      const snapGain = ctx.createGain();
+      snapGain.gain.setValueAtTime(isLarge ? 0.95 : 0.58, now);
+      snapGain.gain.exponentialRampToValueAtTime(0.001, now + (isLarge ? 0.085 : 0.05));
+      snap.connect(snapHp);
+      snapHp.connect(snapGain);
+      snapGain.connect(out);
+      snap.start(now);
+      snap.stop(now + 0.1);
+
+      // 2. Heavy sub-bass shockwave thump
+      const sub = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(isLarge ? 148 : 160, now);
+      sub.frequency.exponentialRampToValueAtTime(isLarge ? 26 : 36, now + (isLarge ? 0.65 : 0.3));
+      subGain.gain.setValueAtTime(subVol, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + (isLarge ? 0.72 : 0.34));
+      sub.connect(subGain);
+      subGain.connect(out);
+      sub.start(now);
+      sub.stop(now + (isLarge ? 0.75 : 0.36));
+
+      // 3. Punchy mid-low body punch (triangle harmonic)
+      const body = ctx.createOscillator();
+      const bodyGain = ctx.createGain();
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(isLarge ? 95 : 115, now);
+      body.frequency.exponentialRampToValueAtTime(24, now + (isLarge ? 0.42 : 0.2));
+      bodyGain.gain.setValueAtTime(subVol * 0.65, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + (isLarge ? 0.45 : 0.22));
+      body.connect(bodyGain);
+      bodyGain.connect(out);
+      body.start(now);
+      body.stop(now + (isLarge ? 0.48 : 0.24));
+
+      // 4. Full-length roaring fireball / debris rumble tail (1.2s buffer)
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.getExplosionNoiseBuffer(ctx);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(isLarge ? 2400 : 1700, now);
+      lp.frequency.exponentialRampToValueAtTime(isLarge ? 140 : 210, now + boomDur);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(roarVol, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + boomDur);
+      noise.connect(lp);
+      lp.connect(nGain);
+      nGain.connect(out);
+      noise.start(now);
+      noise.stop(now + boomDur + 0.04);
     });
   }
 

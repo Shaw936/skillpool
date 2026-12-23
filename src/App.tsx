@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Bomb,
   CheckCircle2,
   Crosshair,
   Eye,
@@ -23,6 +24,7 @@ import {
   VolumeX,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { soundEngine } from './audio/soundEngine';
 import {
@@ -210,6 +212,7 @@ function PlayerHudCard({
   const isYun = skill.characterId === 'yun';
   const isRudeus = skill.characterId === 'rudeus';
   const isEsdeath = skill.characterId === 'esdeath';
+  const isReze = skill.characterId === 'reze';
   const isReady = canActivateSkill(skill, tableState);
   const isOnFire = streakCount >= 2;
 
@@ -223,7 +226,9 @@ function PlayerHudCard({
           ? 'bg-teal-950/40 border-teal-400/75 shadow-[0_0_26px_rgba(45,212,191,0.25)]'
           : isEsdeath
             ? 'bg-[#0c4a6e]/55 border-[#38bdf8]/85 shadow-[0_0_28px_rgba(56,189,248,0.28)]'
-            : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
+            : isReze
+              ? 'bg-rose-950/45 border-rose-400/80 shadow-[0_0_28px_rgba(244,63,94,0.3)]'
+              : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
 
   return (
     <div
@@ -251,7 +256,9 @@ function PlayerHudCard({
                       ? 'bg-teal-400 text-slate-950 border-teal-200'
                       : isEsdeath
                         ? 'bg-[#38bdf8] text-slate-950 border-[#e0f2fe]'
-                        : 'bg-sky-400 text-slate-950 border-sky-200'
+                        : isReze
+                          ? 'bg-rose-500 text-white border-rose-200'
+                          : 'bg-sky-400 text-slate-950 border-sky-200'
                 : 'bg-slate-800 text-slate-300 border-white/15'
             }`}
           >
@@ -275,7 +282,9 @@ function PlayerHudCard({
                         ? 'bg-teal-500/20 text-teal-300 border-teal-400/35'
                         : isEsdeath
                           ? 'bg-[#38bdf8]/20 text-[#e0f2fe] border-[#38bdf8]/45'
-                          : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
+                          : isReze
+                            ? 'bg-rose-500/20 text-rose-200 border-rose-400/45'
+                            : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
                 }`}
               >
                 {isLawrence ? (
@@ -286,6 +295,8 @@ function PlayerHudCard({
                   <Layers className="w-2.5 h-2.5" />
                 ) : isEsdeath ? (
                   <Snowflake className="w-2.5 h-2.5" />
+                ) : isReze ? (
+                  <Bomb className="w-2.5 h-2.5" />
                 ) : (
                   <Eye className="w-2.5 h-2.5" />
                 )}
@@ -515,6 +526,43 @@ function PlayerHudCard({
                   : th.cdShort(skill.cooldownRemaining)}
             </button>
           </>
+        ) : isReze ? (
+          <>
+            <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
+              <div className="font-semibold text-rose-200">
+                {th.rezeSkillHeader}
+              </div>
+              <div className="text-slate-400">
+                {skill.cooldownRemaining === 0 ? (
+                  <span className="text-emerald-300">
+                    {th.rezeReady(GAME_CONFIG.skills.reze.cooldownShots)}
+                  </span>
+                ) : (
+                  <span className="text-amber-300">
+                    {th.cooldownLeft(skill.cooldownRemaining)}
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={!canToggleSkill || (!isReady && !skill.isArmed)}
+              onClick={onToggleSkill}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition shrink-0 ${
+                skill.isArmed
+                  ? 'bg-rose-500 border-rose-200 text-white shadow-[0_0_20px_rgba(244,63,94,0.65)] cursor-pointer'
+                  : canToggleSkill && isReady
+                    ? 'bg-rose-500/20 border-rose-400/65 text-rose-200 hover:bg-rose-500/35 cursor-pointer'
+                    : 'bg-slate-800/60 border-white/5 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              {skill.isArmed
+                ? th.rezeActiveBtn
+                : isReady
+                  ? th.rezeActivateBtn
+                  : th.cdShort(skill.cooldownRemaining)}
+            </button>
+          </>
         ) : (
           <>
             <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
@@ -594,6 +642,8 @@ export default function App() {
     2: false,
   });
   const [surrenderConfirmOpen, setSurrenderConfirmOpen] = useState(false);
+  const [disconnectDismissed, setDisconnectDismissed] = useState(false);
+  const [retryingPresence, setRetryingPresence] = useState(false);
   const [dismissedPortrait, setDismissedPortrait] = useState(false);
   const { isMobileUi, isPortrait } = useMobileViewport();
 
@@ -794,6 +844,7 @@ export default function App() {
       initialMatch: config.initialMatch,
       initialSkills: config.initialSkills,
       initialFrostDomain: config.initialFrostDomain,
+      initialRezeBombs: config.initialRezeBombs,
     });
     setRematchReady({ 1: false, 2: false });
     setMatchVersion((v) => v + 1);
@@ -834,6 +885,21 @@ export default function App() {
     setSurrenderConfirmOpen(false);
     setMode('online');
     setScreen('select');
+  };
+
+  useEffect(() => {
+    if (!roomSnapshot.opponentDisconnected) {
+      setDisconnectDismissed(false);
+    }
+  }, [roomSnapshot.opponentDisconnected]);
+
+  const handleRetryPresence = async () => {
+    setRetryingPresence(true);
+    try {
+      await realtimeRoom.refreshPresence();
+    } finally {
+      window.setTimeout(() => setRetryingPresence(false), 600);
+    }
   };
 
   const handleConfirmSurrender = () => {
@@ -1213,7 +1279,9 @@ export default function App() {
                         ? 'bg-teal-400 border-teal-100 text-slate-950 shadow-[0_0_16px_rgba(45,212,191,0.55)]'
                         : activeSkill.characterId === 'esdeath'
                           ? 'bg-[#38bdf8] border-[#e0f2fe] text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.6)]'
-                          : 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
+                          : activeSkill.characterId === 'reze'
+                            ? 'bg-rose-500 border-rose-200 text-white shadow-[0_0_18px_rgba(244,63,94,0.65)]'
+                            : 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
                   : canUseActiveSkill
                     ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 active:bg-emerald-500/35 cursor-pointer'
                     : 'bg-slate-900/75 border-white/10 text-slate-500 cursor-not-allowed'
@@ -1227,6 +1295,8 @@ export default function App() {
                 <Layers className="w-4 h-4 shrink-0" />
               ) : activeSkill.characterId === 'esdeath' ? (
                 <Snowflake className="w-4 h-4 shrink-0" />
+              ) : activeSkill.characterId === 'reze' ? (
+                <Bomb className="w-4 h-4 shrink-0" />
               ) : (
                 <Eye className="w-4 h-4 shrink-0" />
               )}
@@ -1797,10 +1867,18 @@ export default function App() {
         </div>
       )}
 
-      {/* Online Opponent Disconnected Overlay */}
-      {isOnline && roomSnapshot.opponentDisconnected && (
+      {/* Online Opponent Disconnected Overlay (dismissible + manual re-sync) */}
+      {isOnline && roomSnapshot.opponentDisconnected && !disconnectDismissed && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-slate-900 border border-amber-400/45 rounded-3xl p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] text-center flex flex-col items-center gap-4">
+          <div className="relative w-full max-w-md bg-slate-900 border border-amber-400/45 rounded-3xl p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] text-center flex flex-col items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setDisconnectDismissed(true)}
+              aria-label={to.dismissDisconnect}
+              className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
             <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/45 flex items-center justify-center text-amber-300">
               <WifiOff className="w-7 h-7" />
             </div>
@@ -1810,14 +1888,38 @@ export default function App() {
                 {to.disconnectDesc}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleLeaveOnlineMatch}
-              className="w-full py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm transition cursor-pointer flex items-center justify-center gap-2"
-            >
-              <LogOut className="w-4 h-4" />
-              {to.backToLobby}
-            </button>
+            <div className="w-full flex flex-col gap-2.5">
+              <div className="w-full flex items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={retryingPresence}
+                  onClick={() => void handleRetryPresence()}
+                  className="flex-1 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-black text-sm transition cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  {retryingPresence ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <RotateCcw className="w-4 h-4" />
+                  )}
+                  {to.retryReconnect}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDisconnectDismissed(true)}
+                  className="flex-1 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm transition cursor-pointer border border-white/10"
+                >
+                  {to.dismissDisconnect}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleLeaveOnlineMatch}
+                className="w-full py-2.5 rounded-2xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 font-bold text-sm transition cursor-pointer flex items-center justify-center gap-2"
+              >
+                <LogOut className="w-4 h-4" />
+                {to.backToLobby}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -63,6 +63,14 @@ export interface Translations {
       bullets: string[];
       stats: Array<{ label: string; value: number }>;
     };
+    reze: {
+      roleTag: string;
+      shortTag: string;
+      skillName: string;
+      summary: string;
+      bullets: string[];
+      stats: Array<{ label: string; value: number }>;
+    };
   };
   hud: {
     turnTitle: (turn: number) => string;
@@ -103,6 +111,10 @@ export interface Translations {
     esdeathActivateBtn: string;
     esdeathPickPocketPrompt: string;
     esdeathPocketSelectedHint: string;
+    rezeSkillHeader: string;
+    rezeReady: (cd: number) => string;
+    rezeActiveBtn: string;
+    rezeActivateBtn: string;
     snookerTitle: (turn: number) => string;
     snookerScore: (pts: number) => string;
     snookerBreak: (pts: number) => string;
@@ -220,6 +232,8 @@ export interface Translations {
     onlineRoomBadge: (code: string) => string;
     disconnectTitle: string;
     disconnectDesc: string;
+    retryReconnect: string;
+    dismissDisconnect: string;
     backToLobby: string;
     returnToRoom: string;
     surrenderBtn: string;
@@ -260,6 +274,7 @@ export interface Translations {
     rudeusFired: string;
     rudeusCooldownRefreshed: string;
     esdeathFired: string;
+    rezeFired: string;
     breakEightRespot: (name: string) => string;
     breakFoul: (reason: string, oppName: string) => string;
     breakPocketContinue: (name: string, count: number) => string;
@@ -407,6 +422,23 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: '战术推演', value: 97 },
         ],
       },
+      reze: {
+        roleTag: '爆破型 · 炸弹导弹与定时炸弹',
+        shortTag: '导弹·炸弹',
+        skillName: '炸弹导弹',
+        summary: '化身炸弹导弹直接烧毁首撞球并引发巨大冲击波，被动得分在球台埋下多功能炸弹。',
+        bullets: [
+          '主动【炸弹导弹】：母球化身导弹，首撞的目标球直接烧毁（己方球算得分、对方球算对方进球），并以其为中心引爆巨大冲击波弹开周围球',
+          '被动【定时炸弹】：己方合法得分后在球台随机空位生成 1 颗炸弹（己方同时最多存在 3 颗），触碰后销毁',
+          '炸弹触发效果：母球触碰速度 +20%（方向不变）；己方球触碰直接烧毁得分；对手球触碰引发小范围冲击波',
+          `开局就绪，主动技能冷却 ${GAME_CONFIG.skills.reze.cooldownShots} 次己方出杆（未出杆可按 Q 免费取消）`,
+        ],
+        stats: [
+          { label: '爆发力度', value: 98 },
+          { label: '控球精度', value: 80 },
+          { label: '战术推演', value: 92 },
+        ],
+      },
     },
     hud: {
       turnTitle: (turn) => `美式八球 · 第 ${turn} 回合`,
@@ -447,6 +479,10 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       esdeathActivateBtn: '冰霜领域 (Q)',
       esdeathPickPocketPrompt: '请点击要封锁的袋口',
       esdeathPocketSelectedHint: '已锁定封锁袋口（可点击其他袋口切换，瞄准后正常出杆）',
+      rezeSkillHeader: '炸弹导弹 (烧毁首球 + 巨型冲击波)',
+      rezeReady: (cd) => `就绪 · 被动埋雷 · 冷却 ${cd} 回合`,
+      rezeActiveBtn: '导弹就绪 (Q取消)',
+      rezeActivateBtn: '炸弹导弹 (Q)',
       snookerTitle: (turn) => `斯诺克 · 第 ${turn} 回合`,
       snookerScore: (pts) => `得分 ${pts}`,
       snookerBreak: (pts) => `单杆 +${pts}`,
@@ -569,7 +605,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       syncingTurnResult: '正在同步回合校准结果…',
       onlineRoomBadge: (code) => `联机房间 ${code}`,
       disconnectTitle: '对手已断开连接',
-      disconnectDesc: '检测到对手离开了房间或关闭了页面。你可以留在此处等待重连，或返回联机大厅。',
+      disconnectDesc: '检测到对手暂时离线或信号波动。可点击「尝试重连」重新同步在线状态，或关闭弹窗继续对局。',
+      retryReconnect: '尝试重连',
+      dismissDisconnect: '关闭继续',
       backToLobby: '返回联机大厅',
       returnToRoom: '返回房间',
       surrenderBtn: '投降',
@@ -613,6 +651,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusFired: '鲁迪乌斯发动【三重分身】！左右双分身母球与本体等速齐发！',
       rudeusCooldownRefreshed: '分身刷新！【三重分身】冷却已立即归零！',
       esdeathFired: '艾斯德斯展开【冰霜领域】！袋口已霜封，母球轨迹正凝结寒冰路径！',
+      rezeFired: '蕾塞发动【炸弹导弹】！母球化身爆裂导弹，首撞将直接烧毁目标并引爆巨型冲击波！',
       breakEightRespot: (name) =>
         `${name} 开球直接打进 8 号黑八且无犯规！黑八已重置回置球点，${name} 继续击球（开放球台）。`,
       breakFoul: (reason, opp) =>
@@ -769,6 +808,23 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: 'Tactics', value: 97 },
         ],
       },
+      reze: {
+        roleTag: 'Demolition · Bomb Missile & Table Bomb',
+        shortTag: 'Missile · Bomb',
+        skillName: 'Bomb Missile',
+        summary: 'Transform the cue ball into a Bomb-Devil Missile that incinerates its first hit with a massive blast, plus passive table bombs.',
+        bullets: [
+          'Active [Bomb Missile]: cue ball turns into a missile — incinerates the first ball hit (counts as potted) and triggers a massive radial shockwave',
+          'Passive [Table Bomb]: scoring legally spawns 1 bomb at a random clear spot on the table (max 3 active per Reze), destroyed on contact',
+          'Bomb effects: Cue ball gets +20% speed (same direction); Own ball is incinerated to score; Opponent ball triggers a small shockwave',
+          `Ready at start · ${GAME_CONFIG.skills.reze.cooldownShots}-shot active cooldown (free to toggle with Q before shooting)`,
+        ],
+        stats: [
+          { label: 'Power', value: 98 },
+          { label: 'Accuracy', value: 80 },
+          { label: 'Tactics', value: 92 },
+        ],
+      },
     },
     hud: {
       turnTitle: (turn) => `8-Ball · Turn ${turn}`,
@@ -809,6 +865,10 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       esdeathActivateBtn: 'Frost Domain (Q)',
       esdeathPickPocketPrompt: 'Tap a pocket to seal',
       esdeathPocketSelectedHint: 'Pocket sealed! Tap another pocket to switch, or aim & shoot.',
+      rezeSkillHeader: 'Bomb Missile (Incinerate + Mega Blast)',
+      rezeReady: (cd) => `Ready · Passive Bomb · ${cd}-Shot CD`,
+      rezeActiveBtn: 'Missile Armed (Q)',
+      rezeActivateBtn: 'Bomb Missile (Q)',
       snookerTitle: (turn) => `Snooker · Turn ${turn}`,
       snookerScore: (pts) => `Score ${pts}`,
       snookerBreak: (pts) => `Break +${pts}`,
@@ -931,7 +991,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       syncingTurnResult: 'Syncing authoritative turn state…',
       onlineRoomBadge: (code) => `Room ${code}`,
       disconnectTitle: 'Opponent Disconnected',
-      disconnectDesc: 'Your opponent left the room or closed the tab. You can wait here or return to the online lobby.',
+      disconnectDesc: 'Opponent presence dropped briefly or left the room. Click Retry Sync to re-establish presence, or dismiss to continue.',
+      retryReconnect: 'Retry Sync',
+      dismissDisconnect: 'Dismiss',
       backToLobby: 'Return to Lobby',
       returnToRoom: 'Return to Room',
       surrenderBtn: 'Surrender',
@@ -975,6 +1037,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusFired: 'Rudeus unleashed [Triple Split]! Twin clone cue balls launch alongside the cue ball!',
       rudeusCooldownRefreshed: 'Split Refreshed! Triple Split cooldown reset to 0!',
       esdeathFired: 'Esdeath unleashed [Frost Domain]! Pocket sealed & ice path freezing across the felt!',
+      rezeFired: 'Reze launched [Bomb Missile]! First ball hit will be incinerated in a massive explosion!',
       breakEightRespot: (name) =>
         `${name} pocketed the 8-ball cleanly on the break! 8-ball respotted on Foot Spot — ${name} continues (Open Table).`,
       breakFoul: (reason, opp) =>

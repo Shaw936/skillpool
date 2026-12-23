@@ -9,7 +9,7 @@ export type BallGroup = 'cue' | 'solid' | 'stripe' | 'eight' | 'red' | 'color';
 
 export type GhostPassGroup = 'solid' | 'stripe' | 'red' | 'color';
 
-export type CharacterId = 'lawrence' | 'jebson' | 'yun' | 'rudeus' | 'esdeath';
+export type CharacterId = 'lawrence' | 'jebson' | 'yun' | 'rudeus' | 'esdeath' | 'reze';
 
 export type ShotMode = 'normal' | 'jump' | 'curve_left' | 'curve_right';
 
@@ -90,6 +90,10 @@ export interface ShotTelemetry {
   ballCollisions: BallCollisionEvent[];
   cushionCollisions: CushionCollisionEvent[];
   maxImpactSpeed: number;
+  /** Object ball IDs incinerated directly by Reze's Bomb Missile or passive Table Bomb */
+  rezeBurnedBallIds?: number[];
+  /** True if Reze's Bomb Missile detonated during this shot */
+  rezeMissileDetonated?: boolean;
 }
 
 export interface RailWarpEvent {
@@ -124,6 +128,27 @@ export interface IceSlipEvent {
   angleDeg: number;
 }
 
+/** Reze passive table bomb (at most 1 active bomb per Reze player at a time) */
+export interface RezeBombState {
+  id: number;
+  owner: PlayerId;
+  x: number;
+  y: number;
+  radius: number;
+}
+
+export interface RezeMissileDetonationEvent {
+  point: Vec2;
+  incineratedBallId: number;
+}
+
+export interface RezeBombTriggerEvent {
+  point: Vec2;
+  kind: 'cue_boost' | 'own_burn' | 'opp_shockwave';
+  ballId: number;
+  owner: PlayerId;
+}
+
 export interface PhysicsStepEvents {
   ballCollisions: BallCollisionEvent[];
   cushionCollisions: CushionCollisionEvent[];
@@ -138,6 +163,10 @@ export interface PhysicsStepEvents {
   iceBarrierHits?: IceBarrierHitEvent[];
   /** Deterministic slip deflections when balls enter Esdeath's ice path */
   iceSlipEvents?: IceSlipEvent[];
+  /** Detonation when Reze's missile cue ball hits its first object ball */
+  rezeMissileDetonation?: RezeMissileDetonationEvent | null;
+  /** Detonations when any ball touches a passive Reze bomb on the felt */
+  rezeBombTriggers?: RezeBombTriggerEvent[];
 }
 
 export interface TrajectorySegment {
@@ -267,6 +296,16 @@ export interface ImpactFlashRing {
   isShockwave?: boolean;
   /** True for Yun's Rail Warp violet portal rift animation */
   isPortal?: boolean;
+}
+
+/** Visual burning-to-ash animation played at the exact spot a ball is incinerated by Reze */
+export interface IncinerationEffect {
+  ballId: number;
+  group: BallGroup;
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
 }
 
 

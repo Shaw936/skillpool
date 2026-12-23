@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bomb,
   Check,
   Copy,
   Eye,
@@ -38,6 +39,7 @@ import type {
   MatchState,
   PlayerId,
   PlayerSkillState,
+  RezeBombState,
   RuleMode,
 } from '../types/game';
 
@@ -54,6 +56,7 @@ export interface OnlineMatchStartConfig {
   initialMatch?: MatchState;
   initialSkills?: Record<PlayerId, PlayerSkillState>;
   initialFrostDomain?: FrostDomainState | null;
+  initialRezeBombs?: RezeBombState[];
 }
 
 interface OnlineLobbyPanelProps {
@@ -133,6 +136,7 @@ export function OnlineLobbyPanel({
         initialMatch: payload.match,
         initialSkills: payload.skills,
         initialFrostDomain: payload.frostDomain ?? null,
+        initialRezeBombs: payload.rezeBombs ?? [],
       });
     });
     return () => {
@@ -354,6 +358,14 @@ export function OnlineLobbyPanel({
         shortTag: ts.esdeath.shortTag,
         roleTag: ts.esdeath.roleTag,
         bullets: ts.esdeath.bullets,
+      },
+      {
+        id: 'reze',
+        name: formatCharacterName('reze', locale),
+        skillName: ts.reze.skillName,
+        shortTag: ts.reze.shortTag,
+        roleTag: ts.reze.roleTag,
+        bullets: ts.reze.bullets,
       },
     ];
 
@@ -593,6 +605,17 @@ export function OnlineLobbyPanel({
                           check: 'bg-[#38bdf8] border-[#e0f2fe] text-slate-950',
                           dot: 'bg-[#7dd3fc]',
                         };
+                      case 'reze':
+                        return {
+                          picked: 'border-rose-400 shadow-[0_0_24px_rgba(244,63,94,0.5)]',
+                          flowBg: 'linear-gradient(125deg, rgba(76,5,25,0.92), rgba(225,29,72,0.56), rgba(251,113,133,0.42), rgba(136,19,55,0.92))',
+                          shimmer: 'linear-gradient(90deg, transparent, rgba(254,205,211,0.56), transparent)',
+                          card: 'bg-rose-950/40 border-rose-400/55',
+                          iconBox: 'bg-rose-500/20 border-rose-400/55 text-rose-300',
+                          tag: 'bg-rose-500/20 text-rose-200 border-rose-400/40',
+                          check: 'bg-rose-500 border-rose-200 text-slate-950',
+                          dot: 'bg-rose-400',
+                        };
                       default:
                         return {
                           picked: 'border-sky-400 shadow-[0_0_22px_rgba(56,189,248,0.38)]',
@@ -615,6 +638,8 @@ export function OnlineLobbyPanel({
                       <Layers className={cls} />
                     ) : id === 'esdeath' ? (
                       <Snowflake className={cls} />
+                    ) : id === 'reze' ? (
+                      <Bomb className={cls} />
                     ) : (
                       <Eye className={cls} />
                     );
@@ -624,8 +649,8 @@ export function OnlineLobbyPanel({
 
                   return (
                     <div className="flex flex-col gap-3">
-                      {/* 5-Character Compact Strip (all 5 visible at once) */}
-                      <div className="grid grid-cols-5 gap-1.5">
+                      {/* 6-Character Compact Strip (all 6 visible at once) */}
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                         {profiles.map((char) => {
                           const isPicked = peer.character === char.id;
                           const theme = getTheme(char.id);

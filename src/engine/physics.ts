@@ -14,7 +14,11 @@ import type {
   IceBarrierHitEvent,
   IceSlipEvent,
   PhysicsStepEvents,
+  PlayerId,
   RailWarpEvent,
+  RezeBombState,
+  RezeBombTriggerEvent,
+  RezeMissileDetonationEvent,
   ShotMode,
   ShotTelemetry,
   TableGeometry,
@@ -34,6 +38,8 @@ export function createEmptyShotTelemetry(): ShotTelemetry {
     ballCollisions: [],
     cushionCollisions: [],
     maxImpactSpeed: 0,
+    rezeBurnedBallIds: [],
+    rezeMissileDetonated: false,
   };
 }
 
@@ -771,6 +777,65 @@ function tryTriggerRailWarp(
   return mapping;
 }
 
+export interface RezePhysicsContext {
+  /** True while Reze's active Bomb Missile has not yet detonated on its first object ball */
+  missileArmed: boolean;
+  /** Mutable array of active passive table bombs (spliced out on contact) */
+  bombs: RezeBombState[];
+  /** Returns true if an object ball (id > 0) belongs to the given bomb owner */
+  isOwnersBall: (ball: Ball, owner: PlayerId) => boolean;
+}
+
+/**
+ * Finds a clean random position on the felt for Reze's passive table bomb,
+ * strictly avoiding all active balls, pockets, rails, and existing bombs.
+ */
+export function findRandomRezeBombSpot(
+  balls: Ball[],
+  existingBombs: RezeBombState[] = [],
+  geometry: TableGeometry = TABLE_GEOMETRY
+): Vec2 | null {
+  const { playWidth, playHeight } = GAME_CONFIG.table;
+  const ballR = GAME_CONFIG.physics.ballRadius;
+  const bombR = GAME_CONFIG.skills.reze.bombRadius;
+  const margin = Math.max(ballR * 3.2, 46);
+  const minBallDist = ballR + bombR + 18;
+  const minPocketDist = 52;
+  const minBombDist = bombR * 3 + 20;
+
+  const isSpotClear = (x: number, y: number): boolean => {
+    for (const b of balls) {
+      if (b.pocketed) continue;
+      if (Math.hypot(x - b.x, y - b.y) < minBallDist) return false;
+    }
+    for (const p of geometry.pockets) {
+      if (Math.hypot(x - p.x, y - p.y) < p.captureRadius + minPocketDist) return false;
+    }
+    for (const eb of existingBombs) {
+      if (Math.hypot(x - eb.x, y - eb.y) < minBombDist) return false;
+    }
+    return true;
+  };
+
+  for (let attempt = 0; attempt < 90; attempt++) {
+    const x = margin + Math.random() * (playWidth - margin * 2);
+    const y = margin + Math.random() * (playHeight - margin * 2);
+    if (isSpotClear(x, y)) {
+      return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+    }
+  }
+
+  // Deterministic grid fallback if table is crowded
+  for (let gy = margin; gy <= playHeight - margin; gy += 28) {
+    for (let gx = margin; gx <= playWidth - margin; gx += 28) {
+      if (isSpotClear(gx, gy)) {
+        return { x: gx, y: gy };
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Advances the entire 2D billiards physics simulation by `dt` seconds using
  * adaptive high-precision sub-stepping to strictly prevent tunneling even at
@@ -788,7 +853,8 @@ export function stepPhysics(
   shockwaveState?: ShockwaveTriggerState,
   railWarpState?: RailWarpState,
   ghostConductionState?: GhostConductionState,
-  frostCtx?: FrostPhysicsContext
+  frostCtx?: FrostPhysicsContext,
+  rezeCtx?: RezePhysicsContext
 ): PhysicsStepEvents {
   const {
     ballRadius,
@@ -809,6 +875,8 @@ export function stepPhysics(
   let railWarpEvent: RailWarpEvent | null = null;
   const iceBarrierHits: IceBarrierHitEvent[] = [];
   const iceSlipEvents: IceSlipEvent[] = [];
+  let rezeMissileDetonation: RezeMissileDetonationEvent | null = null;
+  const rezeBombTriggers: RezeBombTriggerEvent[] = [];
 
   // Advance sink animations for already-pocketed balls
   const sinkRate = dt / GAME_CONFIG.visuals.sinkAnimDuration;
@@ -1080,6 +1148,172 @@ export function stepPhysics(
                 }
               }
             }
+
+            // Reze Bomb Missile first-contact incineration + massive deterministic shockwave
+            if (
+              rezeCtx?.missileArmed &&
+              ((col.ballAId === 0 && col.ballBId > 0) ||
+                (col.ballBId === 0 && col.ballAId > 0))
+            ) {
+              const hitBall = col.ballAId === 0 ? b : a;
+              rezeCtx.missileArmed = false;
+              const blastCenter = { x: hitBall.x, y: hitBall.y };
+
+              // Incinerate the first struck object ball immediately
+              hitBall.pocketed = true;
+              hitBall.sinkProgress = 1;
+              hitBall.sinkPocketPos = undefined;
+              hitBall.vx = 0;
+              hitBall.vy = 0;
+              hitBall.curveAccel = 0;
+              if (!newlyPocketedIds.includes(hitBall.id)) {
+                newlyPocketedIds.push(hitBall.id);
+              }
+              if (telemetry) {
+                if (!telemetry.pocketedBallIds.includes(hitBall.id)) {
+                  telemetry.pocketedBallIds.push(hitBall.id);
+                }
+                telemetry.rezeBurnedBallIds = telemetry.rezeBurnedBallIds ?? [];
+                if (!telemetry.rezeBurnedBallIds.includes(hitBall.id)) {
+                  telemetry.rezeBurnedBallIds.push(hitBall.id);
+                }
+                telemetry.rezeMissileDetonated = true;
+                telemetry.cushionHitAfterContact = true;
+              }
+
+              // Massive deterministic radial shockwave blasting all nearby balls outward
+              const {
+                missileShockwaveRadius,
+                missileShockwaveMaxImpulse,
+                missileShockwaveMinImpulse,
+              } = GAME_CONFIG.skills.reze;
+              for (const other of balls) {
+                if (other.id === hitBall.id || other.id === 0 || other.isClone || other.pocketed) {
+                  continue;
+                }
+                const sdx = other.x - blastCenter.x;
+                const sdy = other.y - blastCenter.y;
+                const sDist = Math.hypot(sdx, sdy);
+                if (sDist > 1e-4 && sDist < missileShockwaveRadius) {
+                  const falloff = Math.pow(1 - sDist / missileShockwaveRadius, 1.05);
+                  const push =
+                    missileShockwaveMinImpulse +
+                    (missileShockwaveMaxImpulse - missileShockwaveMinImpulse) * falloff;
+                  other.vx += (sdx / sDist) * push;
+                  other.vy += (sdy / sDist) * push;
+                }
+              }
+
+              rezeMissileDetonation = {
+                point: blastCenter,
+                incineratedBallId: hitBall.id,
+              };
+            }
+          }
+        }
+      }
+
+      // 3a-bis. Reze Passive Table Bombs contact detection
+      if (rezeCtx && rezeCtx.bombs.length > 0) {
+        const {
+          bombCueSpeedMultiplier,
+          bombSmallShockwaveRadius,
+          bombSmallShockwaveMaxImpulse,
+          bombSmallShockwaveMinImpulse,
+        } = GAME_CONFIG.skills.reze;
+
+        for (let bi = rezeCtx.bombs.length - 1; bi >= 0; bi--) {
+          const bomb = rezeCtx.bombs[bi];
+          const touchDist = ballRadius + bomb.radius;
+          const touchDistSq = touchDist * touchDist;
+          let triggeredBall: Ball | null = null;
+          for (const b of balls) {
+            if (b.pocketed) continue;
+            if ((b.z ?? 0) > ballRadius * 0.85) continue;
+            const dx = b.x - bomb.x;
+            const dy = b.y - bomb.y;
+            if (dx * dx + dy * dy <= touchDistSq) {
+              triggeredBall = b;
+              break;
+            }
+          }
+
+          if (!triggeredBall) continue;
+          // Bomb is consumed immediately upon contact
+          rezeCtx.bombs.splice(bi, 1);
+          const blastPoint = { x: bomb.x, y: bomb.y };
+
+          if (triggeredBall.id === 0 || triggeredBall.isClone) {
+            // Cue ball touching bomb: +20% speed boost keeping direction unchanged
+            triggeredBall.vx *= bombCueSpeedMultiplier;
+            triggeredBall.vy *= bombCueSpeedMultiplier;
+            rezeBombTriggers.push({
+              point: blastPoint,
+              kind: 'cue_boost',
+              ballId: triggeredBall.id,
+              owner: bomb.owner,
+            });
+          } else if (rezeCtx.isOwnersBall(triggeredBall, bomb.owner)) {
+            // Reze's own ball touching bomb: incinerated directly (counts as scored/pocketed)
+            triggeredBall.pocketed = true;
+            triggeredBall.sinkProgress = 1;
+            triggeredBall.sinkPocketPos = undefined;
+            triggeredBall.vx = 0;
+            triggeredBall.vy = 0;
+            triggeredBall.curveAccel = 0;
+            if (!newlyPocketedIds.includes(triggeredBall.id)) {
+              newlyPocketedIds.push(triggeredBall.id);
+            }
+            if (telemetry) {
+              if (!telemetry.pocketedBallIds.includes(triggeredBall.id)) {
+                telemetry.pocketedBallIds.push(triggeredBall.id);
+              }
+              telemetry.rezeBurnedBallIds = telemetry.rezeBurnedBallIds ?? [];
+              if (!telemetry.rezeBurnedBallIds.includes(triggeredBall.id)) {
+                telemetry.rezeBurnedBallIds.push(triggeredBall.id);
+              }
+              telemetry.cushionHitAfterContact = true;
+            }
+            rezeBombTriggers.push({
+              point: blastPoint,
+              kind: 'own_burn',
+              ballId: triggeredBall.id,
+              owner: bomb.owner,
+            });
+          } else {
+            // Opponent's ball touching bomb: small-range radial shockwave
+            for (const other of balls) {
+              if (other.pocketed) continue;
+              const sdx = other.x - blastPoint.x;
+              const sdy = other.y - blastPoint.y;
+              const sDist = Math.hypot(sdx, sdy);
+              if (sDist < bombSmallShockwaveRadius) {
+                let nx = 1;
+                let ny = 0;
+                if (sDist > 1e-4) {
+                  nx = sdx / sDist;
+                  ny = sdy / sDist;
+                } else {
+                  const spd = Math.hypot(other.vx, other.vy);
+                  if (spd > 1e-4) {
+                    nx = -other.vx / spd;
+                    ny = -other.vy / spd;
+                  }
+                }
+                const falloff = Math.pow(1 - sDist / bombSmallShockwaveRadius, 1.1);
+                const push =
+                  bombSmallShockwaveMinImpulse +
+                  (bombSmallShockwaveMaxImpulse - bombSmallShockwaveMinImpulse) * falloff;
+                other.vx += nx * push;
+                other.vy += ny * push;
+              }
+            }
+            rezeBombTriggers.push({
+              point: blastPoint,
+              kind: 'opp_shockwave',
+              ballId: triggeredBall.id,
+              owner: bomb.owner,
+            });
           }
         }
       }
@@ -1274,5 +1508,7 @@ export function stepPhysics(
     railWarpEvent,
     iceBarrierHits: iceBarrierHits.length > 0 ? iceBarrierHits : undefined,
     iceSlipEvents: iceSlipEvents.length > 0 ? iceSlipEvents : undefined,
+    rezeMissileDetonation,
+    rezeBombTriggers: rezeBombTriggers.length > 0 ? rezeBombTriggers : undefined,
   };
 }
