@@ -34,19 +34,70 @@ export class BilliardsInputController {
   private dragStart: Vec2 | null = null;
   private lockedAngle = 0;
   private lastPointerAngle: number | null = null;
+  private lastTouchClient: Vec2 | null = null;
   private activePointerId: number | null = null;
+  private isTouchAiming = false;
+  private isTouchBihDragging = false;
   private isSpaceCharging = false;
+  private touchSeparatedMode = false;
   private sensitivity = 1.0;
 
-  constructor(canvas: HTMLCanvasElement, callbacks: InputCallbacks, initialSensitivity = 1.0) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    callbacks: InputCallbacks,
+    initialSensitivity = 1.0,
+    initialTouchSeparatedMode = false
+  ) {
     this.canvas = canvas;
     this.callbacks = callbacks;
     this.sensitivity = Math.max(0.4, Math.min(2.0, initialSensitivity));
+    this.touchSeparatedMode = initialTouchSeparatedMode;
     this.attach();
   }
 
   public setSensitivity(value: number): void {
     this.sensitivity = Math.max(0.4, Math.min(2.0, value));
+  }
+
+  public setTouchSeparatedMode(enabled: boolean): void {
+    this.touchSeparatedMode = enabled;
+  }
+
+  public togglePrecisionMode(): void {
+    this.aim.isPrecisionMode = !this.aim.isPrecisionMode;
+    this.callbacks.onAimChange(this.getAimState());
+  }
+
+  /**
+   * External vertical Power Slider API for mobile touch-separated shooting.
+   * Updates charge power & cue pull-back without altering the locked aim angle.
+   */
+  public setExternalPower(normalizedPower: number, isCharging: boolean): void {
+    if (!this.callbacks.canShoot()) {
+      this.resetCharge();
+      return;
+    }
+    const clamped = Math.max(0, Math.min(1, normalizedPower));
+    if (isCharging && !this.aim.isCharging) {
+      this.lockedAngle = this.aim.angle;
+    }
+    this.aim.isCharging = isCharging;
+    this.aim.power = clamped;
+    this.aim.pullDistance = clamped * GAME_CONFIG.physics.maxPullDistance;
+    this.callbacks.onAimChange(this.getAimState());
+  }
+
+  /**
+   * Releases the external Power Slider: fires if above minReleasePower, else cancels cleanly.
+   */
+  public releaseExternalPower(): void {
+    if (!this.aim.isCharging) return;
+    const power = this.aim.power;
+    const angle = this.aim.angle;
+    this.resetCharge();
+    if (power >= GAME_CONFIG.physics.minReleasePower && this.callbacks.canShoot()) {
+      this.callbacks.onShoot(angle, power);
+    }
   }
 
   public getAimState(): AimState {
@@ -74,12 +125,23 @@ export class BilliardsInputController {
   }
 
   public resetCharge(): void {
-    if (!this.aim.isCharging && this.aim.power === 0 && !this.isSpaceCharging) return;
+    if (
+      !this.aim.isCharging &&
+      this.aim.power === 0 &&
+      !this.isSpaceCharging &&
+      !this.isTouchAiming &&
+      !this.isTouchBihDragging
+    ) {
+      return;
+    }
     this.aim.isCharging = false;
     this.aim.power = 0;
     this.aim.pullDistance = 0;
     this.dragStart = null;
     this.activePointerId = null;
+    this.isTouchAiming = false;
+    this.isTouchBihDragging = false;
+    this.lastTouchClient = null;
     this.isSpaceCharging = false;
     this.callbacks.onAimChange(this.getAimState());
   }
@@ -139,9 +201,27 @@ export class BilliardsInputController {
     }
     if (e.button !== 0) return;
 
+    // Ignore secondary fingers while an active pointer gesture is already in progress
+    if (this.activePointerId !== null && e.pointerId !== this.activePointerId) {
+      return;
+    }
+
     const pt = this.clientToTable(e.clientX, e.clientY);
+    const isTouchGesture = e.pointerType === 'touch' || this.touchSeparatedMode;
 
     if (this.callbacks.isBallInHand()) {
+      if (isTouchGesture) {
+        // Touch Ball-in-Hand: drag to preview green/red placement ring, release to place!
+        this.activePointerId = e.pointerId;
+        this.isTouchBihDragging = true;
+        try {
+          this.canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        this.callbacks.onBallInHandHover(pt);
+        return;
+      }
       this.callbacks.onBallInHandPlace(pt);
       return;
     }
@@ -151,7 +231,24 @@ export class BilliardsInputController {
     const cuePos = this.callbacks.getCueBallPosition();
     if (!cuePos) return;
 
-    // Update angle right before locking if cursor isn't directly on cue ball center
+    // Mobile / Touch-Separated Mode: dragging anywhere on the table rotates aim smoothly;
+    // releasing locks the aim angle without firing (power is controlled by the side Power Slider).
+    if (isTouchGesture) {
+      this.activePointerId = e.pointerId;
+      this.isTouchAiming = true;
+      this.lastTouchClient = { x: e.clientX, y: e.clientY };
+      const dx = pt.x - cuePos.x;
+      const dy = pt.y - cuePos.y;
+      this.lastPointerAngle = Math.hypot(dx, dy) > 8 ? Math.atan2(dy, dx) : null;
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+
+    // Desktop Mouse Mode: click & pull back to charge and shoot
     const dx = pt.x - cuePos.x;
     const dy = pt.y - cuePos.y;
     if (!this.aim.isPrecisionMode && Math.hypot(dx, dy) > 8) {
@@ -175,16 +272,51 @@ export class BilliardsInputController {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
+    // Strictly ignore unrelated pointers during an active touch/drag gesture
+    if (this.activePointerId !== null && e.pointerId !== this.activePointerId) {
+      return;
+    }
+
     const pt = this.clientToTable(e.clientX, e.clientY);
 
     if (this.callbacks.isBallInHand()) {
-      this.callbacks.onBallInHandHover(pt);
+      if (this.isTouchBihDragging || e.pointerType !== 'touch') {
+        this.callbacks.onBallInHandHover(pt);
+      }
       return;
     }
 
     if (!this.callbacks.canShoot()) return;
     const cuePos = this.callbacks.getCueBallPosition();
     if (!cuePos) return;
+
+    // Touch-Separated Smooth Aim Rotation (works anywhere on the table without covering the cue ball!)
+    if (this.isTouchAiming) {
+      const dx = pt.x - cuePos.x;
+      const dy = pt.y - cuePos.y;
+      const dist = Math.hypot(dx, dy);
+      const fineScale = this.aim.isPrecisionMode ? 0.28 : 0.85;
+
+      if (dist > 36 && this.lastPointerAngle !== null) {
+        const rawAngle = Math.atan2(dy, dx);
+        let delta = rawAngle - this.lastPointerAngle;
+        while (delta > Math.PI) delta -= Math.PI * 2;
+        while (delta < -Math.PI) delta += Math.PI * 2;
+        this.aim.angle += delta * Math.min(1.35, fineScale * this.sensitivity);
+        this.lastPointerAngle = rawAngle;
+      } else if (this.lastTouchClient) {
+        // Near cue ball center: fall back to smooth vertical/horizontal screen swipe to avoid pole jitter
+        const moveDy = e.clientY - this.lastTouchClient.y;
+        const moveDx = e.clientX - this.lastTouchClient.x;
+        const swipeDelta = (moveDy - moveDx * 0.35) * 0.0055 * fineScale * this.sensitivity;
+        this.aim.angle += swipeDelta;
+        this.lastPointerAngle = dist > 8 ? Math.atan2(dy, dx) : null;
+      }
+
+      this.lastTouchClient = { x: e.clientX, y: e.clientY };
+      this.callbacks.onAimChange(this.getAimState());
+      return;
+    }
 
     if (this.aim.isCharging && this.dragStart) {
       // Project drag vector onto backward direction (-cos, -sin) of locked aim angle
@@ -203,7 +335,8 @@ export class BilliardsInputController {
       return;
     }
 
-    // Free aiming mode
+    // Desktop free hover aiming mode (ignore touch hover noise)
+    if (e.pointerType === 'touch') return;
     const dx = pt.x - cuePos.x;
     const dy = pt.y - cuePos.y;
     if (Math.hypot(dx, dy) < 6) return;
@@ -222,8 +355,29 @@ export class BilliardsInputController {
   };
 
   private handlePointerUp = (e: PointerEvent): void => {
-    if (!this.aim.isCharging) return;
     if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
+
+    // Touch Ball-in-Hand release: confirm placement at final dragged spot
+    if (this.isTouchBihDragging) {
+      this.isTouchBihDragging = false;
+      this.activePointerId = null;
+      const pt = this.clientToTable(e.clientX, e.clientY);
+      if (this.callbacks.isBallInHand()) {
+        this.callbacks.onBallInHandPlace(pt);
+      }
+      return;
+    }
+
+    // Touch-Separated Aim release: lock current aim angle cleanly without shooting
+    if (this.isTouchAiming) {
+      this.isTouchAiming = false;
+      this.activePointerId = null;
+      this.lastPointerAngle = null;
+      this.lastTouchClient = null;
+      return;
+    }
+
+    if (!this.aim.isCharging) return;
 
     const power = this.aim.power;
     const angle = this.lockedAngle;

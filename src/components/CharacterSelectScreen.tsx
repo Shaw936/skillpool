@@ -4,6 +4,7 @@ import {
   Flame,
   Ghost,
   Globe,
+  Layers,
   Monitor,
   Play,
   Settings,
@@ -66,10 +67,11 @@ export function CharacterSelectScreen({
     { id: 'lawrence', name: 'Lawrence', ...t.lawrence },
     { id: 'jebson', name: 'Jebson', ...t.jebson },
     { id: 'yun', name: 'Yun', ...t.yun },
+    { id: 'rudeus', name: 'Rudeus', ...t.rudeus },
   ];
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#103329_0%,_#060e16_60%,_#02060a_100%)] text-slate-100 flex flex-col items-center justify-center px-4 py-8">
+    <div className="min-h-[100dvh] bg-[radial-gradient(ellipse_at_top,_#103329_0%,_#060e16_60%,_#02060a_100%)] text-slate-100 flex flex-col items-center justify-center px-4 py-6 sm:py-8">
       <div className="w-full max-w-[1060px] flex flex-col gap-6">
         {/* Top Utility Row: Mode Switcher + Settings + Language Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -235,7 +237,16 @@ export function CharacterSelectScreen({
                                   dot: 'bg-violet-400',
                                   bar: 'bg-violet-400',
                                 }
-                              : {
+                              : char.id === 'rudeus'
+                                ? {
+                                    picked: 'bg-teal-950/45 border-teal-400 shadow-[0_0_24px_rgba(45,212,191,0.25)]',
+                                    iconBox: 'bg-teal-500/20 border-teal-400/50 text-teal-300',
+                                    tag: 'bg-teal-500/20 text-teal-200 border-teal-400/35',
+                                    check: 'bg-teal-400 border-teal-200 text-slate-950',
+                                    dot: 'bg-teal-400',
+                                    bar: 'bg-teal-400',
+                                  }
+                                : {
                                   picked: 'bg-sky-950/45 border-sky-400 shadow-[0_0_24px_rgba(56,189,248,0.22)]',
                                   iconBox: 'bg-sky-500/20 border-sky-400/50 text-sky-300',
                                   tag: 'bg-sky-500/20 text-sky-200 border-sky-400/35',
@@ -264,6 +275,8 @@ export function CharacterSelectScreen({
                                     <Flame className="w-6 h-6" />
                                   ) : char.id === 'yun' ? (
                                     <Ghost className="w-6 h-6" />
+                                  ) : char.id === 'rudeus' ? (
+                                    <Layers className="w-6 h-6" />
                                   ) : (
                                     <Eye className="w-6 h-6" />
                                   )}

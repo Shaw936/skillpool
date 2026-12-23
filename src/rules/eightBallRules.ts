@@ -192,7 +192,7 @@ export function evaluateShot(
   const eightPocketed = pocketedIds.includes(8);
   const pocketedSolids = pocketedIds.filter((id) => id >= 1 && id <= 7);
   const pocketedStripes = pocketedIds.filter((id) => id >= 9 && id <= 15);
-  const pocketedObjects = pocketedIds.filter((id) => id !== 0);
+  const pocketedObjects = pocketedIds.filter((id) => id > 0);
 
   // Determine whether shooter had already cleared all 7 of their group BEFORE this shot
   const remainingOwnAfter =

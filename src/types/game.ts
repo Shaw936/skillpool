@@ -5,7 +5,7 @@ export interface Vec2 {
 
 export type BallGroup = 'cue' | 'solid' | 'stripe' | 'eight';
 
-export type CharacterId = 'lawrence' | 'jebson' | 'yun';
+export type CharacterId = 'lawrence' | 'jebson' | 'yun' | 'rudeus';
 
 export type ShotMode = 'normal' | 'jump' | 'curve_left' | 'curve_right';
 
@@ -30,6 +30,8 @@ export interface Ball {
   /** Accumulated roll distance for subtle specular/stripe motion */
   rollPhase: number;
   rollAngle: number;
+  /** True for Rudeus's temporary phantom clone cue balls (id < 0, removed once balls settle) */
+  isClone?: boolean;
 }
 
 export interface Pocket {
@@ -186,8 +188,8 @@ export interface MatchState {
   lastFoul: FoulReason | null;
   bannerText: string;
   bannerTone: 'info' | 'success' | 'warning' | 'danger';
-  /** Short-lived highlight toast synced across online peers (e.g. Lawrence Dominant Streak / Cooldown Refresh) */
-  eventToast?: 'dominant_streak' | 'cooldown_refresh' | null;
+  /** Short-lived highlight toast synced across online peers (e.g. Lawrence Dominant Streak / Cooldown Refresh / Rudeus Refresh) */
+  eventToast?: 'dominant_streak' | 'cooldown_refresh' | 'rudeus_refresh' | null;
   eventToastId?: number;
 }
 

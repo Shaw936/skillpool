@@ -6,6 +6,7 @@ import {
   Eye,
   Flame,
   Ghost,
+  Layers,
   Link2,
   Loader2,
   LogOut,
@@ -245,6 +246,13 @@ export function OnlineLobbyPanel({
         roleTag: ts.yun.roleTag,
         bullets: ts.yun.bullets,
       },
+      {
+        id: 'rudeus',
+        name: 'Rudeus',
+        skillName: ts.rudeus.skillName,
+        roleTag: ts.rudeus.roleTag,
+        bullets: ts.rudeus.bullets,
+      },
     ];
 
     return (
@@ -416,7 +424,15 @@ export function OnlineLobbyPanel({
                                 check: 'bg-violet-400 border-violet-200 text-slate-950',
                                 dot: 'bg-violet-400',
                               }
-                            : {
+                            : char.id === 'rudeus'
+                              ? {
+                                  picked: 'bg-teal-950/45 border-teal-400 shadow-[0_0_20px_rgba(45,212,191,0.22)]',
+                                  iconBox: 'bg-teal-500/20 border-teal-400/50 text-teal-300',
+                                  tag: 'bg-teal-500/20 text-teal-200 border-teal-400/35',
+                                  check: 'bg-teal-400 border-teal-200 text-slate-950',
+                                  dot: 'bg-teal-400',
+                                }
+                              : {
                                 picked: 'bg-sky-950/45 border-sky-400 shadow-[0_0_20px_rgba(56,189,248,0.2)]',
                                 iconBox: 'bg-sky-500/20 border-sky-400/50 text-sky-300',
                                 tag: 'bg-sky-500/20 text-sky-200 border-sky-400/35',
@@ -449,6 +465,8 @@ export function OnlineLobbyPanel({
                                   <Flame className="w-5 h-5" />
                                 ) : char.id === 'yun' ? (
                                   <Ghost className="w-5 h-5" />
+                                ) : char.id === 'rudeus' ? (
+                                  <Layers className="w-5 h-5" />
                                 ) : (
                                   <Eye className="w-5 h-5" />
                                 )}

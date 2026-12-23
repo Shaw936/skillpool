@@ -25,6 +25,8 @@ export function formatCharacterName(id: CharacterId): string {
       return 'Jebson';
     case 'yun':
       return 'Yun';
+    case 'rudeus':
+      return 'Rudeus';
   }
 }
 
@@ -48,7 +50,9 @@ export function createInitialSkillState(characterId: CharacterId): PlayerSkillSt
       ? GAME_CONFIG.skills.lawrence.initialCooldown
       : characterId === 'jebson'
         ? GAME_CONFIG.skills.jebson.initialCooldown
-        : GAME_CONFIG.skills.yun.initialCooldown;
+        : characterId === 'yun'
+          ? GAME_CONFIG.skills.yun.initialCooldown
+          : GAME_CONFIG.skills.rudeus.initialCooldown;
 
   return {
     characterId,
@@ -131,6 +135,15 @@ export function computeShotExecutionParams(
     };
   }
 
+  if (skill.characterId === 'rudeus' && skill.isArmed) {
+    return {
+      angleRad: baseAngleRad,
+      powerMultiplier: 1,
+      appliedDeviationDeg: 0,
+      triggeredSkill: 'rudeus',
+    };
+  }
+
   return {
     angleRad: baseAngleRad,
     powerMultiplier: 1,
@@ -151,8 +164,19 @@ export function refreshLawrenceCooldown(skill: PlayerSkillState): PlayerSkillSta
 }
 
 /**
+ * Immediately resets Rudeus's cooldown to 0 when his empowered shot legally pots an own ball.
+ */
+export function refreshRudeusCooldown(skill: PlayerSkillState): PlayerSkillState {
+  if (skill.characterId !== 'rudeus') return skill;
+  return {
+    ...skill,
+    cooldownRemaining: 0,
+  };
+}
+
+/**
  * Updates cooldown at the exact moment a shot is fired:
- * - If armed: disarms and enters character's cooldown (Lawrence: 2, Jebson: 3, Yun: 3).
+ * - If armed: disarms and enters character's cooldown (Lawrence: 2, Jebson: 4, Yun: 2, Rudeus: 3).
  * - If not armed (normal shot): decrements remaining cooldown by 1 down to 0.
  */
 export function onShotFiredSkillUpdate(skill: PlayerSkillState): PlayerSkillState {
@@ -161,7 +185,9 @@ export function onShotFiredSkillUpdate(skill: PlayerSkillState): PlayerSkillStat
       ? GAME_CONFIG.skills.lawrence.cooldownShots
       : skill.characterId === 'jebson'
         ? GAME_CONFIG.skills.jebson.cooldownShots
-        : GAME_CONFIG.skills.yun.cooldownShots;
+        : skill.characterId === 'yun'
+          ? GAME_CONFIG.skills.yun.cooldownShots
+          : GAME_CONFIG.skills.rudeus.cooldownShots;
 
   if (skill.isArmed) {
     return {

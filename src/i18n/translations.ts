@@ -42,6 +42,13 @@ export interface Translations {
       bullets: string[];
       stats: Array<{ label: string; value: number }>;
     };
+    rudeus: {
+      roleTag: string;
+      skillName: string;
+      summary: string;
+      bullets: string[];
+      stats: Array<{ label: string; value: number }>;
+    };
   };
   hud: {
     turnTitle: (turn: number) => string;
@@ -71,6 +78,11 @@ export interface Translations {
     yunOpenTableBtn: string;
     yunActiveBtn: string;
     yunActivateBtn: string;
+    rudeusSkillHeader: string;
+    rudeusReady: (cd: number) => string;
+    rudeusActiveBtn: string;
+    rudeusActivateBtn: string;
+    toastRudeusRefreshed: string;
     cooldownLeft: (n: number) => string;
     armedCancel: string;
     activateSkill: string;
@@ -175,6 +187,11 @@ export interface Translations {
     disconnectDesc: string;
     backToLobby: string;
     returnToRoom: string;
+    surrenderBtn: string;
+    surrenderConfirmTitle: string;
+    surrenderConfirmDesc: string;
+    surrenderConfirmBtn: string;
+    surrenderCancelBtn: string;
     rematchRequested: string;
     opponentWantsRematch: string;
     acceptRematch: string;
@@ -187,6 +204,16 @@ export interface Translations {
       connection_failed: string;
     };
   };
+  mobile: {
+    rotateTitle: string;
+    rotateDesc: string;
+    continuePortrait: string;
+    pullLabel: string;
+    cancelLabel: string;
+    fineAimBtn: string;
+    touchAimHint: string;
+    touchBihHint: string;
+  };
   banners: {
     initialBreak: (p1Name: string) => string;
     cueBallPlaced: (name: string) => string;
@@ -195,6 +222,8 @@ export interface Translations {
     lawrenceCooldownRefreshed: string;
     jebsonFired: string;
     yunFired: string;
+    rudeusFired: string;
+    rudeusCooldownRefreshed: string;
     breakEightRespot: (name: string) => string;
     breakFoul: (reason: string, oppName: string) => string;
     breakPocketContinue: (name: string, count: number) => string;
@@ -202,6 +231,7 @@ export interface Translations {
     earlyEightLoss: (name: string) => string;
     eightFoulLoss: (name: string, reason: string) => string;
     cleanEightWin: (name: string) => string;
+    surrenderWinReason: (surrendererName: string, winnerName: string) => string;
     winnerBanner: (winnerName: string, reason: string) => string;
     congratsWinner: (winnerName: string) => string;
     foulBallInHand: (shooterName: string, reason: string, oppName: string) => string;
@@ -235,7 +265,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         skillName: '狂暴重击',
         summary: '零偏差精准重击，首撞释放冲击波震散球堆，进任意彩球连杆、进己方球刷新冷却。',
         bullets: [
-          `出杆力度 +50%（最高速度 ×${GAME_CONFIG.skills.lawrence.powerMultiplier}），零随机偏移，保持精准击球`,
+          `出杆力度提升至 200%（最高速度 ×${GAME_CONFIG.skills.lawrence.powerMultiplier}），零随机偏移并附带烈焰拖尾`,
           '首撞目标球时释放「震撼冲击波」，将周围贴球与死球强行震散',
           '霸道连杆：未犯规前提下打进己方或对方任意非黑八球均可继续连杆',
           `冷却 ${GAME_CONFIG.skills.lawrence.cooldownShots} 次己方出杆；打进己方目标球立即刷新冷却（仅进对方球连杆但不刷新）`,
@@ -277,6 +307,22 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: '战术推演', value: 96 },
         ],
       },
+      rudeus: {
+        roleTag: '分身型 · 三球齐发与清台连击',
+        skillName: '三重分身',
+        summary: '出杆瞬间在母球左右两侧各分出一颗等速分身母球，三球齐发扩大打击面并可刷新冷却。',
+        bullets: [
+          '开启后下一次击球，在母球左右两侧各分出 1 颗分身母球，与本体保持完全相同的速度与方向',
+          '分身母球可正常撞击目标球进袋，落袋不计洗袋犯规，全盘停球后分身自动消散',
+          `开局就绪，冷却 ${GAME_CONFIG.skills.rudeus.cooldownShots} 次己方正常出杆（未出杆可按 Q 免费取消）`,
+          '连击刷新：若通过本次分身击球合法打进己方目标球，立即刷新技能冷却！',
+        ],
+        stats: [
+          { label: '爆发力度', value: 86 },
+          { label: '控球精度', value: 82 },
+          { label: '战术推演', value: 94 },
+        ],
+      },
     },
     hud: {
       turnTitle: (turn) => `美式八球 · 第 ${turn} 回合`,
@@ -294,7 +340,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       openTableHint: '开放球台（合法进袋后自动锁定花色）',
       pocketEightToWin: '击进 8 号黑八即获胜',
       ballTooltip: (id) => `${id}号球`,
-      lawrenceSkillHeader: '狂暴重击 (+50% · 冲击波)',
+      lawrenceSkillHeader: '狂暴重击 (200% · 冲击波)',
       lawrenceReady: '就绪 · 冲击波 + 霸道连杆',
       toastDominantStreak: '狂暴连杆！',
       toastSmashRefreshed: '重击刷新！',
@@ -306,6 +352,11 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       yunOpenTableBtn: '需锁定花色',
       yunActiveBtn: '幽灵态 (Q取消)',
       yunActivateBtn: '激活幽灵球 (Q)',
+      rudeusSkillHeader: '三重分身 (左右双分身)',
+      rudeusReady: (cd) => `就绪 · 进己方球刷新 · 冷却 ${cd} 回合`,
+      rudeusActiveBtn: '分身就绪 (Q取消)',
+      rudeusActivateBtn: '激活分身 (Q)',
+      toastRudeusRefreshed: '分身刷新！',
       cooldownLeft: (n) => `冷却中：还需 ${n} 次出杆`,
       armedCancel: '已激活 (Q取消)',
       activateSkill: '激活技能 (Q)',
@@ -316,7 +367,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       unmuteTitle: '开启音效',
       rosterBtn: '选人',
       restartBtn: '重开',
-      powerBoosted: '狂暴蓄力 (×1.5)',
+      powerBoosted: '狂暴蓄力 (×2.0)',
       powerNormal: '蓄力力度',
       lastShotSpeed: '上杆初速:',
       driftLabel: '偏移:',
@@ -416,6 +467,12 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       disconnectDesc: '检测到对手离开了房间或关闭了页面。你可以留在此处等待重连，或返回联机大厅。',
       backToLobby: '返回联机大厅',
       returnToRoom: '返回房间',
+      surrenderBtn: '投降',
+      surrenderConfirmTitle: '确认投降？',
+      surrenderConfirmDesc:
+        '投降后将立即判对手赢得本局比赛。结算后双方仍留在房间内，可直接点击「再来一局」或「返回房间」更换角色。',
+      surrenderConfirmBtn: '确认投降',
+      surrenderCancelBtn: '取消',
       rematchRequested: '已发送再来一局请求，等待对手确认…',
       opponentWantsRematch: '对手请求再来一局！点击下方按钮立即重新开局。',
       acceptRematch: '同意再来一局',
@@ -428,16 +485,28 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         connection_failed: '连接 Supabase Realtime 失败，请检查网络或项目配置。',
       },
     },
+    mobile: {
+      rotateTitle: '建议横屏游玩',
+      rotateDesc: '横屏模式下球台视野更大、单指滑动瞄准更精准，右侧提供独立竖向蓄力拉杆。',
+      continuePortrait: '仍要竖屏继续',
+      pullLabel: '下拉蓄力',
+      cancelLabel: '松手取消',
+      fineAimBtn: '微调',
+      touchAimHint: '单指在球台任意处滑动瞄准 · 右侧下拉蓄力出杆',
+      touchBihHint: '在球台上拖动母球预览绿圈 · 松手放置',
+    },
     banners: {
       initialBreak: (p1) => `${p1} 开球！按住左键向后拖拽或按住 Space 蓄力击球。`,
       cueBallPlaced: (name) => `${name} 已放置自由球，瞄准后蓄力出杆！`,
       lawrenceFired: (speed) =>
-        `Lawrence 发动【狂暴重击】！力度 +50%（${speed} px/s），首撞将释放震撼冲击波！`,
+        `Lawrence 发动【狂暴重击】！200% 爆发力度（${speed} px/s），首撞将释放震撼冲击波！`,
       lawrenceDominantStreak: (name, count) =>
         `狂暴连杆！${name} 通过【狂暴重击】击进 ${count} 颗对手彩球且无犯规，保留出杆权继续进攻！`,
       lawrenceCooldownRefreshed: '重击刷新！【狂暴重击】冷却已立即归零！',
       jebsonFired: 'Jebson 发动【轨迹洞察】！本杆碰库零偏差精准出杆！',
       yunFired: 'Yun 发动【幽灵母球 · 穿库折跃】！白球穿透阻碍并在首次撞库时折跃穿出！',
+      rudeusFired: 'Rudeus 发动【三重分身】！左右双分身母球与本体等速齐发！',
+      rudeusCooldownRefreshed: '分身刷新！【三重分身】冷却已立即归零！',
       breakEightRespot: (name) =>
         `${name} 开球直接打进 8 号黑八且无犯规！黑八已重置回置球点，${name} 继续击球（开放球台）。`,
       breakFoul: (reason, opp) =>
@@ -452,6 +521,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         `${name} 击打黑八进袋的同时发生犯规（${reason}），直接判负！`,
       cleanEightWin: (name) =>
         `${name} 清光己方目标球后合法打进 8 号黑八，赢得比赛！`,
+      surrenderWinReason: (surrenderer, winner) =>
+        `${surrenderer} 选择投降，${winner} 直接赢得本局比赛！`,
       winnerBanner: (winner, reason) => `${winner} 获胜！${reason}`,
       congratsWinner: (winner) => `恭喜 ${winner} 获胜！`,
       foulBallInHand: (shooter, reason, opp) =>
@@ -489,9 +560,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       lawrence: {
         roleTag: 'Power · Shockwave & Dominant Streak',
         skillName: 'Power Smash',
-        summary: 'Pinpoint +50% power strike that detonates a cluster-scattering shockwave and keeps streaking on any non-8 pot.',
+        summary: 'Pinpoint 200% power strike with a blazing flame trail, cluster-scattering shockwave, and dominant streak.',
         bullets: [
-          `+50% shot power (max cue speed ×${GAME_CONFIG.skills.lawrence.powerMultiplier}) with zero random aim drift`,
+          `200% shot power (max cue speed ×${GAME_CONFIG.skills.lawrence.powerMultiplier}) with zero aim drift & crimson flame trail`,
           'Detonates a First-Contact Shockwave on the first ball hit, scattering tight nearby clusters',
           'Dominant Streak: on a clean shot, pocketing ANY non-8 ball (own or opponent’s) keeps your turn',
           `Base ${GAME_CONFIG.skills.lawrence.cooldownShots}-shot cooldown; pocketing your own target ball immediately refreshes cooldown`,
@@ -533,6 +604,22 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: 'Tactics', value: 96 },
         ],
       },
+      rudeus: {
+        roleTag: 'Clone · Triple Cue Volley',
+        skillName: 'Triple Split',
+        summary: 'Spawn two matching-speed clone cue balls on both sides of the cue ball and reset cooldown on own-ball pots.',
+        bullets: [
+          'Next shot spawns 2 phantom clone cue balls to the left and right, firing at the exact same speed & direction',
+          'Clones strike & pocket object balls normally, never cause scratches if pocketed, and vanish once balls settle',
+          `Ready at start · ${GAME_CONFIG.skills.rudeus.cooldownShots}-shot cooldown (free to toggle with Q before shooting)`,
+          'Own-Ball Reset: legally pocketing your own target ball with Triple Split immediately refreshes cooldown!',
+        ],
+        stats: [
+          { label: 'Power', value: 86 },
+          { label: 'Accuracy', value: 82 },
+          { label: 'Tactics', value: 94 },
+        ],
+      },
     },
     hud: {
       turnTitle: (turn) => `8-Ball · Turn ${turn}`,
@@ -550,7 +637,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       openTableHint: 'Open table (first legal pot assigns Solids / Stripes)',
       pocketEightToWin: 'Legally pocket the 8-ball to win',
       ballTooltip: (id) => `Ball #${id}`,
-      lawrenceSkillHeader: 'Power Smash (+50% · Shockwave)',
+      lawrenceSkillHeader: 'Power Smash (200% · Shockwave)',
       lawrenceReady: 'Ready · Shockwave & Streak',
       toastDominantStreak: 'DOMINANT STREAK!',
       toastSmashRefreshed: 'SMASH REFRESHED!',
@@ -562,6 +649,11 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       yunOpenTableBtn: 'Open Table',
       yunActiveBtn: 'Ghost On (Q)',
       yunActivateBtn: 'Ghost Cue (Q)',
+      rudeusSkillHeader: 'Triple Split (2 Side Clones)',
+      rudeusReady: (cd) => `Ready · Resets on Pot · ${cd}-Shot CD`,
+      rudeusActiveBtn: 'Split On (Q)',
+      rudeusActivateBtn: 'Triple Split (Q)',
+      toastRudeusRefreshed: 'SPLIT REFRESHED!',
       cooldownLeft: (n) => `Cooldown: ${n} shot${n > 1 ? 's' : ''} left`,
       armedCancel: 'Armed (Q Cancel)',
       activateSkill: 'Activate (Q)',
@@ -572,7 +664,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       unmuteTitle: 'Unmute SFX',
       rosterBtn: 'Roster',
       restartBtn: 'Restart',
-      powerBoosted: 'Smash Power (×1.5)',
+      powerBoosted: 'Smash Power (×2.0)',
       powerNormal: 'Shot Power',
       lastShotSpeed: 'Speed:',
       driftLabel: 'Drift:',
@@ -672,6 +764,12 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       disconnectDesc: 'Your opponent left the room or closed the tab. You can wait here or return to the online lobby.',
       backToLobby: 'Return to Lobby',
       returnToRoom: 'Return to Room',
+      surrenderBtn: 'Surrender',
+      surrenderConfirmTitle: 'Confirm Surrender?',
+      surrenderConfirmDesc:
+        'Surrendering immediately awards this match to your opponent. Both players stay in the room to rematch or change characters.',
+      surrenderConfirmBtn: 'Confirm Surrender',
+      surrenderCancelBtn: 'Cancel',
       rematchRequested: 'Rematch requested — waiting for opponent to confirm…',
       opponentWantsRematch: 'Opponent wants a rematch! Click below to start immediately.',
       acceptRematch: 'Accept Rematch',
@@ -684,16 +782,28 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         connection_failed: 'Failed to connect to Supabase Realtime. Check your network or config.',
       },
     },
+    mobile: {
+      rotateTitle: 'Rotate to Landscape',
+      rotateDesc: 'Landscape view maximizes the pool table, enables smooth swipe aiming, and places the Power Slider on the right.',
+      continuePortrait: 'Continue in Portrait',
+      pullLabel: 'PULL',
+      cancelLabel: 'CANCEL',
+      fineAimBtn: 'Fine',
+      touchAimHint: 'Swipe anywhere on table to aim · Pull right slider to shoot',
+      touchBihHint: 'Drag cue ball on table to preview · Release to place',
+    },
     banners: {
       initialBreak: (p1) => `${p1} to break! Drag back with left-click or hold Space to shoot.`,
       cueBallPlaced: (name) => `${name} placed the cue ball — aim and shoot!`,
       lawrenceFired: (speed) =>
-        `Lawrence unleashed [Power Smash]! +50% speed (${speed} px/s) — First-Contact Shockwave armed!`,
+        `Lawrence unleashed [Power Smash]! 200% speed (${speed} px/s) — First-Contact Shockwave armed!`,
       lawrenceDominantStreak: (name, count) =>
         `Dominant Streak! ${name} pocketed ${count} opponent ball${count > 1 ? 's' : ''} cleanly with Power Smash and keeps the turn!`,
       lawrenceCooldownRefreshed: 'Smash Refreshed! Power Smash cooldown reset to 0!',
       jebsonFired: 'Jebson activated [Trajectory Insight]! Zero cushion drift on this shot.',
       yunFired: 'Yun activated [Ghost Cue · Rail Warp]! Phasing blockers & warping on first rail hit.',
+      rudeusFired: 'Rudeus unleashed [Triple Split]! Twin clone cue balls launch alongside the cue ball!',
+      rudeusCooldownRefreshed: 'Split Refreshed! Triple Split cooldown reset to 0!',
       breakEightRespot: (name) =>
         `${name} pocketed the 8-ball cleanly on the break! 8-ball respotted on Foot Spot — ${name} continues (Open Table).`,
       breakFoul: (reason, opp) =>
@@ -708,6 +818,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         `${name} committed a foul (${reason}) while pocketing the 8-ball — instant loss!`,
       cleanEightWin: (name) =>
         `${name} cleared their group and legally sank the 8-ball to win the match!`,
+      surrenderWinReason: (surrenderer, winner) =>
+        `${surrenderer} surrendered — ${winner} wins the match!`,
       winnerBanner: (winner, reason) => `${winner} wins! ${reason}`,
       congratsWinner: (winner) => `Congratulations, ${winner} wins!`,
       foulBallInHand: (shooter, reason, opp) =>

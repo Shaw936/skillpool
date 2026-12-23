@@ -390,6 +390,12 @@ class BilliardsSoundEngine {
         osc.frequency.exponentialRampToValueAtTime(armed ? 780 : 380, now + 0.16);
         gain.gain.setValueAtTime(0.24, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      } else if (characterId === 'rudeus') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(armed ? 360 : 540, now);
+        osc.frequency.exponentialRampToValueAtTime(armed ? 720 : 320, now + 0.13);
+        gain.gain.setValueAtTime(0.24, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
       } else {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(armed ? 580 : 720, now);

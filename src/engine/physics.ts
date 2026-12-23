@@ -127,6 +127,89 @@ export function strikeCueBall(
 }
 
 /**
+ * Pure deterministic helper returning the left and right lateral spawn coordinates
+ * for Rudeus's two clone cue balls (shared by renderer preview & physics launch).
+ */
+export function computeRudeusClonePositions(
+  cuePos: Vec2,
+  angleRad: number
+): [Vec2, Vec2] {
+  const r = GAME_CONFIG.physics.ballRadius;
+  const offset = GAME_CONFIG.skills.rudeus.cloneLateralOffset;
+  const { playWidth: W, playHeight: H } = GAME_CONFIG.table;
+  const perpX = -Math.sin(angleRad);
+  const perpY = Math.cos(angleRad);
+
+  const clampPos = (x: number, y: number): Vec2 => ({
+    x: Math.max(r + 1.5, Math.min(W - r - 1.5, x)),
+    y: Math.max(r + 1.5, Math.min(H - r - 1.5, y)),
+  });
+
+  const left = clampPos(cuePos.x - perpX * offset, cuePos.y - perpY * offset);
+  const right = clampPos(cuePos.x + perpX * offset, cuePos.y + perpY * offset);
+  return [left, right];
+}
+
+/**
+ * Spawns Rudeus's two phantom clone cue balls (id -1, -2) on both sides of the real cue ball,
+ * copying its exact velocity & jump/curve motion parameters. Purely deterministic for online sync.
+ */
+export function spawnRudeusClones(balls: Ball[], angleRad: number): Ball[] {
+  removeCloneBalls(balls);
+  const cueBall = balls.find((b) => b.id === 0);
+  if (!cueBall || cueBall.pocketed) return [];
+
+  const r = GAME_CONFIG.physics.ballRadius;
+  const [leftPos, rightPos] = computeRudeusClonePositions(
+    { x: cueBall.x, y: cueBall.y },
+    angleRad
+  );
+  const candidates: Array<{ id: number; pos: Vec2 }> = [
+    { id: -1, pos: leftPos },
+    { id: -2, pos: rightPos },
+  ];
+
+  const spawned: Ball[] = [];
+  for (const cand of candidates) {
+    // If cue ball is flush against a cushion so clamping pushed the clone into the cue ball,
+    // skip spawning that overlapping side cleanly.
+    if (Math.hypot(cand.pos.x - cueBall.x, cand.pos.y - cueBall.y) < r * 1.9) {
+      continue;
+    }
+    const clone: Ball = {
+      id: cand.id,
+      group: 'cue',
+      x: cand.pos.x,
+      y: cand.pos.y,
+      vx: cueBall.vx,
+      vy: cueBall.vy,
+      z: cueBall.z ?? 0,
+      vz: cueBall.vz ?? 0,
+      curveAccel: cueBall.curveAccel ?? 0,
+      pocketed: false,
+      sinkProgress: 0,
+      rollPhase: 0,
+      rollAngle: angleRad,
+      isClone: true,
+    };
+    balls.push(clone);
+    spawned.push(clone);
+  }
+  return spawned;
+}
+
+/**
+ * Removes all temporary Rudeus clone cue balls (id < 0 / isClone) from the table in-place.
+ */
+export function removeCloneBalls(balls: Ball[]): void {
+  for (let i = balls.length - 1; i >= 0; i--) {
+    if (balls[i].isClone || balls[i].id < 0) {
+      balls.splice(i, 1);
+    }
+  }
+}
+
+/**
  * Closest point on line segment AB to point P.
  */
 function closestPointOnSegment(px: number, py: number, a: Vec2, b: Vec2): Vec2 {
@@ -673,9 +756,12 @@ export function stepPhysics(
           b.curveAccel = 0;
           b.sinkProgress = 0;
           b.sinkPocketPos = { x: pocket.x, y: pocket.y };
-          newlyPocketedIds.push(b.id);
-          if (telemetry) {
-            telemetry.pocketedBallIds.push(b.id);
+          // Temporary clone cue balls vanish cleanly into pockets without counting as a cue-ball scratch foul
+          if (!b.isClone && b.id >= 0) {
+            newlyPocketedIds.push(b.id);
+            if (telemetry) {
+              telemetry.pocketedBallIds.push(b.id);
+            }
           }
           break;
         }
@@ -734,10 +820,10 @@ export function stepPhysics(
               if (col.impactSpeed > telemetry.maxImpactSpeed) {
                 telemetry.maxImpactSpeed = col.impactSpeed;
               }
-              // Record first object ball struck by the cue ball
+              // Record first object ball (> 0) struck by the cue ball OR any Rudeus clone cue ball (<= 0)
               if (telemetry.firstContactBallId === null) {
-                if (col.ballAId === 0) telemetry.firstContactBallId = col.ballBId;
-                else if (col.ballBId === 0) telemetry.firstContactBallId = col.ballAId;
+                if (col.ballAId <= 0 && col.ballBId > 0) telemetry.firstContactBallId = col.ballBId;
+                else if (col.ballBId <= 0 && col.ballAId > 0) telemetry.firstContactBallId = col.ballAId;
               }
             }
 

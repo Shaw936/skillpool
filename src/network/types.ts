@@ -129,4 +129,7 @@ export interface RealtimeBroadcastMap {
   return_to_room: {
     requestedBy: PlayerId;
   };
+  surrender: {
+    playerId: PlayerId;
+  };
 }

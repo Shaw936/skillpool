@@ -4,6 +4,7 @@ import {
   TOTAL_CANVAS_HEIGHT,
   TOTAL_CANVAS_WIDTH,
 } from '../config/gameConfig';
+import { computeRudeusClonePositions } from '../engine/physics';
 import type { CurvePreview, JumpPreview } from '../engine/trajectory';
 import type {
   AimState,
@@ -41,6 +42,8 @@ export interface RenderOptions {
   ghostPassEight?: boolean;
   /** First target ball ID currently imbued with Yun's Ghost Conduction aura */
   ghostedTargetBallId?: number | null;
+  /** Rudeus Triple Split armed while aiming (renders side clone previews) */
+  isRudeusArmed?: boolean;
   /** Jump shot (W) airborne clearance & landing preview */
   jumpPreview?: JumpPreview | null;
   /** Curve / Massé shot (E) curved aiming preview */
@@ -79,6 +82,7 @@ export function renderBilliardsScene(
     ghostPassGroup = null,
     ghostPassEight = false,
     ghostedTargetBallId = null,
+    isRudeusArmed = false,
     jumpPreview = null,
     curvePreview = null,
     strikeFollowThrough = null,
@@ -123,9 +127,13 @@ export function renderBilliardsScene(
 
   const cueBall = balls.find((b) => b.id === 0);
 
-  // 6a. Lawrence Power Smash fiery cue-ball aura when armed
-  if (canShoot && !ballInHandPreview && powerMultiplier > 1 && cueBall && !cueBall.pocketed) {
-    drawLawrenceArmedAura(ctx, cueBall);
+  // 6a. Lawrence Power Smash fiery cue-ball aura / Rudeus Triple Split side-clone preview when armed
+  if (canShoot && !ballInHandPreview && cueBall && !cueBall.pocketed) {
+    if (powerMultiplier > 1) {
+      drawLawrenceArmedAura(ctx, cueBall);
+    } else if (isRudeusArmed) {
+      drawRudeusClonePreview(ctx, cueBall, aim.angle);
+    }
   }
 
   // 6b. Trajectory preview (Curve arc, Jump landing zone, or standard straight preview)
@@ -611,6 +619,61 @@ function drawPhysicsDebug(ctx: CanvasRenderingContext2D, geometry: TableGeometry
     ctx.stroke();
   }
   ctx.setLineDash([]);
+  ctx.restore();
+}
+
+function drawRudeusClonePreview(
+  ctx: CanvasRenderingContext2D,
+  cueBall: Ball,
+  angleRad: number
+): void {
+  const r = GAME_CONFIG.physics.ballRadius;
+  const { playWidth: W, playHeight: H } = GAME_CONFIG.table;
+  const [leftPos, rightPos] = computeRudeusClonePositions(
+    { x: cueBall.x, y: cueBall.y },
+    angleRad
+  );
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.008);
+  const dx = Math.cos(angleRad);
+  const dy = Math.sin(angleRad);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, W, H);
+  ctx.clip();
+
+  for (const pos of [leftPos, rightPos]) {
+    if (Math.hypot(pos.x - cueBall.x, pos.y - cueBall.y) < r * 1.9) continue;
+
+    // Parallel dashed guide ray from each clone
+    ctx.beginPath();
+    ctx.moveTo(pos.x, pos.y);
+    ctx.lineTo(pos.x + dx * 185, pos.y + dy * 185);
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.58)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Cyan-teal holographic clone silhouette
+    const haloR = r + 7 + pulse * 3;
+    const grad = ctx.createRadialGradient(pos.x, pos.y, r * 0.3, pos.x, pos.y, haloR);
+    grad.addColorStop(0, 'rgba(45, 212, 191, 0.38)');
+    grad.addColorStop(1, 'rgba(45, 212, 191, 0)');
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, haloR, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(204, 251, 241, 0.42)';
+    ctx.fill();
+    ctx.strokeStyle = `rgba(94, 234, 212, ${(0.72 + pulse * 0.25).toFixed(2)})`;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  }
+
   ctx.restore();
 }
 
@@ -1163,6 +1226,8 @@ function drawBall(
     }
     if (isGhostCue) {
       alpha = 0.68;
+    } else if (ball.isClone) {
+      alpha = 0.8;
     } else if (isPassableTarget) {
       alpha = 0.62;
     }
@@ -1171,12 +1236,18 @@ function drawBall(
   ctx.save();
   ctx.globalAlpha = alpha;
 
-  // Spectral halo beneath Yun's ghost cue ball
-  if (isGhostCue && !ball.pocketed) {
+  // Spectral halo beneath Yun's ghost cue ball OR cyan-teal holographic halo beneath Rudeus's clone balls
+  if ((isGhostCue || ball.isClone) && !ball.pocketed) {
     const halo = ctx.createRadialGradient(x, y, radius * 0.4, x, y, radius * 1.9);
-    halo.addColorStop(0, 'rgba(192, 132, 252, 0.55)');
-    halo.addColorStop(0.6, 'rgba(139, 92, 246, 0.25)');
-    halo.addColorStop(1, 'rgba(139, 92, 246, 0)');
+    if (ball.isClone) {
+      halo.addColorStop(0, 'rgba(45, 212, 191, 0.58)');
+      halo.addColorStop(0.6, 'rgba(20, 184, 166, 0.26)');
+      halo.addColorStop(1, 'rgba(20, 184, 166, 0)');
+    } else {
+      halo.addColorStop(0, 'rgba(192, 132, 252, 0.55)');
+      halo.addColorStop(0.6, 'rgba(139, 92, 246, 0.25)');
+      halo.addColorStop(1, 'rgba(139, 92, 246, 0)');
+    }
     ctx.beginPath();
     ctx.arc(x, y, radius * 1.9, 0, Math.PI * 2);
     ctx.fillStyle = halo;
@@ -1282,6 +1353,10 @@ function drawBall(
   ctx.arc(x, y, radius, 0, Math.PI * 2);
   if (isGhostCue) {
     ctx.strokeStyle = 'rgba(216, 180, 254, 0.95)';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+  } else if (ball.isClone) {
+    ctx.strokeStyle = 'rgba(94, 234, 212, 0.95)';
     ctx.lineWidth = 2.2;
     ctx.stroke();
   } else if (isPassableTarget) {

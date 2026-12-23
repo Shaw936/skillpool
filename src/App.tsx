@@ -5,14 +5,17 @@ import {
   CheckCircle2,
   Crosshair,
   Eye,
+  Flag,
   Flame,
   Ghost,
   Globe,
   Hand,
+  Layers,
   Loader2,
   LogOut,
   RotateCcw,
   Settings,
+  Smartphone,
   Sparkles,
   Trophy,
   Volume2,
@@ -24,6 +27,7 @@ import { soundEngine } from './audio/soundEngine';
 import {
   BilliardsCanvas,
   type GameHudSnapshot,
+  type MobilePowerSliderApi,
   type OnlineCanvasSession,
 } from './components/BilliardsCanvas';
 import { CharacterSelectScreen } from './components/CharacterSelectScreen';
@@ -32,6 +36,7 @@ import {
   PowerBarFlames,
   StreakFireBadge,
 } from './components/DynamicFlame';
+import { MobilePowerSlider } from './components/MobilePowerSlider';
 import type { OnlineMatchStartConfig } from './components/OnlineLobbyPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { GAME_CONFIG } from './config/gameConfig';
@@ -61,6 +66,38 @@ import type {
 
 const LOCALE_STORAGE_KEY = 'skill-billiards-locale';
 const SENSITIVITY_STORAGE_KEY = 'skill-billiards-sensitivity';
+
+function useMobileViewport() {
+  const readState = () => {
+    if (typeof window === 'undefined') {
+      return { isMobileUi: false, isPortrait: false };
+    }
+    const coarse =
+      window.matchMedia('(pointer: coarse)').matches ||
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0;
+    const compact = window.innerWidth < 1024 || window.innerHeight < 640;
+    const isPortrait = window.innerHeight > window.innerWidth && window.innerWidth < 820;
+    return {
+      isMobileUi: coarse || compact,
+      isPortrait,
+    };
+  };
+
+  const [vp, setVp] = useState(readState);
+
+  useEffect(() => {
+    const update = () => setVp(readState());
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+  }, []);
+
+  return vp;
+}
 
 function readInitialLocale(): Locale {
   try {
@@ -154,6 +191,7 @@ function PlayerHudCard({
   const isRight = align === 'right';
   const isLawrence = skill.characterId === 'lawrence';
   const isYun = skill.characterId === 'yun';
+  const isRudeus = skill.characterId === 'rudeus';
   const isReady = canActivateSkill(skill, tableState);
   const isOnFire = streakCount >= 2;
 
@@ -163,7 +201,9 @@ function PlayerHudCard({
       ? 'bg-orange-950/35 border-orange-400/75 shadow-[0_0_26px_rgba(249,115,22,0.22)]'
       : isYun
         ? 'bg-violet-950/40 border-violet-400/75 shadow-[0_0_26px_rgba(167,139,250,0.25)]'
-        : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
+        : isRudeus
+          ? 'bg-teal-950/40 border-teal-400/75 shadow-[0_0_26px_rgba(45,212,191,0.25)]'
+          : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
 
   return (
     <div
@@ -187,7 +227,9 @@ function PlayerHudCard({
                   ? 'bg-orange-500 text-slate-950 border-orange-300'
                   : isYun
                     ? 'bg-violet-400 text-slate-950 border-violet-200'
-                    : 'bg-sky-400 text-slate-950 border-sky-200'
+                    : isRudeus
+                      ? 'bg-teal-400 text-slate-950 border-teal-200'
+                      : 'bg-sky-400 text-slate-950 border-sky-200'
                 : 'bg-slate-800 text-slate-300 border-white/15'
             }`}
           >
@@ -207,7 +249,9 @@ function PlayerHudCard({
                     ? 'bg-orange-500/20 text-orange-300 border-orange-400/35'
                     : isYun
                       ? 'bg-violet-500/20 text-violet-300 border-violet-400/35'
-                      : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
+                      : isRudeus
+                        ? 'bg-teal-500/20 text-teal-300 border-teal-400/35'
+                        : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
                 }`}
               >
                 {isLawrence ? (
@@ -217,6 +261,10 @@ function PlayerHudCard({
                 ) : isYun ? (
                   <>
                     <Ghost className="w-2.5 h-2.5" /> Yun
+                  </>
+                ) : isRudeus ? (
+                  <>
+                    <Layers className="w-2.5 h-2.5" /> Rudeus
                   </>
                 ) : (
                   <>
@@ -363,6 +411,43 @@ function PlayerHudCard({
                   : th.cdShort(skill.cooldownRemaining)}
             </button>
           </>
+        ) : isRudeus ? (
+          <>
+            <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
+              <div className="font-semibold text-teal-200">
+                {th.rudeusSkillHeader}
+              </div>
+              <div className="text-slate-400">
+                {skill.cooldownRemaining === 0 ? (
+                  <span className="text-emerald-300">
+                    {th.rudeusReady(GAME_CONFIG.skills.rudeus.cooldownShots)}
+                  </span>
+                ) : (
+                  <span className="text-amber-300">
+                    {th.cooldownLeft(skill.cooldownRemaining)}
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={!canToggleSkill || (!isReady && !skill.isArmed)}
+              onClick={onToggleSkill}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition shrink-0 ${
+                skill.isArmed
+                  ? 'bg-teal-400 border-teal-200 text-slate-950 shadow-[0_0_16px_rgba(45,212,191,0.55)] cursor-pointer'
+                  : canToggleSkill && isReady
+                    ? 'bg-teal-500/20 border-teal-400/60 text-teal-200 hover:bg-teal-500/35 cursor-pointer'
+                    : 'bg-slate-800/60 border-white/5 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              {skill.isArmed
+                ? th.rudeusActiveBtn
+                : isReady
+                  ? th.rudeusActivateBtn
+                  : th.cdShort(skill.cooldownRemaining)}
+            </button>
+          </>
         ) : (
           <>
             <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
@@ -436,11 +521,16 @@ export default function App() {
     1: false,
     2: false,
   });
+  const [surrenderConfirmOpen, setSurrenderConfirmOpen] = useState(false);
+  const [dismissedPortrait, setDismissedPortrait] = useState(false);
+  const { isMobileUi, isPortrait } = useMobileViewport();
 
   const toggleSkillRef = useRef<(() => void) | null>(null);
   const resetShotModeRef = useRef<(() => void) | null>(null);
   const toggleJumpRef = useRef<(() => void) | null>(null);
   const cycleCurveRef = useRef<(() => void) | null>(null);
+  const surrenderRef = useRef<(() => void) | null>(null);
+  const powerSliderApiRef = useRef<MobilePowerSliderApi | null>(null);
 
   useEffect(() => {
     document.title = TRANSLATIONS[locale].documentTitle;
@@ -485,6 +575,7 @@ export default function App() {
         prev ? { ...prev, initialBalls: nextBalls } : prev
       );
       setRematchReady({ 1: false, 2: false });
+      setSurrenderConfirmOpen(false);
       setMatchVersion((v) => v + 1);
     });
 
@@ -492,6 +583,7 @@ export default function App() {
       void realtimeRoom.updateMyProfile({ ready: false });
       setOnlineSession(null);
       setRematchReady({ 1: false, 2: false });
+      setSurrenderConfirmOpen(false);
       setMode('online');
       setScreen('select');
     });
@@ -576,7 +668,9 @@ export default function App() {
     shotMode: 'normal',
   }));
 
-  const [activeToast, setActiveToast] = useState<'dominant_streak' | 'cooldown_refresh' | null>(null);
+  const [activeToast, setActiveToast] = useState<
+    'dominant_streak' | 'cooldown_refresh' | 'rudeus_refresh' | null
+  >(null);
 
   useEffect(() => {
     const toast = hud.match.eventToast;
@@ -650,8 +744,14 @@ export default function App() {
     await realtimeRoom.leave();
     setOnlineSession(null);
     setRematchReady({ 1: false, 2: false });
+    setSurrenderConfirmOpen(false);
     setMode('online');
     setScreen('select');
+  };
+
+  const handleConfirmSurrender = () => {
+    setSurrenderConfirmOpen(false);
+    surrenderRef.current?.();
   };
 
   const handleToggleMute = () => {
@@ -709,6 +809,7 @@ export default function App() {
   const th = TRANSLATIONS[locale].hud;
   const tm = TRANSLATIONS[locale].modal;
   const to = TRANSLATIONS[locale].online;
+  const tmob = TRANSLATIONS[locale].mobile;
   const { match, skills } = hud;
   const p1 = match.players[1];
   const p2 = match.players[2];
@@ -746,9 +847,373 @@ export default function App() {
     ? rematchReady[onlineSession.myPlayerId === 1 ? 2 : 1]
     : false;
 
+  const activeSkillReady = canActivateSkill(activeSkill, match.tableState);
+  const canUseActiveSkill =
+    match.phase === 'aiming' &&
+    isMyTurn &&
+    (activeSkill.isArmed
+      ? activeSkill.characterId !== 'jebson'
+      : activeSkillReady);
+
+  const renderToastBadge = () =>
+    activeToast ? (
+      <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30 animate-bounce">
+        <div
+          className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wider border ${
+            activeToast === 'rudeus_refresh'
+              ? 'bg-gradient-to-r from-teal-500/95 via-cyan-400/95 to-emerald-400/95 text-slate-950 shadow-[0_0_28px_rgba(45,212,191,0.75)] border-teal-100/80'
+              : 'bg-gradient-to-r from-orange-600/95 via-amber-500/95 to-rose-600/95 text-slate-950 shadow-[0_0_28px_rgba(249,115,22,0.75)] border-amber-200/80'
+          }`}
+        >
+          {activeToast === 'rudeus_refresh' ? (
+            <Layers className="w-4 h-4" />
+          ) : (
+            <Flame className="w-4 h-4 fill-slate-950" />
+          )}
+          <span>
+            {activeToast === 'cooldown_refresh'
+              ? th.toastSmashRefreshed
+              : activeToast === 'rudeus_refresh'
+                ? th.toastRudeusRefreshed
+                : th.toastDominantStreak}
+          </span>
+        </div>
+      </div>
+    ) : null;
+
   return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#0f2922_0%,_#060d14_65%,_#02060a_100%)] text-slate-100 flex flex-col items-center justify-center px-4 pt-8 pb-4 gap-3">
-      {/* Top 2-Player Match & Skill HUD */}
+    <div
+      className={
+        isMobileUi
+          ? 'h-[100dvh] w-full overflow-hidden touch-none overscroll-none bg-[radial-gradient(ellipse_at_top,_#0f2922_0%,_#060d14_65%,_#02060a_100%)] text-slate-100 flex flex-col px-2 py-1.5 gap-1.5'
+          : 'min-h-[100dvh] bg-[radial-gradient(ellipse_at_top,_#0f2922_0%,_#060d14_65%,_#02060a_100%)] text-slate-100 flex flex-col items-center justify-center px-4 pt-8 pb-4 gap-3'
+      }
+    >
+      {isMobileUi ? (
+        <>
+          {/* Compact Mobile Top Bar: P1 | Turn & ≥44px Controls | P2 */}
+          <header className="w-full flex items-center justify-between gap-1.5 shrink-0">
+            {/* P1 Compact Pill */}
+            <div
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl border min-w-0 flex-1 ${
+                match.currentPlayer === 1 && match.phase !== 'game_over'
+                  ? 'bg-emerald-950/70 border-emerald-400/75 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
+                  : 'bg-slate-900/75 border-white/10 opacity-70'
+              }`}
+            >
+              <span className="w-6 h-6 rounded-full bg-emerald-500 text-slate-950 font-black text-[11px] flex items-center justify-center shrink-0">
+                P1
+              </span>
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="text-[11px] font-bold text-white truncate flex items-center gap-1">
+                  <span className="truncate">{p1.name}</span>
+                  <span className="text-[9px] text-slate-300 opacity-80">
+                    ({formatCharacterName(skills[1].characterId)})
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {p1.group === null
+                    ? th.openTable
+                    : p1Remaining.length === 0
+                      ? '8-Ball'
+                      : `${formatGroupName(p1.group, locale)} · ${p1Remaining.length}`}
+                </div>
+              </div>
+              {p1.streakCount >= 2 && (
+                <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-orange-500/25 text-orange-300 border border-orange-400/40 shrink-0">
+                  🔥{p1.streakCount}
+                </span>
+              )}
+            </div>
+
+            {/* Center Utility Controls (44x44px touch targets) */}
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                aria-label={TRANSLATIONS[locale].settings.buttonLabel}
+                className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900/85 border border-white/15 text-slate-200 active:bg-slate-700 flex items-center justify-center cursor-pointer"
+              >
+                <Settings className="w-4 h-4 text-emerald-400" />
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                aria-label={muted ? th.unmuteTitle : th.muteTitle}
+                className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900/85 border border-white/15 text-slate-200 active:bg-slate-700 flex items-center justify-center cursor-pointer"
+              >
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-rose-400" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-emerald-400" />
+                )}
+              </button>
+              {isOnline ? (
+                <>
+                  {match.phase !== 'game_over' && (
+                    <button
+                      type="button"
+                      onClick={() => setSurrenderConfirmOpen(true)}
+                      aria-label={to.surrenderBtn}
+                      className="min-w-[44px] min-h-[44px] px-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 active:bg-amber-500/35 flex items-center justify-center cursor-pointer"
+                    >
+                      <Flag className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleLeaveOnlineMatch}
+                    aria-label={to.leaveRoom}
+                    className="min-w-[44px] min-h-[44px] px-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 active:bg-rose-500/35 flex items-center justify-center cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setScreen('select')}
+                    aria-label={th.rosterBtn}
+                    className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900/85 border border-white/15 text-slate-200 active:bg-slate-700 flex items-center justify-center cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRestartLocal}
+                    aria-label={th.restartBtn}
+                    className="min-w-[44px] min-h-[44px] rounded-xl bg-emerald-600 active:bg-emerald-500 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* P2 Compact Pill */}
+            <div
+              className={`flex items-center flex-row-reverse gap-1.5 px-2.5 py-1 rounded-xl border min-w-0 flex-1 text-right ${
+                match.currentPlayer === 2 && match.phase !== 'game_over'
+                  ? 'bg-sky-950/70 border-sky-400/75 shadow-[0_0_12px_rgba(56,189,248,0.25)]'
+                  : 'bg-slate-900/75 border-white/10 opacity-70'
+              }`}
+            >
+              <span className="w-6 h-6 rounded-full bg-sky-400 text-slate-950 font-black text-[11px] flex items-center justify-center shrink-0">
+                P2
+              </span>
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="text-[11px] font-bold text-white truncate flex items-center justify-end gap-1">
+                  <span className="text-[9px] text-slate-300 opacity-80">
+                    ({formatCharacterName(skills[2].characterId)})
+                  </span>
+                  <span className="truncate">{p2.name}</span>
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {p2.group === null
+                    ? th.openTable
+                    : p2Remaining.length === 0
+                      ? '8-Ball'
+                      : `${formatGroupName(p2.group, locale)} · ${p2Remaining.length}`}
+                </div>
+              </div>
+              {p2.streakCount >= 2 && (
+                <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-orange-500/25 text-orange-300 border border-orange-400/40 shrink-0">
+                  🔥{p2.streakCount}
+                </span>
+              )}
+            </div>
+          </header>
+
+          {/* Compact Single-Line Status Strip */}
+          <div
+            className={`w-full rounded-lg px-2.5 py-1 border text-[11px] font-medium flex items-center justify-between gap-2 shrink-0 ${bannerStyles}`}
+          >
+            <span className="truncate">
+              {match.phase === 'ball_in_hand' && isMyTurn
+                ? tmob.touchBihHint
+                : match.bannerText}
+            </span>
+            {onlineSession && (
+              <span className="text-[10px] font-mono font-bold text-sky-300 shrink-0">
+                {onlineSession.roomCode}
+              </span>
+            )}
+          </div>
+
+          {/* Maximized Pool Table + Right-Side Vertical Power Slider */}
+          <div className="flex-1 min-h-0 w-full flex items-center justify-center gap-2 touch-none">
+            <div className="relative flex-1 min-w-0 h-full flex items-center justify-center">
+              {renderToastBadge()}
+              <BilliardsCanvas
+                matchVersion={matchVersion}
+                locale={locale}
+                cueSensitivity={cueSensitivity}
+                touchSeparatedMode={true}
+                characters={characters}
+                playerNames={playerNames}
+                onlineSession={onlineSession}
+                showPhysicsDebug={false}
+                toggleSkillRef={toggleSkillRef}
+                resetShotModeRef={resetShotModeRef}
+                toggleJumpRef={toggleJumpRef}
+                cycleCurveRef={cycleCurveRef}
+                surrenderRef={surrenderRef}
+                powerSliderApiRef={powerSliderApiRef}
+                onHudUpdate={handleHudUpdate}
+              />
+            </div>
+
+            <MobilePowerSlider
+              disabled={match.phase !== 'aiming' || !isMyTurn}
+              power={hud.aimPower}
+              isBoosted={isLawrencePower}
+              pullLabel={tmob.pullLabel}
+              cancelLabel={tmob.cancelLabel}
+              onChangePower={(p, charging) =>
+                powerSliderApiRef.current?.setPower(p, charging)
+              }
+              onRelease={() => powerSliderApiRef.current?.release()}
+              onCancel={() => powerSliderApiRef.current?.cancel()}
+            />
+          </div>
+
+          {/* Mobile Touch Action Bar: All Buttons >= 44x44px */}
+          <footer className="w-full flex items-center justify-between gap-1.5 shrink-0 pt-0.5">
+            {/* Character Skill Touch Button (>= 44px height) */}
+            <button
+              type="button"
+              disabled={!canUseActiveSkill}
+              onClick={handleToggleSkill}
+              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-black border flex items-center gap-1.5 transition shrink-0 ${
+                activeSkill.isArmed
+                  ? activeSkill.characterId === 'lawrence'
+                    ? 'bg-rose-600 border-rose-300 text-white shadow-[0_0_16px_rgba(244,63,94,0.5)]'
+                    : activeSkill.characterId === 'yun'
+                      ? 'bg-violet-500 border-violet-200 text-slate-950 shadow-[0_0_16px_rgba(167,139,250,0.55)]'
+                      : activeSkill.characterId === 'rudeus'
+                        ? 'bg-teal-400 border-teal-100 text-slate-950 shadow-[0_0_16px_rgba(45,212,191,0.55)]'
+                        : 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
+                  : canUseActiveSkill
+                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 active:bg-emerald-500/35 cursor-pointer'
+                    : 'bg-slate-900/75 border-white/10 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              {activeSkill.characterId === 'lawrence' ? (
+                <Flame className="w-4 h-4 shrink-0" />
+              ) : activeSkill.characterId === 'yun' ? (
+                <Ghost className="w-4 h-4 shrink-0" />
+              ) : activeSkill.characterId === 'rudeus' ? (
+                <Layers className="w-4 h-4 shrink-0" />
+              ) : (
+                <Eye className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {activeSkill.isArmed
+                  ? activeSkill.characterId === 'jebson'
+                    ? th.insightActive
+                    : formatCharacterName(activeSkill.characterId)
+                  : activeSkillReady
+                    ? formatCharacterName(activeSkill.characterId)
+                    : th.cdShort(activeSkill.cooldownRemaining)}
+              </span>
+            </button>
+
+            {/* Fine Aim Toggle (>= 44x44px, replaces Shift key) */}
+            <button
+              type="button"
+              disabled={match.phase !== 'aiming' || !isMyTurn}
+              onClick={() => powerSliderApiRef.current?.toggleFineAim()}
+              className={`min-h-[44px] min-w-[44px] px-3 rounded-xl text-xs font-bold border flex items-center gap-1 transition shrink-0 ${
+                hud.isPrecisionMode
+                  ? 'bg-sky-500/30 border-sky-400 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
+                  : match.phase === 'aiming' && isMyTurn
+                    ? 'bg-slate-900/85 border-white/15 text-slate-200 active:bg-slate-700 cursor-pointer'
+                    : 'bg-slate-900/50 border-white/5 text-slate-600 cursor-not-allowed'
+              }`}
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+              <span>{tmob.fineAimBtn}</span>
+            </button>
+
+            {/* Shot Mode Switcher: Normal / Jump / Curve (all >= 44px height) */}
+            <div className="flex items-center gap-1 flex-1 justify-end">
+              <button
+                type="button"
+                disabled={match.phase !== 'aiming' || !isMyTurn}
+                onClick={() => resetShotModeRef.current?.()}
+                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl text-xs font-bold border transition ${
+                  hud.shotMode === 'normal'
+                    ? 'bg-emerald-500/25 border-emerald-400/70 text-emerald-200'
+                    : match.phase === 'aiming' && isMyTurn
+                      ? 'bg-slate-900/85 border-white/15 text-slate-300 active:bg-slate-700 cursor-pointer'
+                      : 'bg-slate-900/50 border-white/5 text-slate-600 cursor-not-allowed'
+                }`}
+              >
+                {th.shotNormalLabel}
+              </button>
+              <button
+                type="button"
+                disabled={match.phase !== 'aiming' || !isMyTurn}
+                onClick={() => toggleJumpRef.current?.()}
+                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl text-xs font-bold border transition ${
+                  hud.shotMode === 'jump'
+                    ? 'bg-amber-500/25 border-amber-400 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.35)]'
+                    : match.phase === 'aiming' && isMyTurn
+                      ? 'bg-slate-900/85 border-white/15 text-slate-300 active:bg-slate-700 cursor-pointer'
+                      : 'bg-slate-900/50 border-white/5 text-slate-600 cursor-not-allowed'
+                }`}
+              >
+                {th.keyJump}
+              </button>
+              <button
+                type="button"
+                disabled={match.phase !== 'aiming' || !isMyTurn}
+                onClick={() => cycleCurveRef.current?.()}
+                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl text-xs font-bold border transition ${
+                  hud.shotMode === 'curve_left' || hud.shotMode === 'curve_right'
+                    ? 'bg-pink-500/25 border-pink-400 text-pink-200 shadow-[0_0_12px_rgba(244,114,182,0.35)]'
+                    : match.phase === 'aiming' && isMyTurn
+                      ? 'bg-slate-900/85 border-white/15 text-slate-300 active:bg-slate-700 cursor-pointer'
+                      : 'bg-slate-900/50 border-white/5 text-slate-600 cursor-not-allowed'
+                }`}
+              >
+                {hud.shotMode === 'curve_left'
+                  ? '↺'
+                  : hud.shotMode === 'curve_right'
+                    ? '↻'
+                    : th.keyCurve}
+              </button>
+            </div>
+          </footer>
+
+          {/* Portrait Orientation Guidance Overlay (dismissible) */}
+          {isPortrait && !dismissedPortrait && (
+            <div className="fixed inset-0 z-40 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-6">
+              <div className="w-full max-w-xs bg-slate-900 border border-emerald-400/40 rounded-3xl p-6 text-center flex flex-col items-center gap-4 shadow-2xl">
+                <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-emerald-300">
+                  <Smartphone className="w-7 h-7 rotate-90" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-black text-white">{tmob.rotateTitle}</h2>
+                  <p className="text-xs text-slate-300 mt-2 leading-relaxed">
+                    {tmob.rotateDesc}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDismissedPortrait(true)}
+                  className="w-full min-h-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200 font-bold text-xs cursor-pointer"
+                >
+                  {tmob.continuePortrait}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {/* Top 2-Player Match & Skill HUD (Desktop) */}
       <header className="w-full max-w-[1140px] flex flex-col gap-2.5">
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_250px_1fr] gap-3 items-stretch">
           <PlayerHudCard
@@ -844,14 +1309,26 @@ export default function App() {
                 )}
               </button>
               {isOnline ? (
-                <button
-                  type="button"
-                  onClick={handleLeaveOnlineMatch}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/35 text-rose-200 transition cursor-pointer"
-                >
-                  <LogOut className="w-3 h-3" />
-                  {to.leaveRoom}
-                </button>
+                <>
+                  {match.phase !== 'game_over' && (
+                    <button
+                      type="button"
+                      onClick={() => setSurrenderConfirmOpen(true)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/35 text-amber-200 transition cursor-pointer"
+                    >
+                      <Flag className="w-3 h-3" />
+                      {to.surrenderBtn}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleLeaveOnlineMatch}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/35 text-rose-200 transition cursor-pointer"
+                  >
+                    <LogOut className="w-3 h-3" />
+                    {to.leaveRoom}
+                  </button>
+                </>
               ) : (
                 <>
                   <button
@@ -936,22 +1413,12 @@ export default function App() {
 
       {/* Main 2D Pool Table Canvas + Floating Skill Highlight Toast */}
       <div className="relative w-full max-w-[1140px] mx-auto">
-        {activeToast && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 animate-bounce">
-            <div className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-gradient-to-r from-orange-600/95 via-amber-500/95 to-rose-600/95 text-slate-950 font-black text-sm tracking-wider shadow-[0_0_28px_rgba(249,115,22,0.75)] border border-amber-200/80">
-              <Flame className="w-4 h-4 fill-slate-950" />
-              <span>
-                {activeToast === 'cooldown_refresh'
-                  ? th.toastSmashRefreshed
-                  : th.toastDominantStreak}
-              </span>
-            </div>
-          </div>
-        )}
+        {renderToastBadge()}
         <BilliardsCanvas
           matchVersion={matchVersion}
           locale={locale}
           cueSensitivity={cueSensitivity}
+          touchSeparatedMode={false}
           characters={characters}
           playerNames={playerNames}
           onlineSession={onlineSession}
@@ -960,6 +1427,8 @@ export default function App() {
           resetShotModeRef={resetShotModeRef}
           toggleJumpRef={toggleJumpRef}
           cycleCurveRef={cycleCurveRef}
+          surrenderRef={surrenderRef}
+          powerSliderApiRef={powerSliderApiRef}
           onHudUpdate={handleHudUpdate}
         />
       </div>
@@ -1013,7 +1482,7 @@ export default function App() {
                 powerPct >= 99 || isLawrencePower ? 'text-orange-300' : 'text-emerald-300'
               }`}
             >
-              {powerPct}%{isLawrencePower ? '×1.5' : ''}
+              {powerPct}%{isLawrencePower ? '×2.0' : ''}
             </span>
           </div>
 
@@ -1128,6 +1597,8 @@ export default function App() {
           </span>
         </div>
       </footer>
+        </>
+      )}
 
       {/* Settings Modal */}
       <SettingsModal
@@ -1140,6 +1611,39 @@ export default function App() {
         onChangeLocale={handleChangeLocale}
         onClose={() => setSettingsOpen(false)}
       />
+
+      {/* Online Surrender Confirmation Modal */}
+      {isOnline && surrenderConfirmOpen && match.phase !== 'game_over' && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-900 border border-amber-400/45 rounded-3xl p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] text-center flex flex-col items-center gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-400/45 flex items-center justify-center text-amber-300">
+              <Flag className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="text-lg font-black text-white">{to.surrenderConfirmTitle}</h2>
+              <p className="text-xs text-slate-300 mt-2 leading-relaxed">
+                {to.surrenderConfirmDesc}
+              </p>
+            </div>
+            <div className="w-full flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setSurrenderConfirmOpen(false)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm transition cursor-pointer border border-white/10"
+              >
+                {to.surrenderCancelBtn}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSurrender}
+                className="flex-1 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-black text-sm transition cursor-pointer shadow-lg"
+              >
+                {to.surrenderConfirmBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Online Opponent Disconnected Overlay */}
       {isOnline && roomSnapshot.opponentDisconnected && (

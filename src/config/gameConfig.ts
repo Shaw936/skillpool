@@ -103,12 +103,12 @@ export const GAME_CONFIG = {
       targetGuideMaxLength: 1400,
       cueDeflectionMaxLength: 260,
     } satisfies TrajectoryPreviewOptions,
-    /** Yun skill preview: ghost pass-through + 1 rail warp + ghost-conducted target deflection */
+    /** Yun skill preview: ghost pass-through + 1 rail warp (no target-ball yellow guide) */
     yunPreview: {
       maxCueBounces: 0,
       maxTargetBounces: 0,
-      targetGuideMaxLength: 220,
-      cueDeflectionMaxLength: 42,
+      targetGuideMaxLength: 0,
+      cueDeflectionMaxLength: 28,
     } satisfies TrajectoryPreviewOptions,
   },
 
@@ -117,8 +117,8 @@ export const GAME_CONFIG = {
       id: 'lawrence' as const,
       name: 'Lawrence',
       title: '力量型 · 狂暴重击',
-      /** +50% shot velocity cap (zero angular drift) */
-      powerMultiplier: 1.5,
+      /** 200% shot velocity cap (+100% power, zero angular drift) */
+      powerMultiplier: 2.0,
       /** Cooldown in own shots after activation (resets to 0 if own ball legally pocketed) */
       cooldownShots: 2,
       /** Ready at match start */
@@ -161,6 +161,17 @@ export const GAME_CONFIG = {
       warpExitMargin: 1.0,
       /** Entry & exit violet portal ripple animation duration (seconds) */
       warpPortalVisualDuration: 0.45,
+    },
+    rudeus: {
+      id: 'rudeus' as const,
+      name: 'Rudeus',
+      title: '分身型 · 三重分身',
+      /** Cooldown in own shots/turns after activation (resets to 0 if own ball legally pocketed) */
+      cooldownShots: 3,
+      /** Ready at match start */
+      initialCooldown: 0,
+      /** Lateral perpendicular distance (px) from real cue ball center to each clone center */
+      cloneLateralOffset: 30,
     },
   },
 

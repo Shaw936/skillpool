@@ -196,6 +196,7 @@ export class RealtimeRoomService {
       'turn_settled',
       'rematch_ready',
       'return_to_room',
+      'surrender',
     ];
     for (const ev of eventNames) {
       channel.on('broadcast', { event: ev }, ({ payload }) => {
