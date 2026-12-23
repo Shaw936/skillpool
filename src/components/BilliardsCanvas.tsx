@@ -96,10 +96,15 @@ const AIM_THROTTLE_MS = 55;
 
 export interface OnlineCanvasSession {
   roomCode: string;
-  myPlayerId: PlayerId;
+  myPlayerId: PlayerId | null;
+  isSpectator?: boolean;
   isHost: boolean;
   ruleMode?: RuleMode;
   initialBalls: SerializedBallState[];
+  /** Present when a spectator joins mid-match via spectator_sync_state */
+  initialMatch?: MatchState;
+  initialSkills?: Record<PlayerId, PlayerSkillState>;
+  initialFrostDomain?: FrostDomainState | null;
 }
 
 export interface GameHudSnapshot {
@@ -473,7 +478,7 @@ export function BilliardsCanvas({
     isRudeusShotRef.current = false;
     esdeathSelectedPocketRef.current = null;
     isLayingIceRef.current = false;
-    frostDomainRef.current = null;
+    frostDomainRef.current = onlineSession?.initialFrostDomain ?? null;
     meltingFrostRef.current = null;
     ballIceStatesRef.current.clear();
     removeCloneBalls(ballsRef.current);
@@ -596,7 +601,10 @@ export function BilliardsCanvas({
       skillTriggered !== null ? { ...shooterSkill, isArmed: true } : { ...shooterSkill, isArmed: false };
     skillsRef.current = {
       ...skillsRef.current,
-      [shooterId]: onShotFiredSkillUpdate(armedSkillForUpdate),
+      [shooterId]: onShotFiredSkillUpdate(
+        armedSkillForUpdate,
+        matchRef.current.ruleMode ?? 'eight_ball'
+      ),
     };
 
     // Reset per-shot hitstop gate & mark Lawrence / Jebson / Yun / Rudeus active shot effects
@@ -802,7 +810,7 @@ export function BilliardsCanvas({
     cycleCurveRef.current = handleCycleCurve;
     surrenderRef.current = () => {
       const sess = onlineRef.current;
-      if (!sess || matchRef.current.phase === 'game_over') return;
+      if (!sess || sess.myPlayerId === null || matchRef.current.phase === 'game_over') return;
       void realtimeRoom.broadcast('surrender', { playerId: sess.myPlayerId });
       applySurrender(sess.myPlayerId);
     };
@@ -1001,12 +1009,45 @@ export function BilliardsCanvas({
       applySurrender(payload.playerId);
     });
 
+    const unsubSpecReq = realtimeRoom.onBroadcast('spectator_sync_request', (payload) => {
+      const sess = onlineRef.current;
+      if (!sess || !sess.isHost) return;
+      const serializedBalls: SerializedBallState[] = ballsRef.current
+        .filter((b) => !b.isClone)
+        .map((b) => ({
+          id: b.id,
+          x: b.x,
+          y: b.y,
+          pocketed: b.pocketed,
+        }));
+      void realtimeRoom.broadcast('spectator_sync_state', {
+        targetClientId: payload.requesterClientId,
+        ruleMode: matchRef.current.ruleMode ?? sess.ruleMode ?? 'eight_ball',
+        characters: {
+          1: skillsRef.current[1].characterId,
+          2: skillsRef.current[2].characterId,
+        },
+        names: {
+          1: matchRef.current.players[1].name,
+          2: matchRef.current.players[2].name,
+        },
+        balls: serializedBalls,
+        match: matchRef.current,
+        skills: {
+          1: { ...skillsRef.current[1] },
+          2: { ...skillsRef.current[2] },
+        },
+        frostDomain: frostDomainRef.current,
+      });
+    });
+
     return () => {
       unsubAim();
       unsubBih();
       unsubShot();
       unsubSettled();
       unsubSurrender();
+      unsubSpecReq();
     };
   }, [onlineSession?.roomCode, onlineSession?.myPlayerId]);
 
@@ -1021,14 +1062,20 @@ export function BilliardsCanvas({
       : effectiveRuleMode === 'snooker'
         ? createSnookerRack()
         : createStandardRack();
-    matchRef.current =
-      effectiveRuleMode === 'snooker'
+    matchRef.current = onlineSession?.initialMatch
+      ? onlineSession.initialMatch
+      : effectiveRuleMode === 'snooker'
         ? createInitialSnookerMatchState(p1Label, p2Label, loc)
         : createInitialMatchState(p1Label, p2Label, loc);
-    skillsRef.current = {
-      1: createInitialSkillState(characters[1]),
-      2: createInitialSkillState(characters[2]),
-    };
+    skillsRef.current = onlineSession?.initialSkills
+      ? {
+          1: { ...onlineSession.initialSkills[1] },
+          2: { ...onlineSession.initialSkills[2] },
+        }
+      : {
+          1: createInitialSkillState(characters[1]),
+          2: createInitialSkillState(characters[2]),
+        };
     ballInHandRef.current = null;
     followThroughRef.current = null;
     particlesRef.current = [];
@@ -1043,7 +1090,7 @@ export function BilliardsCanvas({
     isRudeusShotRef.current = false;
     esdeathSelectedPocketRef.current = null;
     isLayingIceRef.current = false;
-    frostDomainRef.current = null;
+    frostDomainRef.current = onlineSession?.initialFrostDomain ?? null;
     meltingFrostRef.current = null;
     ballIceStatesRef.current.clear();
     frostSimTimeRef.current = 0;
@@ -1151,7 +1198,7 @@ export function BilliardsCanvas({
           const isValid = isValidCueBallPlacement(clamped, ballsRef.current);
           ballInHandRef.current = { x: clamped.x, y: clamped.y, isValid };
 
-          if (onlineRef.current) {
+          if (onlineRef.current && onlineRef.current.myPlayerId !== null) {
             const now = performance.now();
             if (now - lastBihBroadcastRef.current >= AIM_THROTTLE_MS) {
               lastBihBroadcastRef.current = now;
@@ -1195,7 +1242,7 @@ export function BilliardsCanvas({
             bannerTone: 'info',
           };
 
-          if (onlineRef.current) {
+          if (onlineRef.current && onlineRef.current.myPlayerId !== null) {
             void realtimeRoom.broadcast('ball_in_hand_update', {
               playerId: onlineRef.current.myPlayerId,
               x: clamped.x,

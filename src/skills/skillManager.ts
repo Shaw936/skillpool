@@ -5,6 +5,7 @@ import type {
   CharacterId,
   PlayerId,
   PlayerSkillState,
+  RuleMode,
 } from '../types/game';
 
 export interface ShotExecutionParams {
@@ -207,12 +208,17 @@ export function refreshRudeusCooldown(skill: PlayerSkillState): PlayerSkillState
  * - If armed: disarms and enters character's cooldown (Lawrence: 2, Jebson: 4, Yun: 2, Rudeus: 3).
  * - If not armed (normal shot): decrements remaining cooldown by 1 down to 0.
  */
-export function onShotFiredSkillUpdate(skill: PlayerSkillState): PlayerSkillState {
+export function onShotFiredSkillUpdate(
+  skill: PlayerSkillState,
+  ruleMode: RuleMode = 'eight_ball'
+): PlayerSkillState {
   const maxCooldown =
     skill.characterId === 'lawrence'
       ? GAME_CONFIG.skills.lawrence.cooldownShots
       : skill.characterId === 'jebson'
-        ? GAME_CONFIG.skills.jebson.cooldownShots
+        ? ruleMode === 'snooker'
+          ? GAME_CONFIG.skills.jebson.snookerCooldownShots
+          : GAME_CONFIG.skills.jebson.cooldownShots
         : skill.characterId === 'yun'
           ? GAME_CONFIG.skills.yun.cooldownShots
           : skill.characterId === 'rudeus'

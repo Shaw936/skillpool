@@ -184,6 +184,14 @@ export interface Translations {
     roomCodePlaceholder: string;
     joinRoomBtn: string;
     joiningBtn: string;
+    spectateBtn: string;
+    spectatorsCount: (n: number, max: number) => string;
+    spectatorBenchTitle: (n: number, max: number) => string;
+    spectatorEmptySeat: string;
+    spectatorWaitingMatch: string;
+    moveToSpectator: string;
+    takePlayerSeat: string;
+    spectatingLiveBadge: (n: number, max: number) => string;
     urlInviteDetected: (code: string) => string;
     roomCodeLabel: string;
     copyCode: string;
@@ -521,10 +529,18 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       createRoomBtn: '创建房间',
       creatingBtn: '正在创建…',
       joinRoomTitle: '加入好友房间',
-      joinRoomDesc: '输入好友分享的 6 位房间号加入对战（P2 · 后手迎战），房间上限 2 人。',
+      joinRoomDesc: '输入好友分享的 6 位房间号加入对战（2 名对战位 + 最多 3 个观战席，对战满员时自动进入观战）。',
       roomCodePlaceholder: '例如：A7K9M2',
       joinRoomBtn: '加入房间',
       joiningBtn: '正在加入…',
+      spectateBtn: '观战',
+      spectatorsCount: (n, max) => `观战 ${n}/${max}`,
+      spectatorBenchTitle: (n, max) => `观战席 (${n}/${max})`,
+      spectatorEmptySeat: '空观战位',
+      spectatorWaitingMatch: '你当前在观战席，等待双方玩家准备就绪并开局（开局后将自动进入实时观战）…',
+      moveToSpectator: '移至观战席',
+      takePlayerSeat: '上座对战',
+      spectatingLiveBadge: (n, max) => `实时观战中 · ${n}/${max}`,
       urlInviteDetected: (code) => `已从邀请链接自动识别房间号：${code}，点击「加入房间」即可进入！`,
       roomCodeLabel: '房间号',
       copyCode: '复制房间号',
@@ -569,7 +585,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       errors: {
         not_configured: '未检测到有效的 Supabase 配置，请检查 .env 文件。',
         invalid_code: '请输入有效的 6 位房间号。',
-        room_full: '房间已满（最多支持 2 名玩家），已自动退出频道。',
+        room_full: '房间已满（2 名对战玩家与 3 个观战席均已满员），已自动退出频道。',
         room_not_found: '未找到该房间或房主已离开，请核对房间号后重试。',
         connection_failed: '连接 Supabase Realtime 失败，请检查网络或项目配置。',
       },
@@ -875,10 +891,18 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       createRoomBtn: 'Create Room',
       creatingBtn: 'Creating…',
       joinRoomTitle: 'Join Room',
-      joinRoomDesc: 'Enter a friend’s 6-char room code to join as P2 (max 2 players per room).',
+      joinRoomDesc: 'Enter a friend’s 6-char room code to play (2 player seats + up to 3 spectators; auto-spectates when seats are full).',
       roomCodePlaceholder: 'e.g. A7K9M2',
       joinRoomBtn: 'Join Room',
       joiningBtn: 'Joining…',
+      spectateBtn: 'Spectate',
+      spectatorsCount: (n, max) => `Spectators ${n}/${max}`,
+      spectatorBenchTitle: (n, max) => `Spectator Bench (${n}/${max})`,
+      spectatorEmptySeat: 'Empty Seat',
+      spectatorWaitingMatch: 'You are in the Spectator Bench — live view will start automatically once both players start…',
+      moveToSpectator: 'Move to Spectate',
+      takePlayerSeat: 'Take Player Seat',
+      spectatingLiveBadge: (n, max) => `Spectating · ${n}/${max}`,
       urlInviteDetected: (code) => `Invite link detected! Room code ${code} is pre-filled — click Join Room.`,
       roomCodeLabel: 'ROOM CODE',
       copyCode: 'Copy Code',
@@ -923,7 +947,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       errors: {
         not_configured: 'Supabase credentials are missing. Check your .env file.',
         invalid_code: 'Please enter a valid 6-character room code.',
-        room_full: 'Room is full (max 2 players). Left channel automatically.',
+        room_full: 'Room is full (2 players and all 3 spectator seats are occupied). Left channel automatically.',
         room_not_found: 'Room not found or host has left. Please check the code.',
         connection_failed: 'Failed to connect to Supabase Realtime. Check your network or config.',
       },

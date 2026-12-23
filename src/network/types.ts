@@ -11,6 +11,10 @@ import type {
 
 export type GameMode = 'local' | 'online';
 
+export type RoomPeerRole = 'player' | 'spectator';
+
+export const MAX_SPECTATORS = 3;
+
 export type RoomConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error';
 
 export type RoomErrorCode =
@@ -22,7 +26,9 @@ export type RoomErrorCode =
 
 export interface RoomPeerState {
   clientId: string;
-  playerId: PlayerId;
+  /** 'player' occupies P1/P2 seat; 'spectator' sits in the spectator bench (max 3) */
+  role?: RoomPeerRole;
+  playerId: PlayerId | null;
   name: string;
   character: CharacterId;
   ready: boolean;
@@ -35,8 +41,10 @@ export interface RoomSnapshot {
   status: RoomConnectionStatus;
   roomCode: string | null;
   myClientId: string;
+  myRole: RoomPeerRole | null;
   myPlayerId: PlayerId | null;
   peers: Partial<Record<PlayerId, RoomPeerState>>;
+  spectators: RoomPeerState[];
   isHost: boolean;
   error: RoomErrorCode | null;
   /** Becomes true when an already-connected opponent leaves/disconnects */
@@ -143,5 +151,20 @@ export interface RealtimeBroadcastMap {
   };
   surrender: {
     playerId: PlayerId;
+  };
+  /** Sent by a spectator who joins mid-match to request a live table snapshot from the host */
+  spectator_sync_request: {
+    requesterClientId: string;
+  };
+  /** Sent by the host (or active P1) in response to spectator_sync_request during an active match */
+  spectator_sync_state: {
+    targetClientId: string;
+    ruleMode: RuleMode;
+    characters: Record<PlayerId, CharacterId>;
+    names: Record<PlayerId, string>;
+    balls: SerializedBallState[];
+    match: MatchState;
+    skills: Record<PlayerId, PlayerSkillState>;
+    frostDomain?: FrostDomainState | null;
   };
 }

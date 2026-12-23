@@ -1,11 +1,13 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import type { CharacterId, PlayerId, RuleMode } from '../types/game';
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient';
-import type {
-  RealtimeBroadcastMap,
-  RoomErrorCode,
-  RoomPeerState,
-  RoomSnapshot,
+import {
+  MAX_SPECTATORS,
+  type RealtimeBroadcastMap,
+  type RoomErrorCode,
+  type RoomPeerRole,
+  type RoomPeerState,
+  type RoomSnapshot,
 } from './types';
 
 /** Unambiguous 6-character alphabet (omits 0, O, 1, I) */
@@ -86,8 +88,10 @@ export class RealtimeRoomService {
     status: 'idle',
     roomCode: null,
     myClientId: this.myClientId,
+    myRole: null,
     myPlayerId: null,
     peers: {},
+    spectators: [],
     isHost: false,
     error: null,
     opponentDisconnected: false,
@@ -103,6 +107,7 @@ export class RealtimeRoomService {
     return {
       ...this.snapshot,
       peers: { ...this.snapshot.peers },
+      spectators: [...this.snapshot.spectators],
     };
   }
 
@@ -151,12 +156,18 @@ export class RealtimeRoomService {
   }
 
   /**
-   * Joins an existing 6-character room as Player 2.
-   * Rejects with `room_full` if 2 players are already present, or `room_not_found` if empty.
+   * Joins an existing 6-character room as Player 2, or automatically enters the
+   * Spectator Bench (max 3) if 2 players are already seated or `preferredRole === 'spectator'`.
+   * Rejects with `room_full` if all player & spectator seats are occupied, or `room_not_found` if empty.
    */
   public async joinRoom(
     rawCode: string,
-    profile: { name: string; character: CharacterId; ruleMode?: RuleMode }
+    profile: {
+      name: string;
+      character: CharacterId;
+      ruleMode?: RuleMode;
+      preferredRole?: RoomPeerRole;
+    }
   ): Promise<{ ok: boolean; roomCode?: string; error?: RoomErrorCode }> {
     const code = normalizeRoomCode(rawCode);
     if (code.length < 4) {
@@ -189,7 +200,12 @@ export class RealtimeRoomService {
   private async connectToRoom(
     roomCode: string,
     mode: 'create' | 'join',
-    profile: { name: string; character: CharacterId; ruleMode?: RuleMode }
+    profile: {
+      name: string;
+      character: CharacterId;
+      ruleMode?: RuleMode;
+      preferredRole?: RoomPeerRole;
+    }
   ): Promise<{ ok: boolean; roomCode?: string; error?: RoomErrorCode }> {
     // Re-entrancy guard: never interrupt an in-flight WebSocket handshake
     if (this.isConnecting) {
@@ -224,8 +240,10 @@ export class RealtimeRoomService {
       this.emitSnapshot({
         status: 'connecting',
         roomCode,
+        myRole: null,
         myPlayerId: null,
         peers: {},
+        spectators: [],
         isHost: mode === 'create',
         error: null,
         opponentDisconnected: false,
@@ -241,6 +259,8 @@ export class RealtimeRoomService {
         'rematch_ready',
         'return_to_room',
         'surrender',
+        'spectator_sync_request',
+        'spectator_sync_state',
       ];
 
       let activeChannel: RealtimeChannel | null = null;
@@ -352,31 +372,47 @@ export class RealtimeRoomService {
       const existingPeers = this.extractPresencePeers().filter(
         (p) => p.clientId !== this.myClientId
       );
+      const existingPlayers = existingPeers.filter(
+        (p) => p.role !== 'spectator' && (p.playerId === 1 || p.playerId === 2)
+      );
+      const existingSpectators = existingPeers.filter((p) => p.role === 'spectator');
+
+      let assignedRole: RoomPeerRole = 'player';
+      let assignedPlayerId: PlayerId | null = 1;
 
       if (mode === 'join') {
-        if (existingPeers.length >= 2) {
-          await this.cleanupChannelSilently(activeChannel);
-          this.emitSnapshot({ status: 'error', roomCode: null, error: 'room_full' });
-          return { ok: false, error: 'room_full' };
-        }
         if (existingPeers.length === 0) {
           await this.cleanupChannelSilently(activeChannel);
           this.emitSnapshot({ status: 'error', roomCode: null, error: 'room_not_found' });
           return { ok: false, error: 'room_not_found' };
         }
+        const wantsSpectate =
+          profile.preferredRole === 'spectator' || existingPlayers.length >= 2;
+        if (wantsSpectate) {
+          if (existingSpectators.length >= MAX_SPECTATORS) {
+            await this.cleanupChannelSilently(activeChannel);
+            this.emitSnapshot({ status: 'error', roomCode: null, error: 'room_full' });
+            return { ok: false, error: 'room_full' };
+          }
+          assignedRole = 'spectator';
+          assignedPlayerId = null;
+        } else {
+          assignedRole = 'player';
+          assignedPlayerId = existingPlayers.some((p) => p.playerId === 1) ? 2 : 1;
+        }
       }
-
-      const assignedPlayerId: PlayerId =
-        mode === 'create'
-          ? 1
-          : existingPeers.some((p) => p.playerId === 1)
-            ? 2
-            : 1;
 
       this.myProfile = {
         clientId: this.myClientId,
+        role: assignedRole,
         playerId: assignedPlayerId,
-        name: profile.name.trim() || (assignedPlayerId === 1 ? 'P1' : 'P2'),
+        name:
+          profile.name.trim() ||
+          (assignedRole === 'spectator'
+            ? `观众 ${existingSpectators.length + 1}`
+            : assignedPlayerId === 1
+              ? 'P1'
+              : 'P2'),
         character: profile.character,
         ready: false,
         joinedAt: Date.now(),
@@ -401,12 +437,20 @@ export class RealtimeRoomService {
       this.emitSnapshot({
         status: 'connected',
         roomCode,
+        myRole: assignedRole,
         myPlayerId: assignedPlayerId,
-        isHost: assignedPlayerId === 1,
+        isHost: assignedRole === 'player' && assignedPlayerId === 1,
         error: null,
         opponentDisconnected: false,
       });
       this.syncPresenceState();
+
+      if (assignedRole === 'spectator') {
+        // If a match is already underway, ask the host for a live board snapshot
+        void this.broadcast('spectator_sync_request', {
+          requesterClientId: this.myClientId,
+        });
+      }
 
       return { ok: true, roomCode };
     } finally {
@@ -425,7 +469,11 @@ export class RealtimeRoomService {
       if (!entries || entries.length === 0) continue;
       // Pick the latest presence entry for each client key
       const latest = entries[entries.length - 1];
-      if (latest && latest.clientId && (latest.playerId === 1 || latest.playerId === 2)) {
+      if (
+        latest &&
+        latest.clientId &&
+        (latest.role === 'spectator' || latest.playerId === 1 || latest.playerId === 2)
+      ) {
         list.push(latest);
       }
     }
@@ -441,12 +489,41 @@ export class RealtimeRoomService {
     if (!this.channel || !this.myProfile) return;
 
     const allPeers = this.extractPresencePeers();
+    const playerPeers = allPeers.filter(
+      (p) => p.role !== 'spectator' && (p.playerId === 1 || p.playerId === 2)
+    );
+    const spectatorPeers = allPeers.filter((p) => p.role === 'spectator');
 
-    // Race-condition overflow guard: if >2 clients somehow joined simultaneously,
-    // anyone ranked 3rd+ by (joinedAt, clientId) leaves cleanly with `room_full`.
-    if (allPeers.length > 2) {
-      const myRank = allPeers.findIndex((p) => p.clientId === this.myClientId);
+    // Race-condition overflow guard for players (>2): demote to spectator if seat open, else leave
+    if (this.myProfile.role !== 'spectator' && playerPeers.length > 2) {
+      const myRank = playerPeers.findIndex((p) => p.clientId === this.myClientId);
       if (myRank >= 2) {
+        if (spectatorPeers.length < MAX_SPECTATORS) {
+          this.myProfile = {
+            ...this.myProfile,
+            role: 'spectator',
+            playerId: null,
+            ready: false,
+          };
+          void this.channel.track(this.myProfile);
+          this.emitSnapshot({
+            myRole: 'spectator',
+            myPlayerId: null,
+            isHost: false,
+          });
+        } else {
+          void this.leave().then(() => {
+            this.emitSnapshot({ status: 'error', error: 'room_full' });
+          });
+          return;
+        }
+      }
+    }
+
+    // Race-condition overflow guard for spectators (> MAX_SPECTATORS)
+    if (this.myProfile.role === 'spectator' && spectatorPeers.length > MAX_SPECTATORS) {
+      const mySpecRank = spectatorPeers.findIndex((p) => p.clientId === this.myClientId);
+      if (mySpecRank >= MAX_SPECTATORS) {
         void this.leave().then(() => {
           this.emitSnapshot({ status: 'error', error: 'room_full' });
         });
@@ -455,7 +532,8 @@ export class RealtimeRoomService {
     }
 
     const peersBySlot: Partial<Record<PlayerId, RoomPeerState>> = {};
-    for (const p of allPeers.slice(0, 2)) {
+    for (const p of playerPeers.slice(0, 2)) {
+      if (p.playerId !== 1 && p.playerId !== 2) continue;
       if (!peersBySlot[p.playerId]) {
         peersBySlot[p.playerId] = p;
       } else {
@@ -464,23 +542,68 @@ export class RealtimeRoomService {
       }
     }
 
+    const spectatorsList = spectatorPeers.slice(0, MAX_SPECTATORS);
+
     // Ensure our own local profile is always visible immediately even before echo
-    if (!peersBySlot[this.myProfile.playerId]) {
+    if (this.myProfile.role === 'spectator') {
+      if (!spectatorsList.some((s) => s.clientId === this.myClientId)) {
+        spectatorsList.push(this.myProfile);
+      }
+    } else if (this.myProfile.playerId && !peersBySlot[this.myProfile.playerId]) {
       peersBySlot[this.myProfile.playerId] = this.myProfile;
     }
 
-    const opponentId: PlayerId = this.myProfile.playerId === 1 ? 2 : 1;
-    const hasOpponentNow = Boolean(peersBySlot[opponentId]);
-    if (hasOpponentNow) {
-      this.hadOpponentConnected = true;
+    let opponentDisconnected = false;
+    if (this.myProfile.role !== 'spectator' && this.myProfile.playerId !== null) {
+      const opponentId: PlayerId = this.myProfile.playerId === 1 ? 2 : 1;
+      const hasOpponentNow = Boolean(peersBySlot[opponentId]);
+      if (hasOpponentNow) {
+        this.hadOpponentConnected = true;
+      }
+      opponentDisconnected = this.hadOpponentConnected && !hasOpponentNow;
     }
 
-    const opponentDisconnected = this.hadOpponentConnected && !hasOpponentNow;
-
     this.emitSnapshot({
+      myRole: this.myProfile.role ?? 'player',
+      myPlayerId: this.myProfile.playerId,
+      isHost: this.myProfile.role !== 'spectator' && this.myProfile.playerId === 1,
       peers: peersBySlot,
+      spectators: spectatorsList,
       opponentDisconnected,
     });
+  }
+
+  /**
+   * Switches the local client between a Player seat and the Spectator Bench while in the lobby.
+   */
+  public async switchRole(targetRole: RoomPeerRole): Promise<boolean> {
+    if (!this.channel || !this.myProfile) return false;
+    const snap = this.getSnapshot();
+    if (targetRole === 'spectator') {
+      if (this.myProfile.role === 'spectator') return true;
+      if (snap.spectators.length >= MAX_SPECTATORS) return false;
+      this.hadOpponentConnected = false;
+      this.myProfile = {
+        ...this.myProfile,
+        role: 'spectator',
+        playerId: null,
+        ready: false,
+      };
+    } else {
+      if (this.myProfile.role !== 'spectator') return true;
+      const openSlot: PlayerId | null = !snap.peers[1] ? 1 : !snap.peers[2] ? 2 : null;
+      if (!openSlot) return false;
+      this.hadOpponentConnected = false;
+      this.myProfile = {
+        ...this.myProfile,
+        role: 'player',
+        playerId: openSlot,
+        ready: false,
+      };
+    }
+    this.syncPresenceState();
+    await this.channel.track(this.myProfile);
+    return true;
   }
 
   /**
@@ -534,8 +657,10 @@ export class RealtimeRoomService {
       this.emitSnapshot({
         status: 'idle',
         roomCode: null,
+        myRole: null,
         myPlayerId: null,
         peers: {},
+        spectators: [],
         isHost: false,
         error: null,
         opponentDisconnected: false,

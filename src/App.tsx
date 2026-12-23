@@ -48,7 +48,12 @@ import {
   type Locale,
 } from './i18n/translations';
 import { readRoomCodeFromUrl, realtimeRoom } from './network/realtimeRoom';
-import type { GameMode, RoomSnapshot, SerializedBallState } from './network/types';
+import {
+  MAX_SPECTATORS,
+  type GameMode,
+  type RoomSnapshot,
+  type SerializedBallState,
+} from './network/types';
 import {
   createInitialMatchState,
   formatGroupName,
@@ -519,7 +524,11 @@ function PlayerHudCard({
               <div className="text-slate-400">
                 {skill.cooldownRemaining === 0 ? (
                   <span className="text-emerald-300">
-                    {th.jebsonReady(GAME_CONFIG.skills.jebson.cooldownShots)}
+                    {th.jebsonReady(
+                      snookerScore !== undefined
+                        ? GAME_CONFIG.skills.jebson.snookerCooldownShots
+                        : GAME_CONFIG.skills.jebson.cooldownShots
+                    )}
                   </span>
                 ) : (
                   <span className="text-amber-300">
@@ -778,9 +787,13 @@ export default function App() {
     setOnlineSession({
       roomCode: config.roomCode,
       myPlayerId: config.myPlayerId,
+      isSpectator: config.isSpectator,
       isHost: config.isHost,
       ruleMode: config.ruleMode,
       initialBalls: config.initialBalls,
+      initialMatch: config.initialMatch,
+      initialSkills: config.initialSkills,
+      initialFrostDomain: config.initialFrostDomain,
     });
     setRematchReady({ 1: false, 2: false });
     setMatchVersion((v) => v + 1);
@@ -792,7 +805,7 @@ export default function App() {
   };
 
   const handleRequestOnlineRematch = () => {
-    if (!onlineSession) return;
+    if (!onlineSession || onlineSession.myPlayerId === null) return;
     const myId = onlineSession.myPlayerId;
     setRematchReady((prev) => ({ ...prev, [myId]: true }));
     void realtimeRoom.broadcast('rematch_ready', {
@@ -802,7 +815,7 @@ export default function App() {
   };
 
   const handleReturnToOnlineRoom = async () => {
-    if (onlineSession) {
+    if (onlineSession && onlineSession.myPlayerId !== null) {
       await realtimeRoom.broadcast('return_to_room', {
         requestedBy: onlineSession.myPlayerId,
       });
@@ -903,6 +916,8 @@ export default function App() {
         : [];
 
   const isOnline = onlineSession !== null;
+  const isSpectator = Boolean(onlineSession?.isSpectator || onlineSession?.myPlayerId === null);
+  const spectatorCount = roomSnapshot.spectators.length;
   const isSnooker = (onlineSession?.ruleMode ?? ruleMode) === 'snooker';
   const snookerState = match.snooker;
   const snookerTargetLabel = snookerState
@@ -929,10 +944,14 @@ export default function App() {
     danger: 'bg-rose-950/75 border-rose-400/45 text-rose-200',
   }[match.bannerTone];
 
-  const myRematchReady = onlineSession ? rematchReady[onlineSession.myPlayerId] : false;
-  const oppRematchReady = onlineSession
-    ? rematchReady[onlineSession.myPlayerId === 1 ? 2 : 1]
-    : false;
+  const myRematchReady =
+    onlineSession && onlineSession.myPlayerId !== null
+      ? rematchReady[onlineSession.myPlayerId]
+      : false;
+  const oppRematchReady =
+    onlineSession && onlineSession.myPlayerId !== null
+      ? rematchReady[onlineSession.myPlayerId === 1 ? 2 : 1]
+      : false;
 
   const activeSkillReady = canActivateSkill(activeSkill, match.tableState);
   const canUseActiveSkill =
@@ -1046,7 +1065,7 @@ export default function App() {
               </button>
               {isOnline ? (
                 <>
-                  {match.phase !== 'game_over' && (
+                  {!isSpectator && match.phase !== 'game_over' && (
                     <button
                       type="button"
                       onClick={() => setSurrenderConfirmOpen(true)}
@@ -1369,6 +1388,14 @@ export default function App() {
                   {to.onlineRoomBadge(onlineSession.roomCode)}
                 </span>
               )}
+              {isOnline && (isSpectator || spectatorCount > 0) && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-200 border border-violet-400/40">
+                  <Eye className="w-2.5 h-2.5 text-violet-300" />
+                  {isSpectator
+                    ? to.spectatingLiveBadge(spectatorCount, MAX_SPECTATORS)
+                    : to.spectatorsCount(spectatorCount, MAX_SPECTATORS)}
+                </span>
+              )}
               {isSnooker ? (
                 <>
                   <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-400/35">
@@ -1432,7 +1459,7 @@ export default function App() {
               </button>
               {isOnline ? (
                 <>
-                  {match.phase !== 'game_over' && (
+                  {!isSpectator && match.phase !== 'game_over' && (
                     <button
                       type="button"
                       onClick={() => setSurrenderConfirmOpen(true)}
@@ -1857,6 +1884,16 @@ export default function App() {
 
             <div className="w-full flex items-center gap-3">
               {isOnline ? (
+                isSpectator ? (
+                  <button
+                    type="button"
+                    onClick={handleReturnToOnlineRoom}
+                    className="w-full py-3 rounded-2xl bg-violet-500/25 hover:bg-violet-500/35 text-violet-100 font-bold text-sm transition cursor-pointer flex items-center justify-center gap-1.5 border border-violet-400/45"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    {to.returnToRoom}
+                  </button>
+                ) : (
                 <>
                   <button
                     type="button"
@@ -1889,6 +1926,7 @@ export default function App() {
                     )}
                   </button>
                 </>
+                )
               ) : (
                 <>
                   <button

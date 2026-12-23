@@ -140,8 +140,10 @@ export const GAME_CONFIG = {
       id: 'jebson' as const,
       name: 'Jebson',
       title: '策略型 · 轨迹洞察',
-      /** Cooldown in own shots/turns after activation */
+      /** Cooldown in own shots/turns after activation (8-Ball) */
       cooldownShots: 4,
+      /** Cooldown in own shots/turns after activation in Snooker mode */
+      snookerCooldownShots: 5,
       /** Ready at match start */
       initialCooldown: 0,
       /** Cue ball cushion bounces shown */

@@ -26,18 +26,34 @@ import {
   realtimeRoom,
 } from '../network/realtimeRoom';
 import { isSupabaseConfigured } from '../network/supabaseClient';
-import type { RoomSnapshot, SerializedBallState } from '../network/types';
+import {
+  MAX_SPECTATORS,
+  type RoomSnapshot,
+  type SerializedBallState,
+} from '../network/types';
 import { formatCharacterName } from '../skills/skillManager';
-import type { CharacterId, PlayerId, RuleMode } from '../types/game';
+import type {
+  CharacterId,
+  FrostDomainState,
+  MatchState,
+  PlayerId,
+  PlayerSkillState,
+  RuleMode,
+} from '../types/game';
 
 export interface OnlineMatchStartConfig {
   roomCode: string;
-  myPlayerId: PlayerId;
+  myPlayerId: PlayerId | null;
+  isSpectator: boolean;
   isHost: boolean;
   ruleMode: RuleMode;
   characters: Record<PlayerId, CharacterId>;
   names: Record<PlayerId, string>;
   initialBalls: SerializedBallState[];
+  /** Present when a spectator joins mid-match via spectator_sync_state */
+  initialMatch?: MatchState;
+  initialSkills?: Record<PlayerId, PlayerSkillState>;
+  initialFrostDomain?: FrostDomainState | null;
 }
 
 interface OnlineLobbyPanelProps {
@@ -67,15 +83,15 @@ export function OnlineLobbyPanel({
     realtimeRoom.getSnapshot()
   );
   const [copiedKind, setCopiedKind] = useState<'code' | 'link' | null>(null);
-  const [submittingAction, setSubmittingAction] = useState<'create' | 'join' | null>(null);
+  const [submittingAction, setSubmittingAction] = useState<'create' | 'join' | 'spectate' | null>(null);
   const inFlightClickRef = useRef(false);
 
-  // Subscribe to RealtimeRoomService snapshots & match_start broadcast
+  // Subscribe to RealtimeRoomService snapshots, match_start, and mid-match spectator_sync_state
   useEffect(() => {
     const unsubSnap = realtimeRoom.onSnapshot(setSnapshot);
     const unsubStart = realtimeRoom.onBroadcast('match_start', (payload) => {
       const snap = realtimeRoom.getSnapshot();
-      if (!snap.roomCode || !snap.myPlayerId) return;
+      if (!snap.roomCode || (!snap.myPlayerId && snap.myRole !== 'spectator')) return;
       const mode: RuleMode = payload.ruleMode ?? 'eight_ball';
       const balls =
         payload.initialBalls ??
@@ -88,6 +104,7 @@ export function OnlineLobbyPanel({
       onStartOnlineMatch({
         roomCode: snap.roomCode,
         myPlayerId: snap.myPlayerId,
+        isSpectator: snap.myRole === 'spectator',
         isHost: snap.isHost,
         ruleMode: mode,
         characters: payload.characters,
@@ -95,9 +112,33 @@ export function OnlineLobbyPanel({
         initialBalls: balls,
       });
     });
+    const unsubSpecSync = realtimeRoom.onBroadcast('spectator_sync_state', (payload) => {
+      const snap = realtimeRoom.getSnapshot();
+      if (
+        !snap.roomCode ||
+        snap.myRole !== 'spectator' ||
+        payload.targetClientId !== snap.myClientId
+      ) {
+        return;
+      }
+      onStartOnlineMatch({
+        roomCode: snap.roomCode,
+        myPlayerId: null,
+        isSpectator: true,
+        isHost: false,
+        ruleMode: payload.ruleMode,
+        characters: payload.characters,
+        names: payload.names,
+        initialBalls: payload.balls,
+        initialMatch: payload.match,
+        initialSkills: payload.skills,
+        initialFrostDomain: payload.frostDomain ?? null,
+      });
+    });
     return () => {
       unsubSnap();
       unsubStart();
+      unsubSpecSync();
     };
   }, [onStartOnlineMatch]);
 
@@ -140,19 +181,24 @@ export function OnlineLobbyPanel({
     }
   };
 
-  const handleJoinRoom = async () => {
+  const handleJoinRoom = async (preferredRole: 'player' | 'spectator' = 'player') => {
     if (inFlightClickRef.current || snapshot.status === 'connecting') return;
     inFlightClickRef.current = true;
-    setSubmittingAction('join');
+    setSubmittingAction(preferredRole === 'spectator' ? 'spectate' : 'join');
     try {
       await realtimeRoom.joinRoom(joinCode, {
         name: nickname.trim() || defaultNickname,
         character: 'jebson',
+        preferredRole,
       });
     } finally {
       inFlightClickRef.current = false;
       setSubmittingAction(null);
     }
+  };
+
+  const handleSwitchRole = async (targetRole: 'player' | 'spectator') => {
+    await realtimeRoom.switchRole(targetRole);
   };
 
   const handleLeaveRoom = async () => {
@@ -205,6 +251,7 @@ export function OnlineLobbyPanel({
     onStartOnlineMatch({
       roomCode: snapshot.roomCode,
       myPlayerId: snapshot.myPlayerId,
+      isSpectator: false,
       isHost: snapshot.isHost,
       ruleMode: roomRuleMode,
       characters: payload.characters,
@@ -248,11 +295,16 @@ export function OnlineLobbyPanel({
   }
 
   // --- Connected Room View: Character Selection & Ready Sync ---
-  if (snapshot.status === 'connected' && snapshot.roomCode && snapshot.myPlayerId) {
+  if (
+    snapshot.status === 'connected' &&
+    snapshot.roomCode &&
+    (snapshot.myPlayerId || snapshot.myRole === 'spectator')
+  ) {
     const p1 = snapshot.peers[1];
     const p2 = snapshot.peers[2];
     const onlineCount = (p1 ? 1 : 0) + (p2 ? 1 : 0);
-    const me = snapshot.peers[snapshot.myPlayerId];
+    const isSpectator = snapshot.myRole === 'spectator';
+    const me = snapshot.myPlayerId ? snapshot.peers[snapshot.myPlayerId] : undefined;
     const bothReady = Boolean(p1 && p2 && p1.ready && p2.ready);
 
     const profiles: Array<{
@@ -313,6 +365,10 @@ export function OnlineLobbyPanel({
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-400/35 px-2.5 py-1 rounded-full">
               <Wifi className="w-3.5 h-3.5" />
               {to.playersCount(onlineCount)}
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-violet-200 bg-violet-500/15 border border-violet-400/35 px-2.5 py-1 rounded-full">
+              <Eye className="w-3.5 h-3.5 text-violet-300" />
+              {to.spectatorsCount(snapshot.spectators.length, MAX_SPECTATORS)}
             </span>
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-slate-400">
@@ -664,45 +720,114 @@ export function OnlineLobbyPanel({
           })}
         </div>
 
-        {/* Bottom Ready / Start Match Bar */}
-        <div className="bg-slate-900/75 border border-white/10 rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-lg">
-          <div className="text-xs text-slate-300 font-medium">
-            {bothReady
-              ? snapshot.isHost
-                ? to.readyBadge + '!'
-                : to.waitingHostStart
-              : to.waitingBothReady}
+        {/* Spectator Bench (Max 3 Spectators) */}
+        <div className="bg-slate-900/75 border border-violet-400/25 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 text-xs font-black text-violet-200">
+              <Eye className="w-4 h-4 text-violet-400" />
+              {to.spectatorBenchTitle(snapshot.spectators.length, MAX_SPECTATORS)}
+            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              {[0, 1, 2].map((seatIdx) => {
+                const spec = snapshot.spectators[seatIdx];
+                if (!spec) {
+                  return (
+                    <span
+                      key={seatIdx}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold text-slate-500 bg-slate-950/60 border border-dashed border-white/10"
+                    >
+                      {to.spectatorEmptySeat}
+                    </span>
+                  );
+                }
+                const isSelfSpec = spec.clientId === snapshot.myClientId;
+                return (
+                  <span
+                    key={spec.clientId}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border ${
+                      isSelfSpec
+                        ? 'bg-violet-500/25 border-violet-400/60 text-violet-100 shadow-[0_0_12px_rgba(167,139,250,0.3)]'
+                        : 'bg-slate-800/80 border-white/15 text-slate-200'
+                    }`}
+                  >
+                    <Eye className="w-3 h-3 text-violet-300" />
+                    <span>{spec.name}</span>
+                    {isSelfSpec && (
+                      <span className="text-[10px] text-emerald-300 font-black">
+                        {to.youTag}
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleToggleReady}
-              className={`px-5 py-2.5 rounded-2xl font-black text-sm border transition cursor-pointer ${
-                me?.ready
-                  ? 'bg-slate-800 border-white/15 text-slate-200 hover:bg-slate-700'
-                  : 'bg-sky-500 hover:bg-sky-400 border-sky-300 text-slate-950 shadow-[0_0_20px_rgba(56,189,248,0.35)]'
-              }`}
-            >
-              {me?.ready ? to.cancelReady : to.clickReady}
-            </button>
-
-            {snapshot.isHost && (
+          <div className="flex items-center gap-2">
+            {isSpectator && onlineCount < 2 && (
               <button
                 type="button"
-                disabled={!bothReady}
-                onClick={handleStartOnlineMatch}
-                className={`inline-flex items-center gap-2 px-6 py-2.5 rounded-2xl font-black text-sm transition ${
-                  bothReady
-                    ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-[0_0_28px_rgba(16,185,129,0.45)] cursor-pointer'
-                    : 'bg-slate-800/70 text-slate-500 border border-white/5 cursor-not-allowed'
-                }`}
+                onClick={() => void handleSwitchRole('player')}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 transition cursor-pointer"
               >
-                <Play className="w-4 h-4 fill-current" />
-                {to.startOnlineMatch}
+                {to.takePlayerSeat}
+              </button>
+            )}
+            {!isSpectator && !snapshot.isHost && snapshot.spectators.length < MAX_SPECTATORS && (
+              <button
+                type="button"
+                onClick={() => void handleSwitchRole('spectator')}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/40 text-violet-200 transition cursor-pointer"
+              >
+                {to.moveToSpectator}
               </button>
             )}
           </div>
+        </div>
+
+        {/* Bottom Ready / Start Match Bar */}
+        <div className="bg-slate-900/75 border border-white/10 rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-lg">
+          <div className="text-xs text-slate-300 font-medium">
+            {isSpectator
+              ? to.spectatorWaitingMatch
+              : bothReady
+                ? snapshot.isHost
+                  ? to.readyBadge + '!'
+                  : to.waitingHostStart
+                : to.waitingBothReady}
+          </div>
+
+          {!isSpectator && (
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={handleToggleReady}
+                className={`px-5 py-2.5 rounded-2xl font-black text-sm border transition cursor-pointer ${
+                  me?.ready
+                    ? 'bg-slate-800 border-white/15 text-slate-200 hover:bg-slate-700'
+                    : 'bg-sky-500 hover:bg-sky-400 border-sky-300 text-slate-950 shadow-[0_0_20px_rgba(56,189,248,0.35)]'
+                }`}
+              >
+                {me?.ready ? to.cancelReady : to.clickReady}
+              </button>
+
+              {snapshot.isHost && (
+                <button
+                  type="button"
+                  disabled={!bothReady}
+                  onClick={handleStartOnlineMatch}
+                  className={`inline-flex items-center gap-2 px-6 py-2.5 rounded-2xl font-black text-sm transition ${
+                    bothReady
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-[0_0_28px_rgba(16,185,129,0.45)] cursor-pointer'
+                      : 'bg-slate-800/70 text-slate-500 border border-white/5 cursor-not-allowed'
+                  }`}
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  {to.startOnlineMatch}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -811,10 +936,10 @@ export function OnlineLobbyPanel({
             <button
               type="button"
               disabled={isConnecting || joinCode.length < 4}
-              onClick={handleJoinRoom}
-              className="px-6 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-black text-sm transition cursor-pointer flex items-center gap-1.5 shrink-0"
+              onClick={() => void handleJoinRoom('player')}
+              className="px-5 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-black text-sm transition cursor-pointer flex items-center gap-1.5 shrink-0"
             >
-              {isConnecting ? (
+              {isConnecting && submittingAction === 'join' ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
                   {to.joiningBtn}
@@ -822,6 +947,19 @@ export function OnlineLobbyPanel({
               ) : (
                 to.joinRoomBtn
               )}
+            </button>
+            <button
+              type="button"
+              disabled={isConnecting || joinCode.length < 4}
+              onClick={() => void handleJoinRoom('spectator')}
+              className="px-4 py-3 rounded-2xl bg-violet-500/20 hover:bg-violet-500/30 disabled:bg-slate-800/60 disabled:text-slate-500 border border-violet-400/45 disabled:border-white/5 text-violet-200 font-black text-sm transition cursor-pointer flex items-center gap-1.5 shrink-0"
+            >
+              {isConnecting && submittingAction === 'spectate' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Eye className="w-4 h-4" />
+              )}
+              {to.spectateBtn}
             </button>
           </div>
         </section>
