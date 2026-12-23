@@ -85,14 +85,21 @@ function useMobileViewport() {
     if (typeof window === 'undefined') {
       return { isMobileUi: false, isPortrait: false };
     }
-    const coarse =
-      window.matchMedia('(pointer: coarse)').matches ||
-      'ontouchstart' in window ||
-      navigator.maxTouchPoints > 0;
-    const compact = window.innerWidth < 1024 || window.innerHeight < 640;
+    // Avoid false-positives on Windows desktop monitors with 125%-150% DPI scaling
+    // or touch/pen drivers: only treat as touch device when coarse pointer is primary
+    // (no fine mouse hover) or on an explicit mobile UA / narrow viewport.
+    const primaryCoarse = window.matchMedia('(pointer: coarse)').matches;
+    const hasFineHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    const isMobileUa = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|MicroMessenger/i.test(
+      navigator.userAgent
+    );
+    const narrowScreen = window.innerWidth < 860;
     const isPortrait = window.innerHeight > window.innerWidth && window.innerWidth < 820;
     return {
-      isMobileUi: coarse || compact,
+      isMobileUi:
+        narrowScreen ||
+        (primaryCoarse && !hasFineHover) ||
+        (isMobileUa && window.innerWidth < 1100),
       isPortrait,
     };
   };
@@ -1065,7 +1072,7 @@ export default function App() {
       className={
         isMobileUi
           ? 'h-[100dvh] w-full overflow-hidden touch-none overscroll-none bg-[radial-gradient(ellipse_at_top,_#0f2922_0%,_#060d14_65%,_#02060a_100%)] text-slate-100 flex flex-col px-2 py-1.5 gap-1.5'
-          : 'min-h-[100dvh] bg-[radial-gradient(ellipse_at_top,_#0f2922_0%,_#060d14_65%,_#02060a_100%)] text-slate-100 flex flex-col items-center justify-center px-4 pt-8 pb-4 gap-3'
+          : 'min-h-[100dvh] bg-[radial-gradient(ellipse_at_top,_#0f2922_0%,_#060d14_65%,_#02060a_100%)] text-slate-100 flex flex-col items-center justify-center px-3 py-2.5 gap-2'
       }
     >
       {isMobileUi ? (
@@ -1225,8 +1232,8 @@ export default function App() {
           </div>
 
           {/* Maximized Pool Table + Right-Side Vertical Power Slider */}
-          <div className="flex-1 min-h-0 w-full flex items-center justify-center gap-2 touch-none">
-            <div className="relative flex-1 min-w-0 h-full flex items-center justify-center">
+          <div className="flex-1 min-h-0 overflow-hidden w-full flex items-center justify-center gap-2 touch-none">
+            <div className="relative flex-1 min-w-0 h-full min-h-0 overflow-hidden flex items-center justify-center">
               {renderToastBadge()}
               <BilliardsCanvas
                 matchVersion={matchVersion}

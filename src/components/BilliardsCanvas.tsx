@@ -2431,19 +2431,26 @@ export function BilliardsCanvas({
     <div
       className={
         touchSeparatedMode
-          ? 'relative w-full h-full flex items-center justify-center touch-none select-none'
-          : 'relative w-full max-w-[1140px] mx-auto touch-none select-none'
+          ? 'relative w-full h-full min-h-0 overflow-hidden flex items-center justify-center touch-none select-none'
+          : 'relative w-full max-w-[1140px] mx-auto flex items-center justify-center touch-none select-none'
       }
     >
       <canvas
         ref={canvasRef}
-        style={{
-          aspectRatio: `${TOTAL_CANVAS_WIDTH} / ${TOTAL_CANVAS_HEIGHT}`,
-        }}
+        style={
+          touchSeparatedMode
+            ? {
+                aspectRatio: `${TOTAL_CANVAS_WIDTH} / ${TOTAL_CANVAS_HEIGHT}`,
+              }
+            : {
+                aspectRatio: `${TOTAL_CANVAS_WIDTH} / ${TOTAL_CANVAS_HEIGHT}`,
+                width: `min(100%, calc(max(260px, 100dvh - 260px) * ${TOTAL_CANVAS_WIDTH} / ${TOTAL_CANVAS_HEIGHT}))`,
+              }
+        }
         className={`${
           touchSeparatedMode
             ? 'max-w-full max-h-full w-auto h-auto'
-            : 'w-full h-auto'
+            : 'h-auto'
         } block rounded-2xl shadow-[0_24px_70px_rgba(0,0,0,0.75)] touch-none ${
           isSpectating
             ? 'cursor-not-allowed'
