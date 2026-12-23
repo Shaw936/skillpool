@@ -78,6 +78,8 @@ export interface CushionCollisionEvent {
  */
 export interface ShotTelemetry {
   firstContactBallId: number | null;
+  /** First object ball (> 0) struck specifically by the real cue ball (id === 0) */
+  realCueFirstContactBallId?: number | null;
   pocketedBallIds: number[];
   cushionHitCount: number;
   cushionHitAfterContact: boolean;

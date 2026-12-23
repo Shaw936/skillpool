@@ -210,7 +210,12 @@ export function evaluateShot(
     ownRemainingBeforeShot === 0;
 
   // --- 1. Foul Detection ---
-  const firstHit = telemetry.firstContactBallId;
+  // Prefer the real cue ball's first object-ball contact when available (prevents a Rudeus side clone
+  // grazing an opponent ball slightly earlier from invalidating a clean real-cue-ball hit).
+  const firstHit =
+    telemetry.realCueFirstContactBallId != null
+      ? telemetry.realCueFirstContactBallId
+      : telemetry.firstContactBallId;
   let foulReason: FoulReason | null = null;
 
   if (scratched) {

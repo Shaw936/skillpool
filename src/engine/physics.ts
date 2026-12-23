@@ -18,6 +18,7 @@ import type {
 export function createEmptyShotTelemetry(): ShotTelemetry {
   return {
     firstContactBallId: null,
+    realCueFirstContactBallId: null,
     pocketedBallIds: [],
     cushionHitCount: 0,
     cushionHitAfterContact: false,
@@ -171,9 +172,13 @@ export function spawnRudeusClones(balls: Ball[], angleRad: number): Ball[] {
 
   const spawned: Ball[] = [];
   for (const cand of candidates) {
-    // If cue ball is flush against a cushion so clamping pushed the clone into the cue ball,
-    // skip spawning that overlapping side cleanly.
-    if (Math.hypot(cand.pos.x - cueBall.x, cand.pos.y - cueBall.y) < r * 1.9) {
+    // Skip spawning a clone if clamping pushed it into the real cue ball or onto an existing object ball
+    const overlapsExisting = balls.some(
+      (other) =>
+        !other.pocketed &&
+        Math.hypot(cand.pos.x - other.x, cand.pos.y - other.y) < r * 1.9
+    );
+    if (overlapsExisting) {
       continue;
     }
     const clone: Ball = {
@@ -778,6 +783,11 @@ export function stepPhysics(
           const b = balls[j];
           if (b.pocketed) continue;
 
+          // Rudeus's real cue ball (0) and phantom clone cue balls (< 0) never collide with each other
+          if (a.id <= 0 && b.id <= 0) {
+            continue;
+          }
+
           // 3D sphere vertical clearance for Jump Shots: if |z_a - z_b| clears the sphere, fly over!
           const dz = (a.z ?? 0) - (b.z ?? 0);
           if (dz !== 0) {
@@ -824,6 +834,12 @@ export function stepPhysics(
               if (telemetry.firstContactBallId === null) {
                 if (col.ballAId <= 0 && col.ballBId > 0) telemetry.firstContactBallId = col.ballBId;
                 else if (col.ballBId <= 0 && col.ballAId > 0) telemetry.firstContactBallId = col.ballAId;
+              }
+              // Also track the real cue ball's own first object-ball contact separately so a clone
+              // grazing an opponent ball cannot override a legal real-cue-ball hit.
+              if (telemetry.realCueFirstContactBallId == null) {
+                if (col.ballAId === 0 && col.ballBId > 0) telemetry.realCueFirstContactBallId = col.ballBId;
+                else if (col.ballBId === 0 && col.ballAId > 0) telemetry.realCueFirstContactBallId = col.ballAId;
               }
             }
 

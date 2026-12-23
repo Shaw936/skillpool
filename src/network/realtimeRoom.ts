@@ -59,11 +59,28 @@ type BroadcastHandler<K extends keyof RealtimeBroadcastMap> = (
  * Manages 2-player rooms (`pool-room-${roomCode}`) with strict capacity checks,
  * live character/ready sync, disconnect detection, and typed broadcast events.
  */
+/** Generous per-attempt Realtime subscribe timeout (18s) for cold starts & slow networks */
+const SUBSCRIBE_TIMEOUT_MS = 18000;
+/** Number of silent retries after initial failure (total attempts = 1 + 2 = 3) */
+const MAX_SILENT_RETRIES = 2;
+/** Delay before each silent retry (ms) */
+const RETRY_DELAY_MS = 1200;
+/** Max wait for initial Presence sync echo after SUBSCRIBED */
+const INITIAL_PRESENCE_WAIT_MS = 1800;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
 export class RealtimeRoomService {
   private channel: RealtimeChannel | null = null;
   private myClientId = createClientId();
   private myProfile: RoomPeerState | null = null;
   private hadOpponentConnected = false;
+  /** In-flight handshake lock preventing concurrent create/join clicks from aborting an active socket */
+  private isConnecting = false;
+  /** Monotonic session token so explicit leave() cleanly aborts any pending retry loop */
+  private connectSessionId = 0;
 
   private snapshot: RoomSnapshot = {
     status: 'idle',
@@ -148,11 +165,36 @@ export class RealtimeRoomService {
     return this.connectToRoom(code, 'join', profile);
   }
 
+  private async cleanupChannelSilently(ch: RealtimeChannel | null): Promise<void> {
+    if (!ch) return;
+    if (this.channel === ch) {
+      this.channel = null;
+    }
+    try {
+      await ch.untrack();
+    } catch {
+      // Ignore untrack errors on failed/closed channels
+    }
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      try {
+        await supabase.removeChannel(ch);
+      } catch {
+        // Ignore removeChannel errors
+      }
+    }
+  }
+
   private async connectToRoom(
     roomCode: string,
     mode: 'create' | 'join',
     profile: { name: string; character: CharacterId }
   ): Promise<{ ok: boolean; roomCode?: string; error?: RoomErrorCode }> {
+    // Re-entrancy guard: never interrupt an in-flight WebSocket handshake
+    if (this.isConnecting) {
+      return { ok: false };
+    }
+
     if (!isSupabaseConfigured()) {
       this.emitSnapshot({ status: 'error', error: 'not_configured' });
       return { ok: false, error: 'not_configured' };
@@ -164,152 +206,212 @@ export class RealtimeRoomService {
       return { ok: false, error: 'not_configured' };
     }
 
-    // Leave any existing channel cleanly before connecting to a new one
-    await this.leave();
+    this.isConnecting = true;
+    const sessionId = ++this.connectSessionId;
 
-    this.hadOpponentConnected = false;
-    this.emitSnapshot({
-      status: 'connecting',
-      roomCode,
-      myPlayerId: null,
-      peers: {},
-      isHost: mode === 'create',
-      error: null,
-      opponentDisconnected: false,
-    });
-
-    const channelName = `pool-room-${roomCode}`;
-    const channel = supabase.channel(channelName, {
-      config: {
-        presence: { key: this.myClientId },
-        broadcast: { self: false },
-      },
-    });
-    this.channel = channel;
-
-    // Wire all typed broadcast events
-    const eventNames: Array<keyof RealtimeBroadcastMap> = [
-      'match_start',
-      'aim_update',
-      'ball_in_hand_update',
-      'shot_execute',
-      'turn_settled',
-      'rematch_ready',
-      'return_to_room',
-      'surrender',
-    ];
-    for (const ev of eventNames) {
-      channel.on('broadcast', { event: ev }, ({ payload }) => {
-        const set = this.broadcastListeners.get(ev);
-        if (!set) return;
-        for (const handler of set) {
-          handler(payload);
-        }
-      });
-    }
-
-    // Track presence syncs
-    let resolveFirstSync: (() => void) | null = null;
-    const firstSyncPromise = new Promise<void>((resolve) => {
-      resolveFirstSync = resolve;
-    });
-
-    channel.on('presence', { event: 'sync' }, () => {
-      if (resolveFirstSync) {
-        const fn = resolveFirstSync;
-        resolveFirstSync = null;
-        fn();
+    try {
+      // Clean up any previously connected channel only when one exists
+      if (this.channel) {
+        await this.cleanupChannelSilently(this.channel);
       }
+      if (sessionId !== this.connectSessionId) {
+        return { ok: false };
+      }
+
+      this.myProfile = null;
+      this.hadOpponentConnected = false;
+      this.emitSnapshot({
+        status: 'connecting',
+        roomCode,
+        myPlayerId: null,
+        peers: {},
+        isHost: mode === 'create',
+        error: null,
+        opponentDisconnected: false,
+      });
+
+      const channelName = `pool-room-${roomCode}`;
+      const eventNames: Array<keyof RealtimeBroadcastMap> = [
+        'match_start',
+        'aim_update',
+        'ball_in_hand_update',
+        'shot_execute',
+        'turn_settled',
+        'rematch_ready',
+        'return_to_room',
+        'surrender',
+      ];
+
+      let activeChannel: RealtimeChannel | null = null;
+      let firstSyncPromise: Promise<void> = Promise.resolve();
+
+      // Silent retry loop: tolerates cold-start WebSocket drops / transient TIMED_OUT / CHANNEL_ERROR
+      for (let attempt = 0; attempt <= MAX_SILENT_RETRIES; attempt++) {
+        if (sessionId !== this.connectSessionId) {
+          return { ok: false };
+        }
+
+        const channel = supabase.channel(channelName, {
+          config: {
+            presence: { key: this.myClientId },
+            broadcast: { self: false },
+          },
+        });
+        this.channel = channel;
+
+        for (const ev of eventNames) {
+          channel.on('broadcast', { event: ev }, ({ payload }) => {
+            const set = this.broadcastListeners.get(ev);
+            if (!set) return;
+            for (const handler of set) {
+              handler(payload);
+            }
+          });
+        }
+
+        let resolveFirstSync: (() => void) | null = null;
+        firstSyncPromise = new Promise<void>((resolve) => {
+          resolveFirstSync = resolve;
+        });
+
+        channel.on('presence', { event: 'sync' }, () => {
+          if (resolveFirstSync) {
+            const fn = resolveFirstSync;
+            resolveFirstSync = null;
+            fn();
+          }
+          this.syncPresenceState();
+        });
+
+        const subscribeResult = await new Promise<'SUBSCRIBED' | 'ERROR'>((resolve) => {
+          let settled = false;
+          const timer = window.setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              resolve('ERROR');
+            }
+          }, SUBSCRIBE_TIMEOUT_MS);
+
+          channel.subscribe((status) => {
+            if (settled) return;
+            if (status === 'SUBSCRIBED') {
+              settled = true;
+              window.clearTimeout(timer);
+              resolve('SUBSCRIBED');
+            } else if (
+              status === 'CHANNEL_ERROR' ||
+              status === 'TIMED_OUT' ||
+              status === 'CLOSED'
+            ) {
+              settled = true;
+              window.clearTimeout(timer);
+              resolve('ERROR');
+            }
+          });
+        });
+
+        // If user cancelled / switched mode while awaiting handshake, abort cleanly
+        if (sessionId !== this.connectSessionId) {
+          await this.cleanupChannelSilently(channel);
+          return { ok: false };
+        }
+
+        if (subscribeResult === 'SUBSCRIBED') {
+          activeChannel = channel;
+          break;
+        }
+
+        // Failed attempt: clean up failed channel silently without flashing an error banner
+        await this.cleanupChannelSilently(channel);
+        if (attempt < MAX_SILENT_RETRIES) {
+          await sleep(RETRY_DELAY_MS);
+        }
+      }
+
+      if (!activeChannel) {
+        this.emitSnapshot({
+          status: 'error',
+          roomCode: null,
+          error: 'connection_failed',
+        });
+        return { ok: false, error: 'connection_failed' };
+      }
+
+      // Wait briefly for initial Presence state from Supabase so we see existing occupants
+      await Promise.race([
+        firstSyncPromise,
+        sleep(INITIAL_PRESENCE_WAIT_MS),
+      ]);
+
+      if (sessionId !== this.connectSessionId) {
+        await this.cleanupChannelSilently(activeChannel);
+        return { ok: false };
+      }
+
+      const existingPeers = this.extractPresencePeers().filter(
+        (p) => p.clientId !== this.myClientId
+      );
+
+      if (mode === 'join') {
+        if (existingPeers.length >= 2) {
+          await this.cleanupChannelSilently(activeChannel);
+          this.emitSnapshot({ status: 'error', roomCode: null, error: 'room_full' });
+          return { ok: false, error: 'room_full' };
+        }
+        if (existingPeers.length === 0) {
+          await this.cleanupChannelSilently(activeChannel);
+          this.emitSnapshot({ status: 'error', roomCode: null, error: 'room_not_found' });
+          return { ok: false, error: 'room_not_found' };
+        }
+      }
+
+      const assignedPlayerId: PlayerId =
+        mode === 'create'
+          ? 1
+          : existingPeers.some((p) => p.playerId === 1)
+            ? 2
+            : 1;
+
+      this.myProfile = {
+        clientId: this.myClientId,
+        playerId: assignedPlayerId,
+        name: profile.name.trim() || (assignedPlayerId === 1 ? 'P1' : 'P2'),
+        character: profile.character,
+        ready: false,
+        joinedAt: Date.now(),
+      };
+
+      const trackStatus = await activeChannel.track(this.myProfile);
+      if (sessionId !== this.connectSessionId) {
+        await this.cleanupChannelSilently(activeChannel);
+        return { ok: false };
+      }
+      if (trackStatus !== 'ok') {
+        await this.cleanupChannelSilently(activeChannel);
+        this.emitSnapshot({
+          status: 'error',
+          roomCode: null,
+          error: 'connection_failed',
+        });
+        return { ok: false, error: 'connection_failed' };
+      }
+
+      this.emitSnapshot({
+        status: 'connected',
+        roomCode,
+        myPlayerId: assignedPlayerId,
+        isHost: assignedPlayerId === 1,
+        error: null,
+        opponentDisconnected: false,
+      });
       this.syncPresenceState();
-    });
 
-    // Subscribe to the Realtime channel
-    const subscribeResult = await new Promise<'SUBSCRIBED' | 'ERROR'>((resolve) => {
-      let settled = false;
-      const timer = window.setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          resolve('ERROR');
-        }
-      }, 8000);
-
-      channel.subscribe((status) => {
-        if (settled) return;
-        if (status === 'SUBSCRIBED') {
-          settled = true;
-          window.clearTimeout(timer);
-          resolve('SUBSCRIBED');
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          settled = true;
-          window.clearTimeout(timer);
-          resolve('ERROR');
-        }
-      });
-    });
-
-    if (subscribeResult !== 'SUBSCRIBED') {
-      await this.leave();
-      this.emitSnapshot({ status: 'error', error: 'connection_failed' });
-      return { ok: false, error: 'connection_failed' };
-    }
-
-    // Wait briefly for initial Presence state from Supabase so we see existing occupants
-    await Promise.race([
-      firstSyncPromise,
-      new Promise<void>((resolve) => window.setTimeout(resolve, 750)),
-    ]);
-
-    const existingPeers = this.extractPresencePeers().filter(
-      (p) => p.clientId !== this.myClientId
-    );
-
-    if (mode === 'join') {
-      if (existingPeers.length >= 2) {
-        await this.leave();
-        this.emitSnapshot({ status: 'error', error: 'room_full' });
-        return { ok: false, error: 'room_full' };
-      }
-      if (existingPeers.length === 0) {
-        await this.leave();
-        this.emitSnapshot({ status: 'error', error: 'room_not_found' });
-        return { ok: false, error: 'room_not_found' };
+      return { ok: true, roomCode };
+    } finally {
+      if (sessionId === this.connectSessionId) {
+        this.isConnecting = false;
       }
     }
-
-    const assignedPlayerId: PlayerId =
-      mode === 'create'
-        ? 1
-        : existingPeers.some((p) => p.playerId === 1)
-          ? 2
-          : 1;
-
-    this.myProfile = {
-      clientId: this.myClientId,
-      playerId: assignedPlayerId,
-      name: profile.name.trim() || (assignedPlayerId === 1 ? 'P1' : 'P2'),
-      character: profile.character,
-      ready: false,
-      joinedAt: Date.now(),
-    };
-
-    const trackStatus = await channel.track(this.myProfile);
-    if (trackStatus !== 'ok') {
-      await this.leave();
-      this.emitSnapshot({ status: 'error', error: 'connection_failed' });
-      return { ok: false, error: 'connection_failed' };
-    }
-
-    this.emitSnapshot({
-      status: 'connected',
-      roomCode,
-      myPlayerId: assignedPlayerId,
-      isHost: assignedPlayerId === 1,
-      error: null,
-      opponentDisconnected: false,
-    });
-    this.syncPresenceState();
-
-    return { ok: true, roomCode };
   }
 
   private extractPresencePeers(): RoomPeerState[] {
@@ -414,36 +516,29 @@ export class RealtimeRoomService {
    * Cleanly leaves the current room and removes the Supabase Realtime channel.
    */
   public async leave(): Promise<void> {
+    // Invalidate any in-flight connect/retry loop cleanly
+    this.connectSessionId++;
+    this.isConnecting = false;
     const ch = this.channel;
     this.channel = null;
     this.myProfile = null;
     this.hadOpponentConnected = false;
 
     if (ch) {
-      try {
-        await ch.untrack();
-      } catch {
-        // Ignore untrack error if already disconnected
-      }
-      const supabase = getSupabaseClient();
-      if (supabase) {
-        try {
-          await supabase.removeChannel(ch);
-        } catch {
-          // Ignore removeChannel error
-        }
-      }
+      await this.cleanupChannelSilently(ch);
     }
 
-    this.emitSnapshot({
-      status: 'idle',
-      roomCode: null,
-      myPlayerId: null,
-      peers: {},
-      isHost: false,
-      error: null,
-      opponentDisconnected: false,
-    });
+    if (this.snapshot.status !== 'idle' || this.snapshot.roomCode !== null || this.snapshot.error !== null) {
+      this.emitSnapshot({
+        status: 'idle',
+        roomCode: null,
+        myPlayerId: null,
+        peers: {},
+        isHost: false,
+        error: null,
+        opponentDisconnected: false,
+      });
+    }
   }
 }
 

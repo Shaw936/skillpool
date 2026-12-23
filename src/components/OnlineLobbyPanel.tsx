@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -61,6 +61,8 @@ export function OnlineLobbyPanel({
     realtimeRoom.getSnapshot()
   );
   const [copiedKind, setCopiedKind] = useState<'code' | 'link' | null>(null);
+  const [submittingAction, setSubmittingAction] = useState<'create' | 'join' | null>(null);
+  const inFlightClickRef = useRef(false);
 
   // Subscribe to RealtimeRoomService snapshots & match_start broadcast
   useEffect(() => {
@@ -115,17 +117,33 @@ export function OnlineLobbyPanel({
   };
 
   const handleCreateRoom = async () => {
-    await realtimeRoom.createRoom({
-      name: nickname.trim() || defaultNickname,
-      character: 'lawrence',
-    });
+    if (inFlightClickRef.current || snapshot.status === 'connecting') return;
+    inFlightClickRef.current = true;
+    setSubmittingAction('create');
+    try {
+      await realtimeRoom.createRoom({
+        name: nickname.trim() || defaultNickname,
+        character: 'lawrence',
+      });
+    } finally {
+      inFlightClickRef.current = false;
+      setSubmittingAction(null);
+    }
   };
 
   const handleJoinRoom = async () => {
-    await realtimeRoom.joinRoom(joinCode, {
-      name: nickname.trim() || defaultNickname,
-      character: 'jebson',
-    });
+    if (inFlightClickRef.current || snapshot.status === 'connecting') return;
+    inFlightClickRef.current = true;
+    setSubmittingAction('join');
+    try {
+      await realtimeRoom.joinRoom(joinCode, {
+        name: nickname.trim() || defaultNickname,
+        character: 'jebson',
+      });
+    } finally {
+      inFlightClickRef.current = false;
+      setSubmittingAction(null);
+    }
   };
 
   const handleLeaveRoom = async () => {
@@ -564,7 +582,7 @@ export function OnlineLobbyPanel({
   }
 
   // --- Idle / Connecting / Error Entry View: Create or Join Room ---
-  const isConnecting = snapshot.status === 'connecting';
+  const isConnecting = snapshot.status === 'connecting' || submittingAction !== null;
 
   return (
     <div className="flex flex-col gap-5">

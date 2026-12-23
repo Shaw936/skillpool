@@ -1,5 +1,11 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+declare global {
+  interface Window {
+    __skillPoolSupabaseClient?: SupabaseClient;
+  }
+}
+
 let cachedClient: SupabaseClient | null = null;
 
 function readEnvCredentials(): { url: string; anonKey: string } {
@@ -24,12 +30,17 @@ export function isSupabaseConfigured(): boolean {
 }
 
 /**
- * Lazily creates a singleton Supabase client configured for high-frequency
- * Realtime Broadcast + Presence only (no auth persistence or DB queries needed).
+ * Lazily creates and reuses a single global Supabase client across the entire app
+ * lifecycle (including HMR reloads), configured with generous Realtime handshake
+ * timeouts for cold starts and high-latency mobile/hotspot networks.
  */
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
   if (cachedClient) return cachedClient;
+  if (typeof window !== 'undefined' && window.__skillPoolSupabaseClient) {
+    cachedClient = window.__skillPoolSupabaseClient;
+    return cachedClient;
+  }
 
   const { url, anonKey } = readEnvCredentials();
   cachedClient = createClient(url, anonKey, {
@@ -39,11 +50,16 @@ export function getSupabaseClient(): SupabaseClient | null {
       detectSessionInUrl: false,
     },
     realtime: {
+      timeout: 20000,
       params: {
         eventsPerSecond: 30,
       },
     },
   });
+
+  if (typeof window !== 'undefined') {
+    window.__skillPoolSupabaseClient = cachedClient;
+  }
 
   return cachedClient;
 }
