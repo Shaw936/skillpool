@@ -92,6 +92,8 @@ export interface ShotTelemetry {
   maxImpactSpeed: number;
   /** Object ball IDs incinerated directly by Reze's Bomb Missile or passive Table Bomb */
   rezeBurnedBallIds?: number[];
+  /** Specific object ball ID incinerated by Reze's active Bomb Missile (no-streak rule) */
+  rezeMissileBurnedBallId?: number | null;
   /** True if Reze's Bomb Missile detonated during this shot */
   rezeMissileDetonated?: boolean;
 }
@@ -139,7 +141,8 @@ export interface RezeBombState {
 
 export interface RezeMissileDetonationEvent {
   point: Vec2;
-  incineratedBallId: number;
+  /** Incinerated ball ID, or null if the hit ball was the 8-ball (immune to missile incineration) */
+  incineratedBallId: number | null;
 }
 
 export interface RezeBombTriggerEvent {

@@ -275,6 +275,8 @@ export interface Translations {
     rudeusCooldownRefreshed: string;
     esdeathFired: string;
     rezeFired: string;
+    rezeBurnNoStreak: (shooterName: string, oppName: string) => string;
+    snookerRezeBurnNoStreak: (shooterName: string, pts: number, oppName: string) => string;
     breakEightRespot: (name: string) => string;
     breakFoul: (reason: string, oppName: string) => string;
     breakPocketContinue: (name: string, count: number) => string;
@@ -428,9 +430,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         skillName: '炸弹导弹',
         summary: '化身炸弹导弹直接烧毁首撞球并引发巨大冲击波，被动得分在球台埋下多功能炸弹。',
         bullets: [
-          '主动【炸弹导弹】：母球化身导弹，首撞的目标球直接烧毁（己方球算得分、对方球算对方进球），并以其为中心引爆巨大冲击波弹开周围球',
+          '主动【炸弹导弹】：母球化身导弹，首撞目标球直接烧毁（八球模式无法烧毁黑八；仅导弹烧毁得分不触发连击），并以其为中心引爆巨大冲击波弹开周围球',
           '被动【定时炸弹】：己方合法得分后在球台随机空位生成 1 颗炸弹（己方同时最多存在 3 颗），触碰后销毁',
-          '炸弹触发效果：母球触碰速度 +20%（方向不变）；己方球触碰直接烧毁得分；对手球触碰引发小范围冲击波',
+          '炸弹触发效果：母球触碰速度 +20%（方向不变）；己方球（含清台后黑八）触碰直接烧毁得分且可连击；对手球触碰引发小范围冲击波',
           `开局就绪，主动技能冷却 ${GAME_CONFIG.skills.reze.cooldownShots} 次己方出杆（未出杆可按 Q 免费取消）`,
         ],
         stats: [
@@ -652,6 +654,10 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusCooldownRefreshed: '分身刷新！【三重分身】冷却已立即归零！',
       esdeathFired: '艾斯德斯展开【冰霜领域】！袋口已霜封，母球轨迹正凝结寒冰路径！',
       rezeFired: '蕾塞发动【炸弹导弹】！母球化身爆裂导弹，首撞将直接烧毁目标并引爆巨型冲击波！',
+      rezeBurnNoStreak: (name, opp) =>
+        `${name} 通过【炸弹导弹】烧毁得分（导弹烧毁不触发连击），轮换至 ${opp} 出杆。`,
+      snookerRezeBurnNoStreak: (name, pts, opp) =>
+        `${name} 通过【炸弹导弹】烧毁获得 +${pts} 分（导弹烧毁不触发连击），轮换至 ${opp} 出杆。`,
       breakEightRespot: (name) =>
         `${name} 开球直接打进 8 号黑八且无犯规！黑八已重置回置球点，${name} 继续击球（开放球台）。`,
       breakFoul: (reason, opp) =>
@@ -814,9 +820,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         skillName: 'Bomb Missile',
         summary: 'Transform the cue ball into a Bomb-Devil Missile that incinerates its first hit with a massive blast, plus passive table bombs.',
         bullets: [
-          'Active [Bomb Missile]: cue ball turns into a missile — incinerates the first ball hit (counts as potted) and triggers a massive radial shockwave',
+          'Active [Bomb Missile]: cue ball turns into a missile — incinerates its first hit (cannot burn the 8-ball; missile burn alone does not grant a streak) and triggers a massive shockwave',
           'Passive [Table Bomb]: scoring legally spawns 1 bomb at a random clear spot on the table (max 3 active per Reze), destroyed on contact',
-          'Bomb effects: Cue ball gets +20% speed (same direction); Own ball is incinerated to score; Opponent ball triggers a small shockwave',
+          'Bomb effects: Cue ball gets +20% speed (same direction); Own ball (incl. 8-ball after clearing) burns to score & keeps streak; Opponent ball triggers a small shockwave',
           `Ready at start · ${GAME_CONFIG.skills.reze.cooldownShots}-shot active cooldown (free to toggle with Q before shooting)`,
         ],
         stats: [
@@ -1038,6 +1044,10 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusCooldownRefreshed: 'Split Refreshed! Triple Split cooldown reset to 0!',
       esdeathFired: 'Esdeath unleashed [Frost Domain]! Pocket sealed & ice path freezing across the felt!',
       rezeFired: 'Reze launched [Bomb Missile]! First ball hit will be incinerated in a massive explosion!',
+      rezeBurnNoStreak: (name, opp) =>
+        `${name} scored via [Bomb Missile] incineration (missile burn does not grant a streak). Turn passes to ${opp}.`,
+      snookerRezeBurnNoStreak: (name, pts, opp) =>
+        `${name} scored +${pts} via [Bomb Missile] incineration (missile burn does not grant a streak). Turn passes to ${opp}.`,
       breakEightRespot: (name) =>
         `${name} pocketed the 8-ball cleanly on the break! 8-ball respotted on Foot Spot — ${name} continues (Open Table).`,
       breakFoul: (reason, opp) =>

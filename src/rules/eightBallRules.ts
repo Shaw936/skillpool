@@ -188,10 +188,14 @@ export function evaluateShot(
   nextPlayers[shooterId].shotsTaken += 1;
 
   const pocketedIds = telemetry.pocketedBallIds;
+  // Only Reze's active Bomb Missile burn does not trigger a streak; passive Table Bomb burns DO streak!
+  const missileBurnedId = telemetry.rezeMissileBurnedBallId ?? null;
   const scratched = pocketedIds.includes(0);
   const eightPocketed = pocketedIds.includes(8);
   const pocketedSolids = pocketedIds.filter((id) => id >= 1 && id <= 7);
   const pocketedStripes = pocketedIds.filter((id) => id >= 9 && id <= 15);
+  const normalPocketedSolids = pocketedSolids.filter((id) => id !== missileBurnedId);
+  const normalPocketedStripes = pocketedStripes.filter((id) => id !== missileBurnedId);
   const pocketedObjects = pocketedIds.filter((id) => id > 0);
 
   // Determine whether shooter had already cleared all 7 of their group BEFORE this shot
@@ -300,8 +304,34 @@ export function evaluateShot(
     }
 
     const breakObjectCount = pocketedSolids.length + pocketedStripes.length;
+    const normalBreakCount = normalPocketedSolids.length + normalPocketedStripes.length;
     if (breakObjectCount > 0) {
-      nextPlayers[shooterId].streakCount += breakObjectCount;
+      if (normalBreakCount === 0) {
+        // Scored only via Reze missile/bomb burn: no streak / extra turn
+        nextPlayers[shooterId].streakCount = 0;
+        nextPlayers[opponentId].streakCount = 0;
+        return {
+          nextState: {
+            ...state,
+            phase: 'aiming',
+            currentPlayer: opponentId,
+            isBreakShot: false,
+            tableState: 'open',
+            players: nextPlayers,
+            turnNumber: state.turnNumber + 1,
+            lastFoul: null,
+            bannerText: b.rezeBurnNoStreak(shooter.name, opponent.name),
+            bannerTone: 'warning',
+            eventToast: null,
+          },
+          shouldRespotEightBall: false,
+          turnSwitched: true,
+          legallyPocketedOwnCount: breakObjectCount,
+          isFoul: false,
+          dominantStreakTriggered: false,
+        };
+      }
+      nextPlayers[shooterId].streakCount += normalBreakCount;
       return {
         nextState: {
           ...state,
@@ -471,9 +501,37 @@ export function evaluateShot(
       nextPlayers[opponentId].group = oppGroup;
 
       const ownCount = lockedGroup === 'solid' ? pocketedSolids.length : pocketedStripes.length;
-      nextPlayers[shooterId].streakCount += ownCount;
+      const normalOwnCount =
+        lockedGroup === 'solid' ? normalPocketedSolids.length : normalPocketedStripes.length;
       const remAfter = getRemainingBallsForGroup(balls, lockedGroup).length;
       const lockedLabel = formatGroupName(lockedGroup, locale);
+
+      if (normalOwnCount === 0) {
+        // Group locked solely via Reze missile/bomb incineration -> no streak / extra turn
+        nextPlayers[shooterId].streakCount = 0;
+        nextPlayers[opponentId].streakCount = 0;
+        return {
+          nextState: {
+            ...state,
+            phase: 'aiming',
+            currentPlayer: opponentId,
+            tableState: 'assigned',
+            players: nextPlayers,
+            turnNumber: state.turnNumber + 1,
+            lastFoul: null,
+            bannerText: b.rezeBurnNoStreak(shooter.name, opponent.name),
+            bannerTone: 'warning',
+            eventToast: null,
+          },
+          shouldRespotEightBall: false,
+          turnSwitched: true,
+          legallyPocketedOwnCount: ownCount,
+          isFoul: false,
+          dominantStreakTriggered: false,
+        };
+      }
+
+      nextPlayers[shooterId].streakCount += normalOwnCount;
 
       return {
         nextState: {
@@ -522,7 +580,38 @@ export function evaluateShot(
 
   // --- 6. Assigned Table Legal Shot (8-ball NOT pocketed) ---
   if (ownPocketedThisShot > 0) {
-    nextPlayers[shooterId].streakCount += ownPocketedThisShot;
+    const normalOwnPocketedThisShot =
+      shooter.group === 'solid'
+        ? normalPocketedSolids.length
+        : shooter.group === 'stripe'
+          ? normalPocketedStripes.length
+          : 0;
+
+    if (normalOwnPocketedThisShot === 0) {
+      // Scored solely via Reze missile/bomb burn: ball removed & counts as score, but no streak / extra turn
+      nextPlayers[shooterId].streakCount = 0;
+      nextPlayers[opponentId].streakCount = 0;
+      return {
+        nextState: {
+          ...state,
+          phase: 'aiming',
+          currentPlayer: opponentId,
+          players: nextPlayers,
+          turnNumber: state.turnNumber + 1,
+          lastFoul: null,
+          bannerText: b.rezeBurnNoStreak(shooter.name, opponent.name),
+          bannerTone: 'warning',
+          eventToast: null,
+        },
+        shouldRespotEightBall: false,
+        turnSwitched: true,
+        legallyPocketedOwnCount: ownPocketedThisShot,
+        isFoul: false,
+        dominantStreakTriggered: false,
+      };
+    }
+
+    nextPlayers[shooterId].streakCount += normalOwnPocketedThisShot;
     const justCleared = remainingOwnAfter === 0;
     return {
       nextState: {

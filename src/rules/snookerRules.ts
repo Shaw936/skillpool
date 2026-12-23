@@ -252,10 +252,14 @@ export function evaluateSnookerShot(
 
   const pocketedIds = telemetry.pocketedBallIds;
   const burnedIds = telemetry.rezeBurnedBallIds ?? [];
+  // Only Reze's active Bomb Missile burn does not trigger a streak; passive Table Bomb burns DO streak!
+  const missileBurnedId = telemetry.rezeMissileBurnedBallId ?? null;
   const wasRezeBlast = Boolean(telemetry.rezeMissileDetonated || burnedIds.length > 0);
   const scratched = pocketedIds.includes(0);
   const pocketedReds = pocketedIds.filter((id) => id >= 1 && id <= 15);
   const pocketedColors = pocketedIds.filter((id) => id >= 21 && id <= 26);
+  const normalPocketedReds = pocketedReds.filter((id) => id !== missileBurnedId);
+  const normalPocketedColors = pocketedColors.filter((id) => id !== missileBurnedId);
   const firstHit =
     telemetry.realCueFirstContactBallId != null
       ? telemetry.realCueFirstContactBallId
@@ -374,8 +378,45 @@ export function evaluateSnookerShot(
     const pts = pocketedReds.length + (wasRezeBlast ? sumColorPts(pocketedColors) : 0);
     const totalCount = pocketedReds.length + (wasRezeBlast ? pocketedColors.length : 0);
     nextScores[shooterId] += pts;
+
+    // Scoring ONLY via Reze's Bomb Missile burn adds points cleanly, but does NOT grant streak/extra turn;
+    // passive Table Bomb burns DO grant streak!
+    const hasStreakScore =
+      normalPocketedReds.length > 0 || (wasRezeBlast && normalPocketedColors.length > 0);
+    if (!hasStreakScore) {
+      nextPlayers[shooterId].streakCount = 0;
+      nextPlayers[opponentId].streakCount = 0;
+      const oppPhase: 'red' | 'endgame' = remainingRedsCount > 0 ? 'red' : 'endgame';
+      return {
+        nextState: {
+          ...state,
+          phase: 'aiming',
+          currentPlayer: opponentId,
+          isBreakShot: false,
+          players: nextPlayers,
+          turnNumber: state.turnNumber + 1,
+          lastFoul: null,
+          snooker: {
+            targetPhase: oppPhase,
+            endgameNextColorId: 21,
+            scores: nextScores,
+            currentBreak: 0,
+          },
+          bannerText: b.snookerRezeBurnNoStreak(shooter.name, pts, opponent.name),
+          bannerTone: 'warning',
+          eventToast: null,
+        },
+        shouldRespotEightBall: false,
+        respotBallIds: [...pocketedColors],
+        turnSwitched: true,
+        legallyPocketedOwnCount: totalCount,
+        isFoul: false,
+        dominantStreakTriggered: false,
+      };
+    }
+
     const nextBreak = snooker.currentBreak + pts;
-    nextPlayers[shooterId].streakCount += totalCount;
+    nextPlayers[shooterId].streakCount += normalPocketedReds.length;
 
     const nextTargetPhase: 'red' | 'color' | 'endgame' =
       pocketedReds.length > 0 ? 'color' : remainingRedsCount > 0 ? 'red' : 'endgame';
@@ -421,10 +462,45 @@ export function evaluateSnookerShot(
     const pts = sumColorPts(pocketedColors) + (wasRezeBlast ? pocketedReds.length : 0);
     const totalCount = pocketedColors.length + (wasRezeBlast ? pocketedReds.length : 0);
     nextScores[shooterId] += pts;
-    const nextBreak = snooker.currentBreak + pts;
-    nextPlayers[shooterId].streakCount += totalCount;
-
     const nextTargetPhase: 'red' | 'endgame' = remainingRedsCount > 0 ? 'red' : 'endgame';
+
+    // Scoring ONLY via Reze's Bomb Missile burn adds points cleanly, but does NOT grant streak/extra turn;
+    // passive Table Bomb burns DO grant streak!
+    const hasColorStreakScore =
+      normalPocketedColors.length > 0 || (wasRezeBlast && normalPocketedReds.length > 0);
+    if (!hasColorStreakScore) {
+      nextPlayers[shooterId].streakCount = 0;
+      nextPlayers[opponentId].streakCount = 0;
+      return {
+        nextState: {
+          ...state,
+          phase: 'aiming',
+          currentPlayer: opponentId,
+          isBreakShot: false,
+          players: nextPlayers,
+          turnNumber: state.turnNumber + 1,
+          lastFoul: null,
+          snooker: {
+            targetPhase: nextTargetPhase,
+            endgameNextColorId: 21,
+            scores: nextScores,
+            currentBreak: 0,
+          },
+          bannerText: b.snookerRezeBurnNoStreak(shooter.name, pts, opponent.name),
+          bannerTone: 'warning',
+          eventToast: null,
+        },
+        shouldRespotEightBall: false,
+        respotBallIds: [...pocketedColors],
+        turnSwitched: true,
+        legallyPocketedOwnCount: totalCount,
+        isFoul: false,
+        dominantStreakTriggered: false,
+      };
+    }
+
+    const nextBreak = snooker.currentBreak + pts;
+    nextPlayers[shooterId].streakCount += normalPocketedColors.length;
 
     return {
       nextState: {
@@ -552,6 +628,39 @@ export function evaluateSnookerShot(
     // If black was accidentally blasted early while lower colors remain, respot black so endgame continues cleanly
     const respotEarlyBlack = pocketedColors.includes(26) && remainingColorsAfter.length > 0 ? [26] : [];
     const nextColorId = remainingColorsAfter[0] ?? 26;
+
+    // Scoring ONLY via Reze burn in endgame adds points but does NOT grant streak/extra turn
+    if (normalPocketedColors.length === 0) {
+      nextPlayers[shooterId].streakCount = 0;
+      nextPlayers[opponentId].streakCount = 0;
+      return {
+        nextState: {
+          ...state,
+          phase: 'aiming',
+          currentPlayer: opponentId,
+          isBreakShot: false,
+          players: nextPlayers,
+          turnNumber: state.turnNumber + 1,
+          lastFoul: null,
+          snooker: {
+            targetPhase: 'endgame',
+            endgameNextColorId: nextColorId,
+            scores: nextScores,
+            currentBreak: 0,
+          },
+          bannerText: b.snookerRezeBurnNoStreak(shooter.name, pts, opponent.name),
+          bannerTone: 'warning',
+          eventToast: null,
+        },
+        shouldRespotEightBall: false,
+        respotBallIds: respotEarlyBlack,
+        turnSwitched: true,
+        legallyPocketedOwnCount: pocketedColors.length,
+        isFoul: false,
+        dominantStreakTriggered: false,
+      };
+    }
+
     return {
       nextState: {
         ...state,

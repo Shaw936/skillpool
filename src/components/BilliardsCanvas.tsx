@@ -1547,6 +1547,7 @@ export function BilliardsCanvas({
                 const ownerGroup = matchRef.current.players[owner].group;
                 if (ownerGroup !== null) {
                   if (ball.group === ownerGroup) return true;
+                  // Passive Table Bombs CAN incinerate the 8-ball once Reze has cleared her group!
                   if (ball.group === 'eight') {
                     return (
                       matchRef.current.currentPlayer === owner &&
@@ -1677,21 +1678,23 @@ export function BilliardsCanvas({
         soundEngine.playSkillToggle('yun', true);
       }
 
-      // Reze Bomb Missile Detonation VFX: burning-to-ash ball animation + massive explosion rings + sparks + heavy shake
+      // Reze Bomb Missile Detonation VFX: burning-to-ash ball animation (if incinerated) + massive explosion rings + sparks + heavy shake
       if (rezeMissileDetonationThisFrame) {
         const pt = rezeMissileDetonationThisFrame.point;
-        const burnedBall = ballsRef.current.find(
-          (b) => b.id === rezeMissileDetonationThisFrame!.incineratedBallId
-        );
-        const burnDur = GAME_CONFIG.skills.reze.incinerationAnimDuration;
-        incinerationsRef.current.push({
-          ballId: rezeMissileDetonationThisFrame.incineratedBallId,
-          group: burnedBall?.group ?? 'solid',
-          x: pt.x,
-          y: pt.y,
-          life: burnDur,
-          maxLife: burnDur,
-        });
+        if (rezeMissileDetonationThisFrame.incineratedBallId !== null) {
+          const burnedBall = ballsRef.current.find(
+            (b) => b.id === rezeMissileDetonationThisFrame!.incineratedBallId
+          );
+          const burnDur = GAME_CONFIG.skills.reze.incinerationAnimDuration;
+          incinerationsRef.current.push({
+            ballId: rezeMissileDetonationThisFrame.incineratedBallId,
+            group: burnedBall?.group ?? 'solid',
+            x: pt.x,
+            y: pt.y,
+            life: burnDur,
+            maxLife: burnDur,
+          });
+        }
         impactRingsRef.current.push(
           {
             x: pt.x,

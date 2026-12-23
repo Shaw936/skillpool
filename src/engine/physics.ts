@@ -39,6 +39,7 @@ export function createEmptyShotTelemetry(): ShotTelemetry {
     cushionCollisions: [],
     maxImpactSpeed: 0,
     rezeBurnedBallIds: [],
+    rezeMissileBurnedBallId: null,
     rezeMissileDetonated: false,
   };
 }
@@ -1158,27 +1159,34 @@ export function stepPhysics(
               const hitBall = col.ballAId === 0 ? b : a;
               rezeCtx.missileArmed = false;
               const blastCenter = { x: hitBall.x, y: hitBall.y };
+              // In 8-Ball mode, the Bomb Missile cannot incinerate the 8-ball (still detonates shockwave)
+              const canIncinerate = hitBall.group !== 'eight';
 
-              // Incinerate the first struck object ball immediately
-              hitBall.pocketed = true;
-              hitBall.sinkProgress = 1;
-              hitBall.sinkPocketPos = undefined;
-              hitBall.vx = 0;
-              hitBall.vy = 0;
-              hitBall.curveAccel = 0;
-              if (!newlyPocketedIds.includes(hitBall.id)) {
-                newlyPocketedIds.push(hitBall.id);
+              if (canIncinerate) {
+                // Incinerate the first struck object ball immediately
+                hitBall.pocketed = true;
+                hitBall.sinkProgress = 1;
+                hitBall.sinkPocketPos = undefined;
+                hitBall.vx = 0;
+                hitBall.vy = 0;
+                hitBall.curveAccel = 0;
+                if (!newlyPocketedIds.includes(hitBall.id)) {
+                  newlyPocketedIds.push(hitBall.id);
+                }
+                if (telemetry) {
+                  if (!telemetry.pocketedBallIds.includes(hitBall.id)) {
+                    telemetry.pocketedBallIds.push(hitBall.id);
+                  }
+                  telemetry.rezeBurnedBallIds = telemetry.rezeBurnedBallIds ?? [];
+                  if (!telemetry.rezeBurnedBallIds.includes(hitBall.id)) {
+                    telemetry.rezeBurnedBallIds.push(hitBall.id);
+                  }
+                  telemetry.rezeMissileBurnedBallId = hitBall.id;
+                  telemetry.cushionHitAfterContact = true;
+                }
               }
               if (telemetry) {
-                if (!telemetry.pocketedBallIds.includes(hitBall.id)) {
-                  telemetry.pocketedBallIds.push(hitBall.id);
-                }
-                telemetry.rezeBurnedBallIds = telemetry.rezeBurnedBallIds ?? [];
-                if (!telemetry.rezeBurnedBallIds.includes(hitBall.id)) {
-                  telemetry.rezeBurnedBallIds.push(hitBall.id);
-                }
                 telemetry.rezeMissileDetonated = true;
-                telemetry.cushionHitAfterContact = true;
               }
 
               // Massive deterministic radial shockwave blasting all nearby balls outward
@@ -1206,7 +1214,7 @@ export function stepPhysics(
 
               rezeMissileDetonation = {
                 point: blastCenter,
-                incineratedBallId: hitBall.id,
+                incineratedBallId: canIncinerate ? hitBall.id : null,
               };
             }
           }
