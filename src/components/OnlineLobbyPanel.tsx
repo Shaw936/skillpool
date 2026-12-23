@@ -12,11 +12,13 @@ import {
   LogOut,
   Play,
   PlusCircle,
+  Snowflake,
   Users,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import { createStandardRack } from '../engine/rack';
+import { createSnookerRack } from '../rules/snookerRules';
 import { TRANSLATIONS, type Locale } from '../i18n/translations';
 import {
   buildInviteUrl,
@@ -25,12 +27,14 @@ import {
 } from '../network/realtimeRoom';
 import { isSupabaseConfigured } from '../network/supabaseClient';
 import type { RoomSnapshot, SerializedBallState } from '../network/types';
-import type { CharacterId, PlayerId } from '../types/game';
+import { formatCharacterName } from '../skills/skillManager';
+import type { CharacterId, PlayerId, RuleMode } from '../types/game';
 
 export interface OnlineMatchStartConfig {
   roomCode: string;
   myPlayerId: PlayerId;
   isHost: boolean;
+  ruleMode: RuleMode;
   characters: Record<PlayerId, CharacterId>;
   names: Record<PlayerId, string>;
   initialBalls: SerializedBallState[];
@@ -38,6 +42,7 @@ export interface OnlineMatchStartConfig {
 
 interface OnlineLobbyPanelProps {
   locale: Locale;
+  ruleMode: RuleMode;
   initialRoomCode: string | null;
   defaultNickname: string;
   onSwitchToLocal: () => void;
@@ -46,6 +51,7 @@ interface OnlineLobbyPanelProps {
 
 export function OnlineLobbyPanel({
   locale,
+  ruleMode,
   initialRoomCode,
   defaultNickname,
   onSwitchToLocal,
@@ -70,9 +76,10 @@ export function OnlineLobbyPanel({
     const unsubStart = realtimeRoom.onBroadcast('match_start', (payload) => {
       const snap = realtimeRoom.getSnapshot();
       if (!snap.roomCode || !snap.myPlayerId) return;
+      const mode: RuleMode = payload.ruleMode ?? 'eight_ball';
       const balls =
         payload.initialBalls ??
-        createStandardRack().map((b) => ({
+        (mode === 'snooker' ? createSnookerRack() : createStandardRack()).map((b) => ({
           id: b.id,
           x: b.x,
           y: b.y,
@@ -82,6 +89,7 @@ export function OnlineLobbyPanel({
         roomCode: snap.roomCode,
         myPlayerId: snap.myPlayerId,
         isHost: snap.isHost,
+        ruleMode: mode,
         characters: payload.characters,
         names: payload.names,
         initialBalls: balls,
@@ -124,6 +132,7 @@ export function OnlineLobbyPanel({
       await realtimeRoom.createRoom({
         name: nickname.trim() || defaultNickname,
         character: 'lawrence',
+        ruleMode,
       });
     } finally {
       inFlightClickRef.current = false;
@@ -154,6 +163,11 @@ export function OnlineLobbyPanel({
     await realtimeRoom.updateMyProfile({ character: charId });
   };
 
+  const handleChangeRoomRuleMode = async (nextRule: RuleMode) => {
+    if (!snapshot.isHost) return;
+    await realtimeRoom.updateMyProfile({ ruleMode: nextRule });
+  };
+
   const handleToggleReady = async () => {
     if (!snapshot.myPlayerId) return;
     const me = snapshot.peers[snapshot.myPlayerId];
@@ -168,7 +182,10 @@ export function OnlineLobbyPanel({
       return;
     }
 
-    const initialBalls: SerializedBallState[] = createStandardRack().map((b) => ({
+    const roomRuleMode: RuleMode = p1.ruleMode ?? 'eight_ball';
+    const initialBalls: SerializedBallState[] = (
+      roomRuleMode === 'snooker' ? createSnookerRack() : createStandardRack()
+    ).map((b) => ({
       id: b.id,
       x: b.x,
       y: b.y,
@@ -177,6 +194,7 @@ export function OnlineLobbyPanel({
 
     const payload = {
       startedBy: snapshot.myPlayerId,
+      ruleMode: roomRuleMode,
       characters: { 1: p1.character, 2: p2.character } as Record<PlayerId, CharacterId>,
       names: { 1: p1.name, 2: p2.name } as Record<PlayerId, string>,
       initialBalls,
@@ -188,6 +206,7 @@ export function OnlineLobbyPanel({
       roomCode: snapshot.roomCode,
       myPlayerId: snapshot.myPlayerId,
       isHost: snapshot.isHost,
+      ruleMode: roomRuleMode,
       characters: payload.characters,
       names: payload.names,
       initialBalls,
@@ -240,36 +259,49 @@ export function OnlineLobbyPanel({
       id: CharacterId;
       name: string;
       skillName: string;
+      shortTag: string;
       roleTag: string;
       bullets: string[];
     }> = [
       {
         id: 'lawrence',
-        name: 'Lawrence',
+        name: formatCharacterName('lawrence', locale),
         skillName: ts.lawrence.skillName,
+        shortTag: ts.lawrence.shortTag,
         roleTag: ts.lawrence.roleTag,
         bullets: ts.lawrence.bullets,
       },
       {
         id: 'jebson',
-        name: 'Jebson',
+        name: formatCharacterName('jebson', locale),
         skillName: ts.jebson.skillName,
+        shortTag: ts.jebson.shortTag,
         roleTag: ts.jebson.roleTag,
         bullets: ts.jebson.bullets,
       },
       {
         id: 'yun',
-        name: 'Yun',
+        name: formatCharacterName('yun', locale),
         skillName: ts.yun.skillName,
+        shortTag: ts.yun.shortTag,
         roleTag: ts.yun.roleTag,
         bullets: ts.yun.bullets,
       },
       {
         id: 'rudeus',
-        name: 'Rudeus',
+        name: formatCharacterName('rudeus', locale),
         skillName: ts.rudeus.skillName,
+        shortTag: ts.rudeus.shortTag,
         roleTag: ts.rudeus.roleTag,
         bullets: ts.rudeus.bullets,
+      },
+      {
+        id: 'esdeath',
+        name: formatCharacterName('esdeath', locale),
+        skillName: ts.esdeath.skillName,
+        shortTag: ts.esdeath.shortTag,
+        roleTag: ts.esdeath.roleTag,
+        bullets: ts.esdeath.bullets,
       },
     ];
 
@@ -290,6 +322,43 @@ export function OnlineLobbyPanel({
                 {snapshot.roomCode}
               </span>
             </div>
+
+            {/* Online Room Rule Mode Switcher (Host toggles, Guest sees live synced mode) */}
+            {(() => {
+              const roomRule: RuleMode = p1?.ruleMode ?? 'eight_ball';
+              return (
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-slate-950/90 border border-white/10">
+                  <button
+                    type="button"
+                    disabled={!snapshot.isHost}
+                    onClick={() => void handleChangeRoomRuleMode('eight_ball')}
+                    className={`px-3 py-1 rounded-full text-[11px] font-bold transition ${
+                      roomRule === 'eight_ball'
+                        ? 'bg-amber-400 text-slate-950 shadow'
+                        : snapshot.isHost
+                          ? 'text-slate-300 hover:text-white cursor-pointer'
+                          : 'text-slate-500 cursor-default'
+                    }`}
+                  >
+                    {ts.ruleEightBall}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!snapshot.isHost}
+                    onClick={() => void handleChangeRoomRuleMode('snooker')}
+                    className={`px-3 py-1 rounded-full text-[11px] font-bold transition ${
+                      roomRule === 'snooker'
+                        ? 'bg-rose-500 text-white shadow'
+                        : snapshot.isHost
+                          ? 'text-slate-300 hover:text-white cursor-pointer'
+                          : 'text-slate-500 cursor-default'
+                    }`}
+                  >
+                    {ts.ruleSnooker}
+                  </button>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -421,117 +490,175 @@ export function OnlineLobbyPanel({
                       {to.waitingOpponentHint}
                     </p>
                   </div>
-                ) : (
-                  <div className="flex flex-col gap-3">
-                    {profiles.map((char) => {
-                      const isPicked = peer.character === char.id;
-                      const theme =
-                        char.id === 'lawrence'
-                          ? {
-                              picked: 'bg-orange-950/45 border-orange-400 shadow-[0_0_20px_rgba(249,115,22,0.2)]',
-                              iconBox: 'bg-orange-500/20 border-orange-400/50 text-orange-300',
-                              tag: 'bg-orange-500/20 text-orange-200 border-orange-400/35',
-                              check: 'bg-orange-500 border-orange-300 text-slate-950',
-                              dot: 'bg-orange-400',
-                            }
-                          : char.id === 'yun'
-                            ? {
-                                picked: 'bg-violet-950/45 border-violet-400 shadow-[0_0_20px_rgba(167,139,250,0.22)]',
-                                iconBox: 'bg-violet-500/20 border-violet-400/50 text-violet-300',
-                                tag: 'bg-violet-500/20 text-violet-200 border-violet-400/35',
-                                check: 'bg-violet-400 border-violet-200 text-slate-950',
-                                dot: 'bg-violet-400',
-                              }
-                            : char.id === 'rudeus'
-                              ? {
-                                  picked: 'bg-teal-950/45 border-teal-400 shadow-[0_0_20px_rgba(45,212,191,0.22)]',
-                                  iconBox: 'bg-teal-500/20 border-teal-400/50 text-teal-300',
-                                  tag: 'bg-teal-500/20 text-teal-200 border-teal-400/35',
-                                  check: 'bg-teal-400 border-teal-200 text-slate-950',
-                                  dot: 'bg-teal-400',
-                                }
-                              : {
-                                picked: 'bg-sky-950/45 border-sky-400 shadow-[0_0_20px_rgba(56,189,248,0.2)]',
-                                iconBox: 'bg-sky-500/20 border-sky-400/50 text-sky-300',
-                                tag: 'bg-sky-500/20 text-sky-200 border-sky-400/35',
-                                check: 'bg-sky-400 border-sky-200 text-slate-950',
-                                dot: 'bg-sky-400',
-                              };
+                ) : (() => {
+                  const getTheme = (id: CharacterId) => {
+                    switch (id) {
+                      case 'lawrence':
+                        return {
+                          picked: 'border-orange-400 shadow-[0_0_22px_rgba(249,115,22,0.4)]',
+                          flowBg: 'linear-gradient(125deg, rgba(124,45,18,0.88), rgba(234,88,12,0.52), rgba(220,38,38,0.45), rgba(154,52,18,0.88))',
+                          shimmer: 'linear-gradient(90deg, transparent, rgba(254,215,170,0.45), transparent)',
+                          card: 'bg-orange-950/35 border-orange-400/50',
+                          iconBox: 'bg-orange-500/20 border-orange-400/50 text-orange-300',
+                          tag: 'bg-orange-500/20 text-orange-200 border-orange-400/35',
+                          check: 'bg-orange-500 border-orange-300 text-slate-950',
+                          dot: 'bg-orange-400',
+                        };
+                      case 'yun':
+                        return {
+                          picked: 'border-violet-400 shadow-[0_0_22px_rgba(167,139,250,0.4)]',
+                          flowBg: 'linear-gradient(125deg, rgba(59,7,100,0.88), rgba(124,58,237,0.52), rgba(192,132,252,0.38), rgba(76,29,149,0.88))',
+                          shimmer: 'linear-gradient(90deg, transparent, rgba(233,213,255,0.48), transparent)',
+                          card: 'bg-violet-950/35 border-violet-400/50',
+                          iconBox: 'bg-violet-500/20 border-violet-400/50 text-violet-300',
+                          tag: 'bg-violet-500/20 text-violet-200 border-violet-400/35',
+                          check: 'bg-violet-400 border-violet-200 text-slate-950',
+                          dot: 'bg-violet-400',
+                        };
+                      case 'rudeus':
+                        return {
+                          picked: 'border-teal-400 shadow-[0_0_22px_rgba(45,212,191,0.4)]',
+                          flowBg: 'linear-gradient(125deg, rgba(19,78,74,0.88), rgba(13,148,136,0.54), rgba(45,212,191,0.38), rgba(17,94,89,0.88))',
+                          shimmer: 'linear-gradient(90deg, transparent, rgba(204,251,241,0.48), transparent)',
+                          card: 'bg-teal-950/35 border-teal-400/50',
+                          iconBox: 'bg-teal-500/20 border-teal-400/50 text-teal-300',
+                          tag: 'bg-teal-500/20 text-teal-200 border-teal-400/35',
+                          check: 'bg-teal-400 border-teal-200 text-slate-950',
+                          dot: 'bg-teal-400',
+                        };
+                      case 'esdeath':
+                        return {
+                          picked: 'border-[#38bdf8] shadow-[0_0_24px_rgba(56,189,248,0.46)]',
+                          flowBg: 'linear-gradient(125deg, rgba(8,47,73,0.9), rgba(2,132,199,0.56), rgba(186,230,253,0.4), rgba(12,74,110,0.9))',
+                          shimmer: 'linear-gradient(90deg, transparent, rgba(224,242,254,0.6), transparent)',
+                          card: 'bg-[#0c4a6e]/45 border-[#38bdf8]/55',
+                          iconBox: 'bg-[#38bdf8]/20 border-[#e0f2fe]/60 text-[#e0f2fe]',
+                          tag: 'bg-[#38bdf8]/20 text-[#e0f2fe] border-[#38bdf8]/45',
+                          check: 'bg-[#38bdf8] border-[#e0f2fe] text-slate-950',
+                          dot: 'bg-[#7dd3fc]',
+                        };
+                      default:
+                        return {
+                          picked: 'border-sky-400 shadow-[0_0_22px_rgba(56,189,248,0.38)]',
+                          flowBg: 'linear-gradient(125deg, rgba(12,74,110,0.88), rgba(2,132,199,0.52), rgba(56,189,248,0.38), rgba(7,89,133,0.88))',
+                          shimmer: 'linear-gradient(90deg, transparent, rgba(186,230,253,0.45), transparent)',
+                          card: 'bg-sky-950/35 border-sky-400/50',
+                          iconBox: 'bg-sky-500/20 border-sky-400/50 text-sky-300',
+                          tag: 'bg-sky-500/20 text-sky-200 border-sky-400/35',
+                          check: 'bg-sky-400 border-sky-200 text-slate-950',
+                          dot: 'bg-sky-400',
+                        };
+                    }
+                  };
+                  const renderIcon = (id: CharacterId, cls = 'w-5 h-5') =>
+                    id === 'lawrence' ? (
+                      <Flame className={cls} />
+                    ) : id === 'yun' ? (
+                      <Ghost className={cls} />
+                    ) : id === 'rudeus' ? (
+                      <Layers className={cls} />
+                    ) : id === 'esdeath' ? (
+                      <Snowflake className={cls} />
+                    ) : (
+                      <Eye className={cls} />
+                    );
+                  const activeChar =
+                    profiles.find((p) => p.id === peer.character) ?? profiles[0];
+                  const activeTheme = getTheme(activeChar.id);
 
-                      return (
-                        <button
-                          key={char.id}
-                          type="button"
-                          disabled={!isMe || peer.ready}
-                          onClick={() => handleSelectMyCharacter(char.id)}
-                          className={`text-left rounded-2xl p-3.5 border transition-all duration-200 ${
-                            isMe && !peer.ready
-                              ? 'cursor-pointer'
-                              : 'cursor-default'
-                          } ${
-                            isPicked
-                              ? theme.picked
-                              : 'bg-slate-950/55 border-white/10 opacity-65 hover:opacity-90'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2.5">
-                              <div
-                                className={`w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 ${theme.iconBox}`}
-                              >
-                                {char.id === 'lawrence' ? (
-                                  <Flame className="w-5 h-5" />
-                                ) : char.id === 'yun' ? (
-                                  <Ghost className="w-5 h-5" />
-                                ) : char.id === 'rudeus' ? (
-                                  <Layers className="w-5 h-5" />
-                                ) : (
-                                  <Eye className="w-5 h-5" />
-                                )}
-                              </div>
-                              <div>
-                                <div className="flex items-center gap-2">
-                                  <span className="text-sm font-black text-white">
-                                    {char.name}
-                                  </span>
-                                  <span
-                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${theme.tag}`}
-                                  >
-                                    {char.skillName}
-                                  </span>
-                                </div>
-                                <p className="text-[11px] text-slate-400">
-                                  {char.roleTag}
-                                </p>
-                              </div>
-                            </div>
-
-                            <span
-                              className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 ${
+                  return (
+                    <div className="flex flex-col gap-3">
+                      {/* 5-Character Compact Strip (all 5 visible at once) */}
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {profiles.map((char) => {
+                          const isPicked = peer.character === char.id;
+                          const theme = getTheme(char.id);
+                          return (
+                            <button
+                              key={char.id}
+                              type="button"
+                              disabled={!isMe || peer.ready}
+                              onClick={() => handleSelectMyCharacter(char.id)}
+                              style={isPicked ? { backgroundImage: theme.flowBg } : undefined}
+                              className={`relative overflow-hidden flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-2xl border transition-all duration-150 min-h-[70px] ${
+                                isMe && !peer.ready ? 'cursor-pointer' : 'cursor-default'
+                              } ${
                                 isPicked
-                                  ? theme.check
-                                  : 'bg-slate-900 border-white/15 text-transparent'
+                                  ? `${theme.picked} animate-char-flow`
+                                  : 'bg-slate-950/60 border-white/10 opacity-65 hover:opacity-95'
                               }`}
                             >
-                              <Check className="w-3 h-3 stroke-[3]" />
-                            </span>
-                          </div>
-
-                          <ul className="mt-2 space-y-1 text-[11px] text-slate-300/90">
-                            {char.bullets.map((line, i) => (
-                              <li key={i} className="flex items-start gap-1.5">
+                              {isPicked && (
                                 <span
-                                  className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${theme.dot}`}
+                                  aria-hidden="true"
+                                  style={{ backgroundImage: theme.shimmer }}
+                                  className="pointer-events-none absolute inset-y-0 left-0 w-1/2 animate-char-shimmer"
                                 />
-                                <span>{line}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                              )}
+                              {isPicked && (
+                                <span
+                                  className={`relative z-10 absolute top-1 right-1 w-3.5 h-3.5 rounded-full flex items-center justify-center border ${theme.check}`}
+                                >
+                                  <Check className="w-2.5 h-2.5 stroke-[3.5]" />
+                                </span>
+                              )}
+                              <div
+                                className={`relative z-10 w-8 h-8 rounded-xl flex items-center justify-center border ${theme.iconBox}`}
+                              >
+                                {renderIcon(char.id, 'w-4 h-4')}
+                              </div>
+                              <span className="relative z-10 text-[10px] font-black text-white truncate w-full text-center">
+                                {char.name}
+                              </span>
+                              <span className="relative z-10 text-[8.5px] font-semibold text-slate-200/90 truncate w-full text-center leading-tight">
+                                {char.shortTag}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Focused Selected Character Card */}
+                      <div
+                        className={`rounded-2xl p-3.5 border transition-colors ${activeTheme.card}`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <div
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 ${activeTheme.iconBox}`}
+                          >
+                            {renderIcon(activeChar.id, 'w-5 h-5')}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-black text-white">
+                                {activeChar.name}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${activeTheme.tag}`}
+                              >
+                                {activeChar.skillName}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-300/80">
+                              {activeChar.roleTag}
+                            </p>
+                          </div>
+                        </div>
+
+                        <ul className="mt-2.5 space-y-1 text-[11px] text-slate-300">
+                          {activeChar.bullets.map((line, i) => (
+                            <li key={i} className="flex items-start gap-1.5">
+                              <span
+                                className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${activeTheme.dot}`}
+                              />
+                              <span>{line}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  );
+                })()}
               </section>
             );
           })}

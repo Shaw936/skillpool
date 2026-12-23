@@ -1,5 +1,5 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
-import type { CharacterId, PlayerId } from '../types/game';
+import type { CharacterId, PlayerId, RuleMode } from '../types/game';
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient';
 import type {
   RealtimeBroadcastMap,
@@ -144,6 +144,7 @@ export class RealtimeRoomService {
   public async createRoom(profile: {
     name: string;
     character: CharacterId;
+    ruleMode?: RuleMode;
   }): Promise<{ ok: boolean; roomCode?: string; error?: RoomErrorCode }> {
     const code = generateRoomCode(6);
     return this.connectToRoom(code, 'create', profile);
@@ -155,7 +156,7 @@ export class RealtimeRoomService {
    */
   public async joinRoom(
     rawCode: string,
-    profile: { name: string; character: CharacterId }
+    profile: { name: string; character: CharacterId; ruleMode?: RuleMode }
   ): Promise<{ ok: boolean; roomCode?: string; error?: RoomErrorCode }> {
     const code = normalizeRoomCode(rawCode);
     if (code.length < 4) {
@@ -188,7 +189,7 @@ export class RealtimeRoomService {
   private async connectToRoom(
     roomCode: string,
     mode: 'create' | 'join',
-    profile: { name: string; character: CharacterId }
+    profile: { name: string; character: CharacterId; ruleMode?: RuleMode }
   ): Promise<{ ok: boolean; roomCode?: string; error?: RoomErrorCode }> {
     // Re-entrancy guard: never interrupt an in-flight WebSocket handshake
     if (this.isConnecting) {
@@ -379,6 +380,7 @@ export class RealtimeRoomService {
         character: profile.character,
         ready: false,
         joinedAt: Date.now(),
+        ruleMode: profile.ruleMode ?? 'eight_ball',
       };
 
       const trackStatus = await activeChannel.track(this.myProfile);
@@ -485,7 +487,7 @@ export class RealtimeRoomService {
    * Updates the local player's name, character, or ready status and syncs via Presence.
    */
   public async updateMyProfile(
-    patch: Partial<Pick<RoomPeerState, 'name' | 'character' | 'ready'>>
+    patch: Partial<Pick<RoomPeerState, 'name' | 'character' | 'ready' | 'ruleMode'>>
   ): Promise<void> {
     if (!this.channel || !this.myProfile) return;
     this.myProfile = {

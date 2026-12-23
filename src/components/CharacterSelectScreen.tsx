@@ -9,6 +9,7 @@ import {
   Play,
   Settings,
   Shield,
+  Snowflake,
   Sparkles,
   Wifi,
   Zap,
@@ -16,7 +17,7 @@ import {
 import { DEFAULT_PLAYER_NAMES, TRANSLATIONS, type Locale } from '../i18n/translations';
 import type { GameMode } from '../network/types';
 import { formatCharacterName } from '../skills/skillManager';
-import type { CharacterId, PlayerId } from '../types/game';
+import type { CharacterId, PlayerId, RuleMode } from '../types/game';
 import {
   OnlineLobbyPanel,
   type OnlineMatchStartConfig,
@@ -25,8 +26,10 @@ import {
 interface CharacterSelectScreenProps {
   locale: Locale;
   mode: GameMode;
+  ruleMode: RuleMode;
   initialRoomCode: string | null;
   onChangeMode: (next: GameMode) => void;
+  onChangeRuleMode: (next: RuleMode) => void;
   onChangeLocale: (next: Locale) => void;
   onOpenSettings: () => void;
   characters: Record<PlayerId, CharacterId>;
@@ -40,8 +43,10 @@ interface CharacterSelectScreenProps {
 export function CharacterSelectScreen({
   locale,
   mode,
+  ruleMode,
   initialRoomCode,
   onChangeMode,
+  onChangeRuleMode,
   onChangeLocale,
   onOpenSettings,
   characters,
@@ -59,56 +64,176 @@ export function CharacterSelectScreen({
     id: CharacterId;
     name: string;
     roleTag: string;
+    shortTag: string;
     skillName: string;
     summary: string;
     bullets: string[];
     stats: Array<{ label: string; value: number }>;
   }> = [
-    { id: 'lawrence', name: 'Lawrence', ...t.lawrence },
-    { id: 'jebson', name: 'Jebson', ...t.jebson },
-    { id: 'yun', name: 'Yun', ...t.yun },
-    { id: 'rudeus', name: 'Rudeus', ...t.rudeus },
+    { id: 'lawrence', name: formatCharacterName('lawrence', locale), ...t.lawrence },
+    { id: 'jebson', name: formatCharacterName('jebson', locale), ...t.jebson },
+    { id: 'yun', name: formatCharacterName('yun', locale), ...t.yun },
+    { id: 'rudeus', name: formatCharacterName('rudeus', locale), ...t.rudeus },
+    { id: 'esdeath', name: formatCharacterName('esdeath', locale), ...t.esdeath },
   ];
 
+  const getCharTheme = (id: CharacterId) => {
+    switch (id) {
+      case 'lawrence':
+        return {
+          picked: 'border-orange-400 shadow-[0_0_24px_rgba(249,115,22,0.42)]',
+          flowBg: 'linear-gradient(125deg, rgba(124,45,18,0.88), rgba(234,88,12,0.52), rgba(220,38,38,0.45), rgba(154,52,18,0.88))',
+          shimmer: 'linear-gradient(90deg, transparent, rgba(254,215,170,0.45), transparent)',
+          card: 'bg-orange-950/35 border-orange-400/50',
+          iconBox: 'bg-orange-500/20 border-orange-400/50 text-orange-300',
+          tag: 'bg-orange-500/20 text-orange-200 border-orange-400/35',
+          check: 'bg-orange-500 border-orange-300 text-slate-950',
+          dot: 'bg-orange-400',
+          bar: 'bg-orange-400',
+        };
+      case 'yun':
+        return {
+          picked: 'border-violet-400 shadow-[0_0_24px_rgba(167,139,250,0.42)]',
+          flowBg: 'linear-gradient(125deg, rgba(59,7,100,0.88), rgba(124,58,237,0.52), rgba(192,132,252,0.38), rgba(76,29,149,0.88))',
+          shimmer: 'linear-gradient(90deg, transparent, rgba(233,213,255,0.48), transparent)',
+          card: 'bg-violet-950/35 border-violet-400/50',
+          iconBox: 'bg-violet-500/20 border-violet-400/50 text-violet-300',
+          tag: 'bg-violet-500/20 text-violet-200 border-violet-400/35',
+          check: 'bg-violet-400 border-violet-200 text-slate-950',
+          dot: 'bg-violet-400',
+          bar: 'bg-violet-400',
+        };
+      case 'rudeus':
+        return {
+          picked: 'border-teal-400 shadow-[0_0_24px_rgba(45,212,191,0.42)]',
+          flowBg: 'linear-gradient(125deg, rgba(19,78,74,0.88), rgba(13,148,136,0.54), rgba(45,212,191,0.38), rgba(17,94,89,0.88))',
+          shimmer: 'linear-gradient(90deg, transparent, rgba(204,251,241,0.48), transparent)',
+          card: 'bg-teal-950/35 border-teal-400/50',
+          iconBox: 'bg-teal-500/20 border-teal-400/50 text-teal-300',
+          tag: 'bg-teal-500/20 text-teal-200 border-teal-400/35',
+          check: 'bg-teal-400 border-teal-200 text-slate-950',
+          dot: 'bg-teal-400',
+          bar: 'bg-teal-400',
+        };
+      case 'esdeath':
+        return {
+          picked: 'border-[#38bdf8] shadow-[0_0_26px_rgba(56,189,248,0.48)]',
+          flowBg: 'linear-gradient(125deg, rgba(8,47,73,0.9), rgba(2,132,199,0.56), rgba(186,230,253,0.4), rgba(12,74,110,0.9))',
+          shimmer: 'linear-gradient(90deg, transparent, rgba(224,242,254,0.6), transparent)',
+          card: 'bg-[#0c4a6e]/45 border-[#38bdf8]/55',
+          iconBox: 'bg-[#38bdf8]/20 border-[#e0f2fe]/60 text-[#e0f2fe]',
+          tag: 'bg-[#38bdf8]/20 text-[#e0f2fe] border-[#38bdf8]/45',
+          check: 'bg-[#38bdf8] border-[#e0f2fe] text-slate-950',
+          dot: 'bg-[#7dd3fc]',
+          bar: 'bg-[#38bdf8]',
+        };
+      default:
+        return {
+          picked: 'border-sky-400 shadow-[0_0_24px_rgba(56,189,248,0.4)]',
+          flowBg: 'linear-gradient(125deg, rgba(12,74,110,0.88), rgba(2,132,199,0.52), rgba(56,189,248,0.38), rgba(7,89,133,0.88))',
+          shimmer: 'linear-gradient(90deg, transparent, rgba(186,230,253,0.45), transparent)',
+          card: 'bg-sky-950/35 border-sky-400/50',
+          iconBox: 'bg-sky-500/20 border-sky-400/50 text-sky-300',
+          tag: 'bg-sky-500/20 text-sky-200 border-sky-400/35',
+          check: 'bg-sky-400 border-sky-200 text-slate-950',
+          dot: 'bg-sky-400',
+          bar: 'bg-sky-400',
+        };
+    }
+  };
+
+  const renderCharIcon = (id: CharacterId, sizeClass = 'w-5 h-5') => {
+    switch (id) {
+      case 'lawrence':
+        return <Flame className={sizeClass} />;
+      case 'yun':
+        return <Ghost className={sizeClass} />;
+      case 'rudeus':
+        return <Layers className={sizeClass} />;
+      case 'esdeath':
+        return <Snowflake className={sizeClass} />;
+      default:
+        return <Eye className={sizeClass} />;
+    }
+  };
+
   return (
-    <div className="min-h-[100dvh] bg-[radial-gradient(ellipse_at_top,_#103329_0%,_#060e16_60%,_#02060a_100%)] text-slate-100 flex flex-col items-center justify-center px-4 py-6 sm:py-8">
-      <div className="w-full max-w-[1060px] flex flex-col gap-6">
+    <div className="min-h-[100dvh] bg-[radial-gradient(ellipse_at_top,_#103329_0%,_#060e16_60%,_#02060a_100%)] text-slate-100 flex flex-col items-center justify-center px-4 py-5">
+      <div className="w-full max-w-[1120px] flex flex-col gap-4">
         {/* Top Utility Row: Mode Switcher + Settings + Language Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Local 2P / Online Room Mode Switcher */}
-          <div
-            role="tablist"
-            aria-label="Game Mode"
-            className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-900/85 border border-white/10 backdrop-blur-md shadow-md"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'local'}
-              onClick={() => onChangeMode('local')}
-              className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
-                mode === 'local'
-                  ? 'bg-emerald-500 text-slate-950 shadow'
-                  : 'text-slate-300 hover:text-white'
-              }`}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Local 2P / Online Room Mode Switcher */}
+            <div
+              role="tablist"
+              aria-label="Game Mode"
+              className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-900/85 border border-white/10 backdrop-blur-md shadow-md"
             >
-              <Monitor className="w-3.5 h-3.5" />
-              {to.modeLocal}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'online'}
-              onClick={() => onChangeMode('online')}
-              className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
-                mode === 'online'
-                  ? 'bg-sky-400 text-slate-950 shadow'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Wifi className="w-3.5 h-3.5" />
-              {to.modeOnline}
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'local'}
+                onClick={() => onChangeMode('local')}
+                className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                  mode === 'local'
+                    ? 'bg-emerald-500 text-slate-950 shadow'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                {to.modeLocal}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'online'}
+                onClick={() => onChangeMode('online')}
+                className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                  mode === 'online'
+                    ? 'bg-sky-400 text-slate-950 shadow'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Wifi className="w-3.5 h-3.5" />
+                {to.modeOnline}
+              </button>
+            </div>
+
+            {/* 8-Ball / Snooker Rule Switcher */}
+            {mode === 'local' && (
+              <div
+                role="tablist"
+                aria-label="Rule Mode"
+                className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-900/85 border border-white/10 backdrop-blur-md shadow-md"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={ruleMode === 'eight_ball'}
+                  onClick={() => onChangeRuleMode('eight_ball')}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                    ruleMode === 'eight_ball'
+                      ? 'bg-amber-400 text-slate-950 shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {t.ruleEightBall}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={ruleMode === 'snooker'}
+                  onClick={() => onChangeRuleMode('snooker')}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                    ruleMode === 'snooker'
+                      ? 'bg-rose-500 text-white shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {t.ruleSnooker}
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -153,25 +278,26 @@ export function CharacterSelectScreen({
           </div>
         </div>
 
-        {/* Hero Header */}
-        <div className="text-center flex flex-col items-center gap-2.5 -mt-1">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-bold tracking-wider uppercase">
-            <Sparkles className="w-3.5 h-3.5" />
+        {/* Compact Hero Header */}
+        <div className="text-center flex flex-col items-center gap-1.5">
+          <div className="inline-flex items-center gap-2 px-3 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold tracking-wider uppercase">
+            <Sparkles className="w-3 h-3" />
             {t.badge}
           </div>
-          <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white flex items-center gap-3">
-            <span className="w-10 h-10 rounded-full bg-slate-950 border-2 border-emerald-400 flex items-center justify-center text-lg font-black shadow-[0_0_24px_rgba(16,185,129,0.35)]">
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-full bg-slate-950 border-2 border-emerald-400 flex items-center justify-center text-base font-black shadow-[0_0_20px_rgba(16,185,129,0.35)]">
               8
             </span>
             {t.title}
           </h1>
-          <p className="text-sm text-slate-400 max-w-2xl">{t.subtitle}</p>
+          <p className="text-xs text-slate-400 max-w-2xl">{t.subtitle}</p>
         </div>
 
         {/* Mode Content: Local 2P vs Online Room Lobby */}
         {mode === 'online' ? (
           <OnlineLobbyPanel
             locale={locale}
+            ruleMode={ruleMode}
             initialRoomCode={initialRoomCode}
             defaultNickname={DEFAULT_PLAYER_NAMES[locale][1]}
             onSwitchToLocal={() => onChangeMode('local')}
@@ -179,20 +305,24 @@ export function CharacterSelectScreen({
           />
         ) : (
           <>
-            {/* Two Player Selection Columns */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {/* Two Player Selection Columns — All 5 Characters Visible Above the Fold */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {([1, 2] as PlayerId[]).map((pid) => {
                 const selected = characters[pid];
+                const activeChar =
+                  profiles.find((p) => p.id === selected) ?? profiles[0];
+                const activeTheme = getCharTheme(activeChar.id);
+
                 return (
                   <section
                     key={pid}
-                    className="bg-slate-900/75 border border-white/10 backdrop-blur-md rounded-3xl p-5 flex flex-col gap-4 shadow-xl"
+                    className="bg-slate-900/75 border border-white/10 backdrop-blur-md rounded-3xl p-4 flex flex-col gap-3.5 shadow-xl"
                   >
                     {/* Player Header & Editable Name */}
-                    <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
+                    <div className="flex items-center justify-between gap-3 pb-2.5 border-b border-white/10">
                       <div className="flex items-center gap-2.5 flex-1">
                         <span
-                          className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-black border shrink-0 ${
+                          className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black border shrink-0 ${
                             pid === 1
                               ? 'bg-emerald-500 text-slate-950 border-emerald-300'
                               : 'bg-sky-400 text-slate-950 border-sky-200'
@@ -206,7 +336,7 @@ export function CharacterSelectScreen({
                           maxLength={14}
                           onChange={(e) => onChangeName(pid, e.target.value)}
                           aria-label={t.playerNameAria(pid)}
-                          className="bg-slate-950/70 border border-white/10 focus:border-emerald-400/70 focus:outline-none rounded-xl px-3 py-1.5 text-sm font-bold text-white w-40"
+                          className="bg-slate-950/70 border border-white/10 focus:border-emerald-400/70 focus:outline-none rounded-xl px-3 py-1 text-sm font-bold text-white w-36"
                         />
                       </div>
                       <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-white/10">
@@ -214,136 +344,114 @@ export function CharacterSelectScreen({
                       </span>
                     </div>
 
-                    {/* Character Cards */}
-                    <div className="flex flex-col gap-3">
+                    {/* 5-Character Compact Roster Strip (all 5 visible at once, zero scroll!) */}
+                    <div className="grid grid-cols-5 gap-2">
                       {profiles.map((char) => {
                         const isPicked = selected === char.id;
-                        const theme =
-                          char.id === 'lawrence'
-                            ? {
-                                picked: 'bg-orange-950/45 border-orange-400 shadow-[0_0_24px_rgba(249,115,22,0.22)]',
-                                iconBox: 'bg-orange-500/20 border-orange-400/50 text-orange-300',
-                                tag: 'bg-orange-500/20 text-orange-200 border-orange-400/35',
-                                check: 'bg-orange-500 border-orange-300 text-slate-950',
-                                dot: 'bg-orange-400',
-                                bar: 'bg-orange-400',
-                              }
-                            : char.id === 'yun'
-                              ? {
-                                  picked: 'bg-violet-950/45 border-violet-400 shadow-[0_0_24px_rgba(167,139,250,0.25)]',
-                                  iconBox: 'bg-violet-500/20 border-violet-400/50 text-violet-300',
-                                  tag: 'bg-violet-500/20 text-violet-200 border-violet-400/35',
-                                  check: 'bg-violet-400 border-violet-200 text-slate-950',
-                                  dot: 'bg-violet-400',
-                                  bar: 'bg-violet-400',
-                                }
-                              : char.id === 'rudeus'
-                                ? {
-                                    picked: 'bg-teal-950/45 border-teal-400 shadow-[0_0_24px_rgba(45,212,191,0.25)]',
-                                    iconBox: 'bg-teal-500/20 border-teal-400/50 text-teal-300',
-                                    tag: 'bg-teal-500/20 text-teal-200 border-teal-400/35',
-                                    check: 'bg-teal-400 border-teal-200 text-slate-950',
-                                    dot: 'bg-teal-400',
-                                    bar: 'bg-teal-400',
-                                  }
-                                : {
-                                  picked: 'bg-sky-950/45 border-sky-400 shadow-[0_0_24px_rgba(56,189,248,0.22)]',
-                                  iconBox: 'bg-sky-500/20 border-sky-400/50 text-sky-300',
-                                  tag: 'bg-sky-500/20 text-sky-200 border-sky-400/35',
-                                  check: 'bg-sky-400 border-sky-200 text-slate-950',
-                                  dot: 'bg-sky-400',
-                                  bar: 'bg-sky-400',
-                                };
-
+                        const theme = getCharTheme(char.id);
                         return (
                           <button
                             key={char.id}
                             type="button"
                             onClick={() => onSelectCharacter(pid, char.id)}
-                            className={`text-left rounded-2xl p-4 border transition-all duration-200 cursor-pointer relative overflow-hidden ${
+                            style={isPicked ? { backgroundImage: theme.flowBg } : undefined}
+                            className={`relative overflow-hidden flex flex-col items-center justify-center gap-1.5 py-2.5 px-1 rounded-2xl border transition-all duration-150 cursor-pointer min-h-[76px] ${
                               isPicked
-                                ? theme.picked
-                                : 'bg-slate-950/55 border-white/10 hover:border-white/25 hover:bg-slate-900/80'
+                                ? `${theme.picked} animate-char-flow`
+                                : 'bg-slate-950/60 border-white/10 hover:border-white/25 hover:bg-slate-900/80 opacity-75 hover:opacity-100'
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="flex items-center gap-3">
-                                <div
-                                  className={`w-11 h-11 rounded-2xl flex items-center justify-center border shrink-0 ${theme.iconBox}`}
-                                >
-                                  {char.id === 'lawrence' ? (
-                                    <Flame className="w-6 h-6" />
-                                  ) : char.id === 'yun' ? (
-                                    <Ghost className="w-6 h-6" />
-                                  ) : char.id === 'rudeus' ? (
-                                    <Layers className="w-6 h-6" />
-                                  ) : (
-                                    <Eye className="w-6 h-6" />
-                                  )}
-                                </div>
-                                <div>
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-base font-black text-white">
-                                      {char.name}
-                                    </span>
-                                    <span
-                                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${theme.tag}`}
-                                    >
-                                      {char.skillName}
-                                    </span>
-                                  </div>
-                                  <p className="text-xs text-slate-400 mt-0.5">
-                                    {char.roleTag}
-                                  </p>
-                                </div>
-                              </div>
-
+                            {isPicked && (
                               <span
-                                className={`w-6 h-6 rounded-full flex items-center justify-center border shrink-0 transition ${
-                                  isPicked
-                                    ? theme.check
-                                    : 'bg-slate-900 border-white/15 text-transparent'
-                                }`}
+                                aria-hidden="true"
+                                style={{ backgroundImage: theme.shimmer }}
+                                className="pointer-events-none absolute inset-y-0 left-0 w-1/2 animate-char-shimmer"
+                              />
+                            )}
+                            {isPicked && (
+                              <span
+                                className={`relative z-10 absolute top-1.5 right-1.5 w-4 h-4 rounded-full flex items-center justify-center border ${theme.check}`}
                               >
-                                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                <Check className="w-2.5 h-2.5 stroke-[3.5]" />
                               </span>
+                            )}
+                            <div
+                              className={`relative z-10 w-9 h-9 rounded-xl flex items-center justify-center border ${theme.iconBox}`}
+                            >
+                              {renderCharIcon(char.id, 'w-5 h-5')}
                             </div>
-
-                            <p className="text-xs text-slate-300 mt-2.5 leading-relaxed">
-                              {char.summary}
-                            </p>
-
-                            <ul className="mt-2.5 space-y-1 text-[11px] text-slate-300/90">
-                              {char.bullets.map((line, i) => (
-                                <li key={i} className="flex items-start gap-1.5">
-                                  <span
-                                    className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${theme.dot}`}
-                                  />
-                                  <span>{line}</span>
-                                </li>
-                              ))}
-                            </ul>
-
-                            {/* Compact Stat Bars */}
-                            <div className="mt-3 pt-2.5 border-t border-white/10 grid grid-cols-3 gap-2">
-                              {char.stats.map((st) => (
-                                <div key={st.label} className="flex flex-col gap-1">
-                                  <div className="flex items-center justify-between text-[10px] text-slate-400">
-                                    <span>{st.label}</span>
-                                    <span className="font-mono text-slate-300">{st.value}</span>
-                                  </div>
-                                  <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                                    <div
-                                      className={`h-full rounded-full ${theme.bar}`}
-                                      style={{ width: `${st.value}%` }}
-                                    />
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
+                            <span className="relative z-10 text-[11px] font-black text-white leading-tight text-center truncate w-full px-0.5">
+                              {char.name}
+                            </span>
+                            <span className="relative z-10 text-[9px] font-semibold text-slate-200/90 leading-tight text-center truncate w-full px-0.5">
+                              {char.shortTag}
+                            </span>
                           </button>
                         );
                       })}
+                    </div>
+
+                    {/* Selected Character Detail Spotlight Card */}
+                    <div
+                      className={`rounded-2xl p-4 border flex-1 flex flex-col justify-between gap-3 transition-colors duration-200 ${activeTheme.card}`}
+                    >
+                      <div>
+                        <div className="flex items-center gap-3">
+                          <div
+                            className={`w-11 h-11 rounded-2xl flex items-center justify-center border shrink-0 ${activeTheme.iconBox}`}
+                          >
+                            {renderCharIcon(activeChar.id, 'w-6 h-6')}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-base font-black text-white">
+                                {activeChar.name}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${activeTheme.tag}`}
+                              >
+                                {activeChar.skillName}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-300/80 mt-0.5">
+                              {activeChar.roleTag}
+                            </p>
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-slate-200 mt-2.5 leading-relaxed">
+                          {activeChar.summary}
+                        </p>
+
+                        <ul className="mt-2.5 space-y-1.5 text-[11px] text-slate-300">
+                          {activeChar.bullets.map((line, i) => (
+                            <li key={i} className="flex items-start gap-1.5">
+                              <span
+                                className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${activeTheme.dot}`}
+                              />
+                              <span>{line}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      {/* Compact Stat Bars */}
+                      <div className="pt-2.5 border-t border-white/10 grid grid-cols-3 gap-2.5">
+                        {activeChar.stats.map((st) => (
+                          <div key={st.label} className="flex flex-col gap-1">
+                            <div className="flex items-center justify-between text-[10px] text-slate-300/80">
+                              <span>{st.label}</span>
+                              <span className="font-mono text-slate-200">{st.value}</span>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-slate-900/80 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all duration-300 ${activeTheme.bar}`}
+                                style={{ width: `${st.value}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </section>
                 );
@@ -351,7 +459,7 @@ export function CharacterSelectScreen({
             </div>
 
             {/* Bottom Start Bar & Quick Controls Legend */}
-            <div className="bg-slate-900/75 border border-white/10 rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-lg">
+            <div className="bg-slate-900/75 border border-white/10 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 shadow-lg">
               <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
                 <span className="inline-flex items-center gap-1.5">
                   <Zap className="w-3.5 h-3.5 text-emerald-400" />
@@ -370,12 +478,12 @@ export function CharacterSelectScreen({
               <button
                 type="button"
                 onClick={onStartMatch}
-                className="inline-flex items-center gap-2 px-7 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm tracking-wide shadow-[0_0_30px_rgba(16,185,129,0.4)] transition cursor-pointer"
+                className="inline-flex items-center gap-2 px-7 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm tracking-wide shadow-[0_0_30px_rgba(16,185,129,0.4)] transition cursor-pointer"
               >
                 <Play className="w-4 h-4 fill-current" />
                 {t.startMatch(
-                  formatCharacterName(characters[1]),
-                  formatCharacterName(characters[2])
+                  formatCharacterName(characters[1], locale),
+                  formatCharacterName(characters[2], locale)
                 )}
               </button>
             </div>

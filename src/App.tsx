@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Settings,
   Smartphone,
+  Snowflake,
   Sparkles,
   Trophy,
   Volume2,
@@ -53,6 +54,10 @@ import {
   formatGroupName,
 } from './rules/eightBallRules';
 import {
+  createSnookerRack,
+  formatSnookerColorName,
+} from './rules/snookerRules';
+import {
   canActivateSkill,
   createInitialSkillState,
   formatCharacterName,
@@ -62,6 +67,7 @@ import type {
   CharacterId,
   PlayerId,
   PlayerSkillState,
+  RuleMode,
 } from './types/game';
 
 const LOCALE_STORAGE_KEY = 'skill-billiards-locale';
@@ -162,6 +168,10 @@ interface PlayerHudCardProps {
   shotsTaken: number;
   foulsCommitted: number;
   streakCount: number;
+  /** Optional Snooker frame score when in Snooker mode */
+  snookerScore?: number;
+  /** Optional active Snooker break score */
+  snookerBreak?: number;
   align: 'left' | 'right';
   onToggleSkill: () => void;
 }
@@ -182,6 +192,8 @@ function PlayerHudCard({
   shotsTaken,
   foulsCommitted,
   streakCount,
+  snookerScore,
+  snookerBreak,
   align,
   onToggleSkill,
 }: PlayerHudCardProps) {
@@ -192,6 +204,7 @@ function PlayerHudCard({
   const isLawrence = skill.characterId === 'lawrence';
   const isYun = skill.characterId === 'yun';
   const isRudeus = skill.characterId === 'rudeus';
+  const isEsdeath = skill.characterId === 'esdeath';
   const isReady = canActivateSkill(skill, tableState);
   const isOnFire = streakCount >= 2;
 
@@ -203,7 +216,9 @@ function PlayerHudCard({
         ? 'bg-violet-950/40 border-violet-400/75 shadow-[0_0_26px_rgba(167,139,250,0.25)]'
         : isRudeus
           ? 'bg-teal-950/40 border-teal-400/75 shadow-[0_0_26px_rgba(45,212,191,0.25)]'
-          : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
+          : isEsdeath
+            ? 'bg-[#0c4a6e]/55 border-[#38bdf8]/85 shadow-[0_0_28px_rgba(56,189,248,0.28)]'
+            : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
 
   return (
     <div
@@ -229,7 +244,9 @@ function PlayerHudCard({
                     ? 'bg-violet-400 text-slate-950 border-violet-200'
                     : isRudeus
                       ? 'bg-teal-400 text-slate-950 border-teal-200'
-                      : 'bg-sky-400 text-slate-950 border-sky-200'
+                      : isEsdeath
+                        ? 'bg-[#38bdf8] text-slate-950 border-[#e0f2fe]'
+                        : 'bg-sky-400 text-slate-950 border-sky-200'
                 : 'bg-slate-800 text-slate-300 border-white/15'
             }`}
           >
@@ -251,26 +268,23 @@ function PlayerHudCard({
                       ? 'bg-violet-500/20 text-violet-300 border-violet-400/35'
                       : isRudeus
                         ? 'bg-teal-500/20 text-teal-300 border-teal-400/35'
-                        : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
+                        : isEsdeath
+                          ? 'bg-[#38bdf8]/20 text-[#e0f2fe] border-[#38bdf8]/45'
+                          : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
                 }`}
               >
                 {isLawrence ? (
-                  <>
-                    <Flame className="w-2.5 h-2.5" /> Lawrence
-                  </>
+                  <Flame className="w-2.5 h-2.5" />
                 ) : isYun ? (
-                  <>
-                    <Ghost className="w-2.5 h-2.5" /> Yun
-                  </>
+                  <Ghost className="w-2.5 h-2.5" />
                 ) : isRudeus ? (
-                  <>
-                    <Layers className="w-2.5 h-2.5" /> Rudeus
-                  </>
+                  <Layers className="w-2.5 h-2.5" />
+                ) : isEsdeath ? (
+                  <Snowflake className="w-2.5 h-2.5" />
                 ) : (
-                  <>
-                    <Eye className="w-2.5 h-2.5" /> Jebson
-                  </>
+                  <Eye className="w-2.5 h-2.5" />
                 )}
+                {formatCharacterName(skill.characterId, locale)}
               </span>
               {isActive && (
                 <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-300 border border-emerald-400/40">
@@ -279,7 +293,16 @@ function PlayerHudCard({
               )}
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
-              {isOnEight ? (
+              {snookerScore !== undefined ? (
+                <span className="text-amber-300 font-bold">
+                  {th.snookerScore(snookerScore)}
+                  {isActive && snookerBreak && snookerBreak > 0 ? (
+                    <span className="ml-1.5 text-emerald-300">
+                      ({th.snookerBreak(snookerBreak)})
+                    </span>
+                  ) : null}
+                </span>
+              ) : isOnEight ? (
                 <span className="text-amber-300 font-semibold">
                   {th.clearedTargetEight}
                 </span>
@@ -307,29 +330,31 @@ function PlayerHudCard({
         {isOnFire && <StreakFireBadge label={th.streakBadge(streakCount)} />}
       </div>
 
-      {/* Middle Row: Remaining Target Balls */}
-      <div
-        className={`flex items-center gap-1.5 min-h-[22px] ${
-          isRight ? 'justify-end' : 'justify-start'
-        }`}
-      >
-        {group === null ? (
-          <span className="text-[11px] text-slate-500 italic">
-            {th.openTableHint}
-          </span>
-        ) : isOnEight ? (
-          <div className={`flex items-center gap-1.5 ${isRight ? 'flex-row-reverse' : ''}`}>
-            <MiniBallIcon id={8} title={th.ballTooltip(8)} />
-            <span className="text-xs font-semibold text-amber-300">
-              {th.pocketEightToWin}
+      {/* Middle Row: Remaining Target Balls (hidden in Snooker mode where score is primary) */}
+      {snookerScore === undefined && (
+        <div
+          className={`flex items-center gap-1.5 min-h-[22px] ${
+            isRight ? 'justify-end' : 'justify-start'
+          }`}
+        >
+          {group === null ? (
+            <span className="text-[11px] text-slate-500 italic">
+              {th.openTableHint}
             </span>
-          </div>
-        ) : (
-          remainingIds.map((id) => (
-            <MiniBallIcon key={id} id={id} title={th.ballTooltip(id)} />
-          ))
-        )}
-      </div>
+          ) : isOnEight ? (
+            <div className={`flex items-center gap-1.5 ${isRight ? 'flex-row-reverse' : ''}`}>
+              <MiniBallIcon id={8} title={th.ballTooltip(8)} />
+              <span className="text-xs font-semibold text-amber-300">
+                {th.pocketEightToWin}
+              </span>
+            </div>
+          ) : (
+            remainingIds.map((id) => (
+              <MiniBallIcon key={id} id={id} title={th.ballTooltip(id)} />
+            ))
+          )}
+        </div>
+      )}
 
       {/* Bottom Row: Character Skill Status & Toggle */}
       <div
@@ -448,6 +473,43 @@ function PlayerHudCard({
                   : th.cdShort(skill.cooldownRemaining)}
             </button>
           </>
+        ) : isEsdeath ? (
+          <>
+            <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
+              <div className="font-semibold text-[#e0f2fe]">
+                {th.esdeathSkillHeader}
+              </div>
+              <div className="text-slate-400">
+                {skill.cooldownRemaining === 0 ? (
+                  <span className="text-emerald-300">
+                    {th.esdeathReady(GAME_CONFIG.skills.esdeath.cooldownShots)}
+                  </span>
+                ) : (
+                  <span className="text-amber-300">
+                    {th.cooldownLeft(skill.cooldownRemaining)}
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={!canToggleSkill || (!isReady && !skill.isArmed)}
+              onClick={onToggleSkill}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition shrink-0 ${
+                skill.isArmed
+                  ? 'bg-[#38bdf8] border-[#e0f2fe] text-slate-950 shadow-[0_0_18px_rgba(56,189,248,0.6)] cursor-pointer'
+                  : canToggleSkill && isReady
+                    ? 'bg-[#0c4a6e]/70 border-[#38bdf8]/65 text-[#e0f2fe] hover:bg-[#0c4a6e] cursor-pointer'
+                    : 'bg-slate-800/60 border-white/5 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              {skill.isArmed
+                ? th.esdeathActiveBtn
+                : isReady
+                  ? th.esdeathActivateBtn
+                  : th.cdShort(skill.cooldownRemaining)}
+            </button>
+          </>
         ) : (
           <>
             <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
@@ -496,6 +558,7 @@ export default function App() {
   const [mode, setMode] = useState<GameMode>(() =>
     readRoomCodeFromUrl() ? 'online' : 'local'
   );
+  const [ruleMode, setRuleMode] = useState<RuleMode>('eight_ball');
   const [locale, setLocale] = useState<Locale>(readInitialLocale);
   const [cueSensitivity, setCueSensitivity] = useState<number>(readInitialSensitivity);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -561,18 +624,20 @@ export default function App() {
     });
 
     const unsubMatchStart = realtimeRoom.onBroadcast('match_start', (payload) => {
+      const nextRule: RuleMode = payload.ruleMode ?? 'eight_ball';
       const nextBalls: SerializedBallState[] =
         payload.initialBalls ??
-        createStandardRack().map((b) => ({
+        (nextRule === 'snooker' ? createSnookerRack() : createStandardRack()).map((b) => ({
           id: b.id,
           x: b.x,
           y: b.y,
           pocketed: b.pocketed,
         }));
+      setRuleMode(nextRule);
       setCharacters(payload.characters);
       setPlayerNames(payload.names);
       setOnlineSession((prev) =>
-        prev ? { ...prev, initialBalls: nextBalls } : prev
+        prev ? { ...prev, ruleMode: nextRule, initialBalls: nextBalls } : prev
       );
       setRematchReady({ 1: false, 2: false });
       setSurrenderConfirmOpen(false);
@@ -608,7 +673,10 @@ export default function App() {
       return;
     }
 
-    const nextBalls: SerializedBallState[] = createStandardRack().map((b) => ({
+    const rematchRule: RuleMode = onlineSession.ruleMode ?? ruleMode;
+    const nextBalls: SerializedBallState[] = (
+      rematchRule === 'snooker' ? createSnookerRack() : createStandardRack()
+    ).map((b) => ({
       id: b.id,
       x: b.x,
       y: b.y,
@@ -617,6 +685,7 @@ export default function App() {
 
     void realtimeRoom.broadcast('match_start', {
       startedBy: 1,
+      ruleMode: rematchRule,
       characters,
       names: playerNames,
       initialBalls: nextBalls,
@@ -661,11 +730,14 @@ export default function App() {
     isPrecisionMode: false,
     remainingSolids: [1, 2, 3, 4, 5, 6, 7],
     remainingStripes: [9, 10, 11, 12, 13, 14, 15],
+    remainingReds: 15,
     eightBallOnTable: true,
     lastShotSpeed: 0,
     lastSubSteps: GAME_CONFIG.physics.minSubSteps,
     awaitingTurnSync: false,
     shotMode: 'normal',
+    esdeathNeedsPocket: false,
+    esdeathSelectedPocketId: null,
   }));
 
   const [activeToast, setActiveToast] = useState<
@@ -700,12 +772,14 @@ export default function App() {
 
   const handleStartOnlineMatch = useCallback((config: OnlineMatchStartConfig) => {
     soundEngine.unlock();
+    setRuleMode(config.ruleMode);
     setCharacters(config.characters);
     setPlayerNames(config.names);
     setOnlineSession({
       roomCode: config.roomCode,
       myPlayerId: config.myPlayerId,
       isHost: config.isHost,
+      ruleMode: config.ruleMode,
       initialBalls: config.initialBalls,
     });
     setRematchReady({ 1: false, 2: false });
@@ -777,8 +851,10 @@ export default function App() {
         <CharacterSelectScreen
           locale={locale}
           mode={mode}
+          ruleMode={ruleMode}
           initialRoomCode={initialRoomCode}
           onChangeMode={handleChangeMode}
+          onChangeRuleMode={setRuleMode}
           onChangeLocale={handleChangeLocale}
           onOpenSettings={() => setSettingsOpen(true)}
           characters={characters}
@@ -827,6 +903,17 @@ export default function App() {
         : [];
 
   const isOnline = onlineSession !== null;
+  const isSnooker = (onlineSession?.ruleMode ?? ruleMode) === 'snooker';
+  const snookerState = match.snooker;
+  const snookerTargetLabel = snookerState
+    ? snookerState.targetPhase === 'red'
+      ? th.snookerTargetRed
+      : snookerState.targetPhase === 'color'
+        ? th.snookerTargetColor
+        : th.snookerEndgameTarget(
+            formatSnookerColorName(snookerState.endgameNextColorId, locale)
+          )
+    : '';
   const isMyTurn = !onlineSession || match.currentPlayer === onlineSession.myPlayerId;
   const activeSkill = skills[match.currentPlayer];
   const isLawrencePower =
@@ -856,7 +943,14 @@ export default function App() {
       : activeSkillReady);
 
   const renderToastBadge = () =>
-    activeToast ? (
+    hud.esdeathNeedsPocket && isMyTurn ? (
+      <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30">
+        <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wide border bg-[#0c4a6e]/95 text-[#e0f2fe] border-[#38bdf8] shadow-[0_0_24px_rgba(56,189,248,0.65)]">
+          <Snowflake className="w-4 h-4 text-[#7dd3fc] animate-spin" style={{ animationDuration: '4s' }} />
+          <span>{th.esdeathPickPocketPrompt}</span>
+        </div>
+      </div>
+    ) : activeToast ? (
       <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30 animate-bounce">
         <div
           className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wider border ${
@@ -908,15 +1002,17 @@ export default function App() {
                 <div className="text-[11px] font-bold text-white truncate flex items-center gap-1">
                   <span className="truncate">{p1.name}</span>
                   <span className="text-[9px] text-slate-300 opacity-80">
-                    ({formatCharacterName(skills[1].characterId)})
+                    ({formatCharacterName(skills[1].characterId, locale)})
                   </span>
                 </div>
                 <div className="text-[10px] text-slate-400 truncate">
-                  {p1.group === null
-                    ? th.openTable
-                    : p1Remaining.length === 0
-                      ? '8-Ball'
-                      : `${formatGroupName(p1.group, locale)} · ${p1Remaining.length}`}
+                  {isSnooker && snookerState
+                    ? th.snookerScore(snookerState.scores[1])
+                    : p1.group === null
+                      ? th.openTable
+                      : p1Remaining.length === 0
+                        ? '8-Ball'
+                        : `${formatGroupName(p1.group, locale)} · ${p1Remaining.length}`}
                 </div>
               </div>
               {p1.streakCount >= 2 && (
@@ -1005,16 +1101,18 @@ export default function App() {
               <div className="min-w-0 flex-1 leading-tight">
                 <div className="text-[11px] font-bold text-white truncate flex items-center justify-end gap-1">
                   <span className="text-[9px] text-slate-300 opacity-80">
-                    ({formatCharacterName(skills[2].characterId)})
+                    ({formatCharacterName(skills[2].characterId, locale)})
                   </span>
                   <span className="truncate">{p2.name}</span>
                 </div>
                 <div className="text-[10px] text-slate-400 truncate">
-                  {p2.group === null
-                    ? th.openTable
-                    : p2Remaining.length === 0
-                      ? '8-Ball'
-                      : `${formatGroupName(p2.group, locale)} · ${p2Remaining.length}`}
+                  {isSnooker && snookerState
+                    ? th.snookerScore(snookerState.scores[2])
+                    : p2.group === null
+                      ? th.openTable
+                      : p2Remaining.length === 0
+                        ? '8-Ball'
+                        : `${formatGroupName(p2.group, locale)} · ${p2Remaining.length}`}
                 </div>
               </div>
               {p2.streakCount >= 2 && (
@@ -1047,6 +1145,7 @@ export default function App() {
               {renderToastBadge()}
               <BilliardsCanvas
                 matchVersion={matchVersion}
+                ruleMode={ruleMode}
                 locale={locale}
                 cueSensitivity={cueSensitivity}
                 touchSeparatedMode={true}
@@ -1065,7 +1164,7 @@ export default function App() {
             </div>
 
             <MobilePowerSlider
-              disabled={match.phase !== 'aiming' || !isMyTurn}
+              disabled={match.phase !== 'aiming' || !isMyTurn || hud.esdeathNeedsPocket}
               power={hud.aimPower}
               isBoosted={isLawrencePower}
               pullLabel={tmob.pullLabel}
@@ -1093,7 +1192,9 @@ export default function App() {
                       ? 'bg-violet-500 border-violet-200 text-slate-950 shadow-[0_0_16px_rgba(167,139,250,0.55)]'
                       : activeSkill.characterId === 'rudeus'
                         ? 'bg-teal-400 border-teal-100 text-slate-950 shadow-[0_0_16px_rgba(45,212,191,0.55)]'
-                        : 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
+                        : activeSkill.characterId === 'esdeath'
+                          ? 'bg-[#38bdf8] border-[#e0f2fe] text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.6)]'
+                          : 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
                   : canUseActiveSkill
                     ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 active:bg-emerald-500/35 cursor-pointer'
                     : 'bg-slate-900/75 border-white/10 text-slate-500 cursor-not-allowed'
@@ -1105,6 +1206,8 @@ export default function App() {
                 <Ghost className="w-4 h-4 shrink-0" />
               ) : activeSkill.characterId === 'rudeus' ? (
                 <Layers className="w-4 h-4 shrink-0" />
+              ) : activeSkill.characterId === 'esdeath' ? (
+                <Snowflake className="w-4 h-4 shrink-0" />
               ) : (
                 <Eye className="w-4 h-4 shrink-0" />
               )}
@@ -1112,9 +1215,9 @@ export default function App() {
                 {activeSkill.isArmed
                   ? activeSkill.characterId === 'jebson'
                     ? th.insightActive
-                    : formatCharacterName(activeSkill.characterId)
+                    : formatCharacterName(activeSkill.characterId, locale)
                   : activeSkillReady
-                    ? formatCharacterName(activeSkill.characterId)
+                    ? formatCharacterName(activeSkill.characterId, locale)
                     : th.cdShort(activeSkill.cooldownRemaining)}
               </span>
             </button>
@@ -1236,6 +1339,8 @@ export default function App() {
             shotsTaken={p1.shotsTaken}
             foulsCommitted={p1.foulsCommitted}
             streakCount={p1.streakCount}
+            snookerScore={isSnooker ? (snookerState?.scores[1] ?? 0) : undefined}
+            snookerBreak={isSnooker ? (snookerState?.currentBreak ?? 0) : undefined}
             align="left"
             onToggleSkill={handleToggleSkill}
           />
@@ -1243,11 +1348,17 @@ export default function App() {
           {/* Center Match Status & Utility Controls */}
           <div className="flex flex-col items-center justify-between gap-2 bg-slate-900/75 border border-white/10 rounded-2xl px-3.5 py-2.5">
             <div className="flex items-center gap-2">
-              <span className="w-6 h-6 rounded-full bg-slate-950 border border-emerald-400/70 flex items-center justify-center text-xs font-black text-white">
-                8
+              <span
+                className={`w-6 h-6 rounded-full border flex items-center justify-center text-xs font-black text-white ${
+                  isSnooker
+                    ? 'bg-rose-600 border-rose-300'
+                    : 'bg-slate-950 border-emerald-400/70'
+                }`}
+              >
+                {isSnooker ? 'S' : '8'}
               </span>
               <span className="text-xs font-bold tracking-wide text-white">
-                {th.turnTitle(match.turnNumber)}
+                {isSnooker ? th.snookerTitle(match.turnNumber) : th.turnTitle(match.turnNumber)}
               </span>
             </div>
 
@@ -1258,7 +1369,18 @@ export default function App() {
                   {to.onlineRoomBadge(onlineSession.roomCode)}
                 </span>
               )}
-              {match.isBreakShot ? (
+              {isSnooker ? (
+                <>
+                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-400/35">
+                    {snookerTargetLabel}
+                  </span>
+                  {hud.remainingReds > 0 && (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-white/10">
+                      {th.snookerRedsLeft(hud.remainingReds)}
+                    </span>
+                  )}
+                </>
+              ) : match.isBreakShot ? (
                 <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
                   {th.breakShot}
                 </span>
@@ -1372,6 +1494,8 @@ export default function App() {
             shotsTaken={p2.shotsTaken}
             foulsCommitted={p2.foulsCommitted}
             streakCount={p2.streakCount}
+            snookerScore={isSnooker ? (snookerState?.scores[2] ?? 0) : undefined}
+            snookerBreak={isSnooker ? (snookerState?.currentBreak ?? 0) : undefined}
             align="right"
             onToggleSkill={handleToggleSkill}
           />
@@ -1416,6 +1540,7 @@ export default function App() {
         {renderToastBadge()}
         <BilliardsCanvas
           matchVersion={matchVersion}
+          ruleMode={ruleMode}
           locale={locale}
           cueSensitivity={cueSensitivity}
           touchSeparatedMode={false}
@@ -1685,7 +1810,7 @@ export default function App() {
               <h2 className="text-2xl font-black text-white mt-1">
                 {tm.winnerTitle(
                   match.players[match.winner].name,
-                  formatCharacterName(characters[match.winner])
+                  formatCharacterName(characters[match.winner], locale)
                 )}
               </h2>
               <p className="text-sm text-slate-300 mt-2 leading-relaxed">
@@ -1707,11 +1832,13 @@ export default function App() {
                     }`}
                   >
                     <div className="font-bold text-white flex items-center justify-center gap-1">
-                      {pl.name} ({formatCharacterName(characters[pid])})
+                      {pl.name} ({formatCharacterName(characters[pid], locale)})
                       {isWinner && <span className="text-emerald-400">★</span>}
                     </div>
                     <div className="text-slate-400 mt-1">
-                      {tm.groupLabel(formatGroupName(pl.group, locale))}
+                      {isSnooker && snookerState
+                        ? th.snookerScore(snookerState.scores[pid])
+                        : tm.groupLabel(formatGroupName(pl.group, locale))}
                     </div>
                     <div className="text-slate-400 mt-0.5">
                       {tm.statsLine(pl.shotsTaken, pl.foulsCommitted)}

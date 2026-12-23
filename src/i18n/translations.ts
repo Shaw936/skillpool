@@ -21,8 +21,11 @@ export interface Translations {
     controlsSkill: string;
     controlsFine: string;
     startMatch: (p1Char: string, p2Char: string) => string;
+    ruleEightBall: string;
+    ruleSnooker: string;
     lawrence: {
       roleTag: string;
+      shortTag: string;
       skillName: string;
       summary: string;
       bullets: string[];
@@ -30,6 +33,7 @@ export interface Translations {
     };
     jebson: {
       roleTag: string;
+      shortTag: string;
       skillName: string;
       summary: string;
       bullets: string[];
@@ -37,6 +41,7 @@ export interface Translations {
     };
     yun: {
       roleTag: string;
+      shortTag: string;
       skillName: string;
       summary: string;
       bullets: string[];
@@ -44,6 +49,15 @@ export interface Translations {
     };
     rudeus: {
       roleTag: string;
+      shortTag: string;
+      skillName: string;
+      summary: string;
+      bullets: string[];
+      stats: Array<{ label: string; value: number }>;
+    };
+    esdeath: {
+      roleTag: string;
+      shortTag: string;
       skillName: string;
       summary: string;
       bullets: string[];
@@ -83,6 +97,19 @@ export interface Translations {
     rudeusActiveBtn: string;
     rudeusActivateBtn: string;
     toastRudeusRefreshed: string;
+    esdeathSkillHeader: string;
+    esdeathReady: (cd: number) => string;
+    esdeathActiveBtn: string;
+    esdeathActivateBtn: string;
+    esdeathPickPocketPrompt: string;
+    esdeathPocketSelectedHint: string;
+    snookerTitle: (turn: number) => string;
+    snookerScore: (pts: number) => string;
+    snookerBreak: (pts: number) => string;
+    snookerRedsLeft: (n: number) => string;
+    snookerTargetRed: string;
+    snookerTargetColor: string;
+    snookerEndgameTarget: (colorName: string) => string;
     cooldownLeft: (n: number) => string;
     armedCancel: string;
     activateSkill: string;
@@ -224,6 +251,7 @@ export interface Translations {
     yunFired: string;
     rudeusFired: string;
     rudeusCooldownRefreshed: string;
+    esdeathFired: string;
     breakEightRespot: (name: string) => string;
     breakFoul: (reason: string, oppName: string) => string;
     breakPocketContinue: (name: string, count: number) => string;
@@ -242,6 +270,31 @@ export interface Translations {
     assignedStreak: (name: string, count: number) => string;
     switchTurnTargetEight: (oppName: string) => string;
     switchTurnTargetGroup: (oppName: string, groupName: string) => string;
+    snookerInitialBreak: (p1Name: string) => string;
+    snookerFoul: (
+      shooterName: string,
+      reason: string,
+      oppName: string,
+      penalty: number,
+      scratched: boolean
+    ) => string;
+    snookerPotRed: (name: string, count: number, currentBreak: number) => string;
+    snookerPotColor: (
+      name: string,
+      colorName: string,
+      pts: number,
+      currentBreak: number,
+      toEndgame: boolean
+    ) => string;
+    snookerEndgamePot: (
+      name: string,
+      pottedColorName: string,
+      nextColorName: string,
+      currentBreak: number
+    ) => string;
+    snookerRespottedBlack: (tiedScore: number) => string;
+    snookerFrameWin: (winnerName: string, p1Score: number, p2Score: number) => string;
+    snookerSwitchTurn: (oppName: string, targetLabel: string) => string;
   };
 }
 
@@ -260,8 +313,11 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       controlsSkill: '按 Q 开关专属技能',
       controlsFine: 'Shift 微调 · 右键 / Esc 取消',
       startMatch: (p1Char, p2Char) => `开始双人对战（${p1Char} VS ${p2Char}）`,
+      ruleEightBall: '美式八球',
+      ruleSnooker: '斯诺克',
       lawrence: {
         roleTag: '力量型 · 震撼冲击波与霸道连杆',
+        shortTag: '重击·冲击波',
         skillName: '狂暴重击',
         summary: '零偏差精准重击，首撞释放冲击波震散球堆，进任意彩球连杆、进己方球刷新冷却。',
         bullets: [
@@ -278,6 +334,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       },
       jebson: {
         roleTag: '策略型 · 精准翻袋与走位',
+        shortTag: '轨迹·零偏差',
         skillName: '轨迹洞察',
         summary: '精准推演多段碰库反弹与目标球分离走位，掌控球局节奏。',
         bullets: [
@@ -293,6 +350,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       },
       yun: {
         roleTag: '幻影型 · 穿透障碍与穿库折跃',
+        shortTag: '穿球·穿库',
         skillName: '幽灵母球 · 穿库折跃',
         summary: '化母球为幽灵虚影，穿透对手球与黑八，并首次撞库从正对面库边瞬间折跃穿出。',
         bullets: [
@@ -309,6 +367,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       },
       rudeus: {
         roleTag: '分身型 · 三球齐发与清台连击',
+        shortTag: '三重分身',
         skillName: '三重分身',
         summary: '出杆瞬间在母球左右两侧各分出一颗等速分身母球，三球齐发扩大打击面并可刷新冷却。',
         bullets: [
@@ -321,6 +380,23 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: '爆发力度', value: 86 },
           { label: '控球精度', value: 82 },
           { label: '战术推演', value: 94 },
+        ],
+      },
+      esdeath: {
+        roleTag: '防守控场型 · 霜封袋口与寒冰路径',
+        shortTag: '封袋·冰路',
+        skillName: '冰霜领域',
+        summary: '霜封指定袋口形成弹性冰墙，并沿母球路线凝结低摩擦寒冰路径干扰对手走位。',
+        bullets: [
+          '激活后在 6 个袋口中点选 1 个生成冰面挡板，任意球（含黑八、母球）撞上都会弹性反弹回台面（计为合法碰库）',
+          '本杆母球走过的地方会凝结出寒冰路径，对手回合任意球滑入冰带时摩擦力大幅降低，并会产生明显的打滑偏移（艾斯德斯免疫己方寒冰路径）。',
+          '冰封袋口与寒冰路径持续至对手下一回合结束（切回己方时融化清除）',
+          `开局就绪，冷却 ${GAME_CONFIG.skills.esdeath.cooldownShots} 回合（进球不刷新冷却，未出杆可免费取消）`,
+        ],
+        stats: [
+          { label: '爆发力度', value: 74 },
+          { label: '控球精度', value: 88 },
+          { label: '战术推演', value: 97 },
         ],
       },
     },
@@ -357,6 +433,19 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusActiveBtn: '分身就绪 (Q取消)',
       rudeusActivateBtn: '激活分身 (Q)',
       toastRudeusRefreshed: '分身刷新！',
+      esdeathSkillHeader: '冰霜领域 (封袋 + 寒冰路径)',
+      esdeathReady: (cd) => `就绪 · 冷却 ${cd} 回合`,
+      esdeathActiveBtn: '取消冰霜 (Q)',
+      esdeathActivateBtn: '冰霜领域 (Q)',
+      esdeathPickPocketPrompt: '请点击要封锁的袋口',
+      esdeathPocketSelectedHint: '已锁定封锁袋口（可点击其他袋口切换，瞄准后正常出杆）',
+      snookerTitle: (turn) => `斯诺克 · 第 ${turn} 回合`,
+      snookerScore: (pts) => `得分 ${pts}`,
+      snookerBreak: (pts) => `单杆 +${pts}`,
+      snookerRedsLeft: (n) => `剩余红球 ${n}`,
+      snookerTargetRed: '目标：红球 (1分)',
+      snookerTargetColor: '目标：任意彩球 (2–7分)',
+      snookerEndgameTarget: (colorName) => `清彩阶段 · 目标：${colorName}`,
       cooldownLeft: (n) => `冷却中：还需 ${n} 次出杆`,
       armedCancel: '已激活 (Q取消)',
       activateSkill: '激活技能 (Q)',
@@ -499,14 +588,15 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       initialBreak: (p1) => `${p1} 开球！按住左键向后拖拽或按住 Space 蓄力击球。`,
       cueBallPlaced: (name) => `${name} 已放置自由球，瞄准后蓄力出杆！`,
       lawrenceFired: (speed) =>
-        `Lawrence 发动【狂暴重击】！200% 爆发力度（${speed} px/s），首撞将释放震撼冲击波！`,
+        `劳伦斯发动【狂暴重击】！200% 爆发力度（${speed} px/s），首撞将释放震撼冲击波！`,
       lawrenceDominantStreak: (name, count) =>
         `狂暴连杆！${name} 通过【狂暴重击】击进 ${count} 颗对手彩球且无犯规，保留出杆权继续进攻！`,
       lawrenceCooldownRefreshed: '重击刷新！【狂暴重击】冷却已立即归零！',
-      jebsonFired: 'Jebson 发动【轨迹洞察】！本杆碰库零偏差精准出杆！',
-      yunFired: 'Yun 发动【幽灵母球 · 穿库折跃】！白球穿透阻碍并在首次撞库时折跃穿出！',
-      rudeusFired: 'Rudeus 发动【三重分身】！左右双分身母球与本体等速齐发！',
+      jebsonFired: '杰布森发动【轨迹洞察】！本杆碰库零偏差精准出杆！',
+      yunFired: '云发动【幽灵母球 · 穿库折跃】！白球穿透阻碍并在首次撞库时折跃穿出！',
+      rudeusFired: '鲁迪乌斯发动【三重分身】！左右双分身母球与本体等速齐发！',
       rudeusCooldownRefreshed: '分身刷新！【三重分身】冷却已立即归零！',
+      esdeathFired: '艾斯德斯展开【冰霜领域】！袋口已霜封，母球轨迹正凝结寒冰路径！',
       breakEightRespot: (name) =>
         `${name} 开球直接打进 8 号黑八且无犯规！黑八已重置回置球点，${name} 继续击球（开放球台）。`,
       breakFoul: (reason, opp) =>
@@ -540,6 +630,26 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         `未打进己方目标球，换边至 ${opp} 出杆（目标：8 号黑八）。`,
       switchTurnTargetGroup: (opp, group) =>
         `未打进己方目标球，换边至 ${opp} 出杆（目标：${group}）。`,
+      snookerInitialBreak: (p1) =>
+        `斯诺克开局！由 ${p1} 先手开球（目标：红球 1 分，红彩交替得分）。`,
+      snookerFoul: (shooter, reason, opp, penalty, scratched) =>
+        scratched
+          ? `${shooter} 犯规（${reason}），罚 ${penalty} 分给 ${opp}！${opp} 获得自由球摆放母球。`
+          : `${shooter} 犯规（${reason}），罚 ${penalty} 分给 ${opp}！轮换至 ${opp} 出杆。`,
+      snookerPotRed: (name, count, currentBreak) =>
+        `${name} 击进 ${count} 颗红球（+${count} 分，单杆 ${currentBreak}）！下一杆击打任意彩球。`,
+      snookerPotColor: (name, colorName, pts, currentBreak, toEndgame) =>
+        toEndgame
+          ? `${name} 击进${colorName}（+${pts} 分，单杆 ${currentBreak}）！红球已清完，进入黄→黑清彩阶段！`
+          : `${name} 击进${colorName}（+${pts} 分，单杆 ${currentBreak}）！彩球已复位，继续击打红球。`,
+      snookerEndgamePot: (name, pottedColorName, nextColorName, currentBreak) =>
+        `${name} 清彩击进${pottedColorName}（单杆 ${currentBreak}）！继续击打${nextColorName}。`,
+      snookerRespottedBlack: (tiedScore) =>
+        `双方 ${tiedScore} : ${tiedScore} 战平！触发争黑加赛（黑球已复位，打进黑球即绝杀）。`,
+      snookerFrameWin: (winner, p1Score, p2Score) =>
+        `${winner} 以 ${p1Score} : ${p2Score} 赢得本局斯诺克！`,
+      snookerSwitchTurn: (opp, targetLabel) =>
+        `未进球，换边至 ${opp} 出杆（目标：${targetLabel}）。`,
     },
   },
 
@@ -557,8 +667,11 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       controlsSkill: 'Press Q to Toggle Skill',
       controlsFine: 'Shift Fine Aim · Right-Click / Esc Cancel',
       startMatch: (p1Char, p2Char) => `Start Match (${p1Char} VS ${p2Char})`,
+      ruleEightBall: '8-Ball Pool',
+      ruleSnooker: 'Snooker',
       lawrence: {
         roleTag: 'Power · Shockwave & Dominant Streak',
+        shortTag: '200% · Blast',
         skillName: 'Power Smash',
         summary: 'Pinpoint 200% power strike with a blazing flame trail, cluster-scattering shockwave, and dominant streak.',
         bullets: [
@@ -575,6 +688,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       },
       jebson: {
         roleTag: 'Tactical · Precision Banks & Position',
+        shortTag: '0° · Insight',
         skillName: 'Trajectory Insight',
         summary: 'Predict multi-cushion banks and cue-ball separation with pinpoint precision.',
         bullets: [
@@ -590,6 +704,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       },
       yun: {
         roleTag: 'Phantom · Phase & Rail Warp',
+        shortTag: 'Phase · Warp',
         skillName: 'Ghost Cue · Rail Warp',
         summary: 'Phase straight through blockers and warp across opposite rails on first cushion contact.',
         bullets: [
@@ -606,6 +721,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       },
       rudeus: {
         roleTag: 'Clone · Triple Cue Volley',
+        shortTag: '3× Split',
         skillName: 'Triple Split',
         summary: 'Spawn two matching-speed clone cue balls on both sides of the cue ball and reset cooldown on own-ball pots.',
         bullets: [
@@ -618,6 +734,23 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: 'Power', value: 86 },
           { label: 'Accuracy', value: 82 },
           { label: 'Tactics', value: 94 },
+        ],
+      },
+      esdeath: {
+        roleTag: 'Control · Sealed Pocket & Ice Path',
+        shortTag: 'Seal · Ice',
+        skillName: 'Frost Domain',
+        summary: 'Seal a chosen pocket with an elastic ice barrier and freeze the cue ball path into a slick ice lane.',
+        bullets: [
+          'Pick 1 of the 6 pockets before shooting to seal it with an ice barrier — any ball (including 8-ball & cue) rebounds cleanly (counts as rail)',
+          'Cue ball freezes an ice trail behind it; on the opponent’s turn, balls entering the ice path experience drastically lower friction and a slip deflection (Esdeath is immune to her own ice path).',
+          'Both the sealed pocket and ice path persist until the opponent’s next turn ends (melting when play returns to you)',
+          `Ready at start · ${GAME_CONFIG.skills.esdeath.cooldownShots}-shot cooldown (no pot refresh; free to cancel before shooting)`,
+        ],
+        stats: [
+          { label: 'Power', value: 74 },
+          { label: 'Accuracy', value: 88 },
+          { label: 'Tactics', value: 97 },
         ],
       },
     },
@@ -654,6 +787,19 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusActiveBtn: 'Split On (Q)',
       rudeusActivateBtn: 'Triple Split (Q)',
       toastRudeusRefreshed: 'SPLIT REFRESHED!',
+      esdeathSkillHeader: 'Frost Domain (Seal + Ice Path)',
+      esdeathReady: (cd) => `Ready · ${cd}-Shot Cooldown`,
+      esdeathActiveBtn: 'Cancel Frost (Q)',
+      esdeathActivateBtn: 'Frost Domain (Q)',
+      esdeathPickPocketPrompt: 'Tap a pocket to seal',
+      esdeathPocketSelectedHint: 'Pocket sealed! Tap another pocket to switch, or aim & shoot.',
+      snookerTitle: (turn) => `Snooker · Turn ${turn}`,
+      snookerScore: (pts) => `Score ${pts}`,
+      snookerBreak: (pts) => `Break +${pts}`,
+      snookerRedsLeft: (n) => `${n} Reds Left`,
+      snookerTargetRed: 'Target: Red (1 pt)',
+      snookerTargetColor: 'Target: Any Color (2–7 pts)',
+      snookerEndgameTarget: (colorName) => `Endgame · Target: ${colorName}`,
       cooldownLeft: (n) => `Cooldown: ${n} shot${n > 1 ? 's' : ''} left`,
       armedCancel: 'Armed (Q Cancel)',
       activateSkill: 'Activate (Q)',
@@ -804,6 +950,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       yunFired: 'Yun activated [Ghost Cue · Rail Warp]! Phasing blockers & warping on first rail hit.',
       rudeusFired: 'Rudeus unleashed [Triple Split]! Twin clone cue balls launch alongside the cue ball!',
       rudeusCooldownRefreshed: 'Split Refreshed! Triple Split cooldown reset to 0!',
+      esdeathFired: 'Esdeath unleashed [Frost Domain]! Pocket sealed & ice path freezing across the felt!',
       breakEightRespot: (name) =>
         `${name} pocketed the 8-ball cleanly on the break! 8-ball respotted on Foot Spot — ${name} continues (Open Table).`,
       breakFoul: (reason, opp) =>
@@ -837,6 +984,26 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         `No target ball pocketed. Turn passes to ${opp} (Target: 8-Ball).`,
       switchTurnTargetGroup: (opp, group) =>
         `No target ball pocketed. Turn passes to ${opp} (Target: ${group}).`,
+      snookerInitialBreak: (p1) =>
+        `Snooker frame! ${p1} breaks first (Target: Red 1 pt, then alternate Red & Color).`,
+      snookerFoul: (shooter, reason, opp, penalty, scratched) =>
+        scratched
+          ? `${shooter} fouled (${reason}) — +${penalty} pts to ${opp}! ${opp} gets Ball-in-Hand.`
+          : `${shooter} fouled (${reason}) — +${penalty} pts to ${opp}! Turn passes to ${opp}.`,
+      snookerPotRed: (name, count, currentBreak) =>
+        `${name} potted ${count} Red${count > 1 ? 's' : ''} (+${count}, Break ${currentBreak})! Shoot any Color next.`,
+      snookerPotColor: (name, colorName, pts, currentBreak, toEndgame) =>
+        toEndgame
+          ? `${name} potted ${colorName} (+${pts}, Break ${currentBreak})! All Reds cleared — clear Colors Yellow → Black!`
+          : `${name} potted ${colorName} (+${pts}, Break ${currentBreak})! Color respotted — shoot Red next.`,
+      snookerEndgamePot: (name, pottedColorName, nextColorName, currentBreak) =>
+        `${name} cleared ${pottedColorName} (Break ${currentBreak})! Shoot ${nextColorName} next.`,
+      snookerRespottedBlack: (tiedScore) =>
+        `Tied at ${tiedScore}–${tiedScore}! Re-spotted Black sudden death!`,
+      snookerFrameWin: (winner, p1Score, p2Score) =>
+        `${winner} wins the Snooker frame ${p1Score}–${p2Score}!`,
+      snookerSwitchTurn: (opp, targetLabel) =>
+        `No pot. Turn passes to ${opp} (Target: ${targetLabel}).`,
     },
   },
 };

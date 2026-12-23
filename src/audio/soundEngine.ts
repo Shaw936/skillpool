@@ -396,6 +396,12 @@ class BilliardsSoundEngine {
         osc.frequency.exponentialRampToValueAtTime(armed ? 720 : 320, now + 0.13);
         gain.gain.setValueAtTime(0.24, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      } else if (characterId === 'esdeath') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(armed ? 880 : 1240, now);
+        osc.frequency.exponentialRampToValueAtTime(armed ? 1480 : 660, now + 0.15);
+        gain.gain.setValueAtTime(0.2, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
       } else {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(armed ? 580 : 720, now);
@@ -408,6 +414,55 @@ class BilliardsSoundEngine {
       gain.connect(out);
       osc.start(now);
       osc.stop(now + 0.14);
+    });
+  }
+
+  /**
+   * Crisp crystalline ice-crack impact when a ball rebounds off Esdeath's sealed-pocket barrier.
+   */
+  public playIceCrack(impactSpeed: number): void {
+    if (impactSpeed < 15) return;
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+      const intensity = Math.max(0.18, Math.min(1, impactSpeed / 900));
+      const freqs = [1850, 2940, 4420];
+      freqs.forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = idx === 0 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(f, now);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.88, now + 0.08 + idx * 0.02);
+        g.gain.setValueAtTime(0.16 * intensity * (1 - idx * 0.2), now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.09 + idx * 0.02);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.12 + idx * 0.02);
+      });
+    });
+  }
+
+  /**
+   * Short subtle frost-skate glide shimmer when a ball slips upon entering Esdeath's ice path.
+   */
+  public playIceSlip(): void {
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.getImpulseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(3400, now);
+      bp.frequency.exponentialRampToValueAtTime(5200, now + 0.08);
+      bp.Q.setValueAtTime(2.5, now);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.18, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      noise.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      noise.start(now);
+      noise.stop(now + 0.1);
     });
   }
 

@@ -4,14 +4,26 @@ import {
   TOTAL_CANVAS_HEIGHT,
   TOTAL_CANVAS_WIDTH,
 } from '../config/gameConfig';
-import { computeRudeusClonePositions } from '../engine/physics';
+import {
+  buildSealedPocketSegment,
+  computeRudeusClonePositions,
+} from '../engine/physics';
 import type { CurvePreview, JumpPreview } from '../engine/trajectory';
+import {
+  SNOOKER_BAULK_X,
+  SNOOKER_COLOR_ORDER,
+  SNOOKER_D_RADIUS,
+  getSnookerColorSpot,
+} from '../rules/snookerRules';
 import type {
   AimState,
   Ball,
   BallInHandPreview,
   BurstParticle,
+  FrostDomainState,
+  GhostPassGroup,
   ImpactFlashRing,
+  RuleMode,
   TableGeometry,
   TrajectoryPreview,
   Vec2,
@@ -36,14 +48,22 @@ export interface RenderOptions {
   isJebsonInsight?: boolean;
   /** Yun Ghost Cue active (armed while aiming or phasing during shot) */
   isYunGhost?: boolean;
-  /** Opponent ball group currently passable by Yun's ghost cue ball */
-  ghostPassGroup?: 'solid' | 'stripe' | null;
+  /** Opponent/non-target ball group currently passable by Yun's ghost cue ball */
+  ghostPassGroup?: GhostPassGroup | null;
   /** Whether Yun's ghost cue ball also phases through the 8-ball on this shot */
   ghostPassEight?: boolean;
   /** First target ball ID currently imbued with Yun's Ghost Conduction aura */
   ghostedTargetBallId?: number | null;
   /** Rudeus Triple Split armed while aiming (renders side clone previews) */
   isRudeusArmed?: boolean;
+  /** Active (or melting) Esdeath Frost Domain to render beneath balls */
+  frostDomain?: FrostDomainState | null;
+  /** Opacity multiplier 0..1 for Frost Domain (used for 300ms melt fade-out) */
+  frostDomainAlpha?: number;
+  /** True when Esdeath is armed and highlighting all 6 pockets for sealing selection */
+  isEsdeathPickingPocket?: boolean;
+  /** Pocket currently preview-selected by Esdeath before releasing the shot */
+  esdeathPreviewPocketId?: number | null;
   /** Jump shot (W) airborne clearance & landing preview */
   jumpPreview?: JumpPreview | null;
   /** Curve / Massé shot (E) curved aiming preview */
@@ -60,6 +80,8 @@ export interface RenderOptions {
   powerMultiplier?: number;
   /** Optional debug overlay showing exact physics cushion/jaw segments */
   showPhysicsDebug?: boolean;
+  /** Active table rule mode ('eight_ball' or 'snooker') */
+  ruleMode?: RuleMode;
   geometry?: TableGeometry;
 }
 
@@ -83,6 +105,10 @@ export function renderBilliardsScene(
     ghostPassEight = false,
     ghostedTargetBallId = null,
     isRudeusArmed = false,
+    frostDomain = null,
+    frostDomainAlpha = 1,
+    isEsdeathPickingPocket = false,
+    esdeathPreviewPocketId = null,
     jumpPreview = null,
     curvePreview = null,
     strikeFollowThrough = null,
@@ -91,6 +117,7 @@ export function renderBilliardsScene(
     shakeOffset = { x: 0, y: 0 },
     powerMultiplier = 1,
     showPhysicsDebug = false,
+    ruleMode = 'eight_ball',
     geometry = TABLE_GEOMETRY,
   } = options;
 
@@ -112,13 +139,26 @@ export function renderBilliardsScene(
   ctx.translate(railWidth, railWidth);
 
   // 2. Playing surface felt & markings
-  drawFeltSurface(ctx, playWidth, playHeight);
+  drawFeltSurface(ctx, playWidth, playHeight, ruleMode);
 
   // 3. Recessed rubber cushions & pocket jaw aprons
   drawCushions(ctx, playWidth, playHeight);
 
   // 4. Pocket wells
   drawPockets(ctx, geometry);
+
+  // 4b. Esdeath Frost Domain (Ice Path & Sealed Pocket Barrier rendered on felt beneath balls)
+  if (frostDomain && frostDomainAlpha > 0.01) {
+    drawFrostDomain(ctx, frostDomain, frostDomainAlpha);
+  }
+  if (isEsdeathPickingPocket || esdeathPreviewPocketId !== null) {
+    drawEsdeathPocketPicker(
+      ctx,
+      geometry,
+      isEsdeathPickingPocket,
+      esdeathPreviewPocketId
+    );
+  }
 
   // 5. Optional physics debug overlay (exact collision segments & capture radii)
   if (showPhysicsDebug) {
@@ -390,7 +430,8 @@ function drawDiamondSights(
 function drawFeltSurface(
   ctx: CanvasRenderingContext2D,
   W: number,
-  H: number
+  H: number,
+  ruleMode: RuleMode = 'eight_ball'
 ): void {
   const { feltCenterColor, feltEdgeColor } = GAME_CONFIG.visuals;
   const { headStringX, headSpot, footSpot } = GAME_CONFIG.table;
@@ -411,29 +452,49 @@ function drawFeltSurface(
   ctx.fillStyle = sheen;
   ctx.fillRect(0, 0, W, H);
 
-  // Head string (baulk line)
   ctx.save();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(headStringX, 0);
-  ctx.lineTo(headStringX, H);
-  ctx.stroke();
+  if (ruleMode === 'snooker') {
+    // Authentic Snooker Baulk Line + D-Zone Semicircle + 6 Color Spots
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(SNOOKER_BAULK_X, 0);
+    ctx.lineTo(SNOOKER_BAULK_X, H);
+    ctx.stroke();
 
-  // Head spot
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-  ctx.beginPath();
-  ctx.arc(headSpot.x, headSpot.y, 3.2, 0, Math.PI * 2);
-  ctx.fill();
+    ctx.beginPath();
+    ctx.arc(SNOOKER_BAULK_X, H / 2, SNOOKER_D_RADIUS, Math.PI / 2, (Math.PI * 3) / 2);
+    ctx.stroke();
 
-  // Foot spot (rack apex marker)
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
-  ctx.beginPath();
-  ctx.arc(footSpot.x, footSpot.y, 4, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    for (const cid of SNOOKER_COLOR_ORDER) {
+      const spot = getSnookerColorSpot(cid);
+      ctx.beginPath();
+      ctx.arc(spot.x, spot.y, 3.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Standard 8-Ball Head String, Head Spot & Foot Spot
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(headStringX, 0);
+    ctx.lineTo(headStringX, H);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.beginPath();
+    ctx.arc(headSpot.x, headSpot.y, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.beginPath();
+    ctx.arc(footSpot.x, footSpot.y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
 
   // Subtle inner rail drop shadow onto the felt
   const shadowSize = 14;
@@ -563,6 +624,377 @@ function drawCushions(ctx: CanvasRenderingContext2D, W: number, H: number): void
     0,
     3
   );
+  ctx.restore();
+}
+
+/** Fast deterministic pseudo-random in [0, 1) for stable ice crystal geometry */
+function frostHash(seed: number, idx: number): number {
+  let h = ((seed >>> 0) ^ Math.imul((idx + 1) | 0, 0x9e3779b1)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function drawFrostDomain(
+  ctx: CanvasRenderingContext2D,
+  domain: FrostDomainState,
+  alpha: number
+): void {
+  const r = GAME_CONFIG.physics.ballRadius;
+  const halfW = r * GAME_CONFIG.skills.esdeath.icePathWidthRatio * 0.5;
+  const pts = domain.pathPoints;
+  const nowSec = performance.now() * 0.001;
+  const seed = domain.iceSeed || 1337;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+
+  // 1. Organic Crystalline Frozen Ice Sheet (below balls, above felt)
+  if (pts.length >= 2) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, GAME_CONFIG.table.playWidth, GAME_CONFIG.table.playHeight);
+    ctx.clip();
+
+    // Build smooth normals at every vertex & jagged crystalline frost edges
+    const leftEdge: Vec2[] = [];
+    const rightEdge: Vec2[] = [];
+    const normals: Vec2[] = [];
+
+    for (let i = 0; i < pts.length; i++) {
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(pts.length - 1, i + 1)];
+      const tx = next.x - prev.x;
+      const ty = next.y - prev.y;
+      const len = Math.hypot(tx, ty) || 1;
+      const nx = -ty / len;
+      const ny = tx / len;
+      normals.push({ x: nx, y: ny });
+
+      // Taper ends slightly and add organic jagged frost-crust variation
+      const endTaper =
+        i === 0 || i === pts.length - 1
+          ? 0.58
+          : i === 1 || i === pts.length - 2
+            ? 0.86
+            : 1.0;
+      const jagL = 0.78 + frostHash(seed, i * 3 + 1) * 0.48;
+      const jagR = 0.78 + frostHash(seed, i * 3 + 2) * 0.48;
+      const wL = halfW * endTaper * jagL;
+      const wR = halfW * endTaper * jagR;
+
+      leftEdge.push({ x: pts[i].x + nx * wL, y: pts[i].y + ny * wL });
+      rightEdge.push({ x: pts[i].x - nx * wR, y: pts[i].y - ny * wR });
+    }
+
+    const traceFrozenPolygon = () => {
+      ctx.beginPath();
+      ctx.moveTo(leftEdge[0].x, leftEdge[0].y);
+      for (let i = 1; i < leftEdge.length; i++) {
+        ctx.lineTo(leftEdge[i].x, leftEdge[i].y);
+      }
+      // Rounded crystalline tip at end
+      const endPt = pts[pts.length - 1];
+      const endPrev = pts[pts.length - 2];
+      const eLen = Math.hypot(endPt.x - endPrev.x, endPt.y - endPrev.y) || 1;
+      ctx.lineTo(
+        endPt.x + ((endPt.x - endPrev.x) / eLen) * (halfW * 0.65),
+        endPt.y + ((endPt.y - endPrev.y) / eLen) * (halfW * 0.65)
+      );
+      for (let i = rightEdge.length - 1; i >= 0; i--) {
+        ctx.lineTo(rightEdge[i].x, rightEdge[i].y);
+      }
+      // Rounded crystalline cap at start
+      const startPt = pts[0];
+      const startNext = pts[1];
+      const sLen = Math.hypot(startNext.x - startPt.x, startNext.y - startPt.y) || 1;
+      ctx.lineTo(
+        startPt.x - ((startNext.x - startPt.x) / sLen) * (halfW * 0.65),
+        startPt.y - ((startNext.y - startPt.y) / sLen) * (halfW * 0.65)
+      );
+      ctx.closePath();
+    };
+
+    // 1a. Soft icy mist soaking into the green felt around the frozen crust
+    ctx.save();
+    ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
+    ctx.shadowBlur = 18;
+    traceFrozenPolygon();
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.24)';
+    ctx.fill();
+    ctx.restore();
+
+    // 1b. Clip inside the frozen ice sheet for glacial gradient, crystal facets & ice cracks
+    ctx.save();
+    traceFrozenPolygon();
+    ctx.clip();
+
+    // Subtle cool glacial tint wash
+    const firstP = pts[0];
+    const lastP = pts[pts.length - 1];
+    const iceGrad = ctx.createLinearGradient(firstP.x, firstP.y, lastP.x, lastP.y);
+    iceGrad.addColorStop(0, 'rgba(125, 211, 252, 0.28)');
+    iceGrad.addColorStop(0.5, 'rgba(224, 242, 254, 0.34)');
+    iceGrad.addColorStop(1, 'rgba(56, 189, 248, 0.30)');
+    ctx.fillStyle = iceGrad;
+    ctx.fillRect(0, 0, GAME_CONFIG.table.playWidth, GAME_CONFIG.table.playHeight);
+
+    // Translucent crystalline ice facets / glacial polygons scattered inside the sheet
+    for (let i = 1; i < pts.length - 1; i += 2) {
+      const h1 = frostHash(seed + 11, i);
+      const h2 = frostHash(seed + 23, i);
+      const h3 = frostHash(seed + 37, i);
+      const p = pts[i];
+      const n = normals[i];
+      const lat = (h1 - 0.5) * halfW * 1.1;
+      const cx = p.x + n.x * lat;
+      const cy = p.y + n.y * lat;
+      const size = 6 + h2 * 11;
+      const ang = h3 * Math.PI * 2;
+      const shimmer = 0.08 + 0.1 * Math.sin(nowSec * 2.1 + i * 0.9);
+
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * size, cy + Math.sin(ang) * size);
+      ctx.lineTo(
+        cx + Math.cos(ang + 2.1) * size * 0.72,
+        cy + Math.sin(ang + 2.1) * size * 0.72
+      );
+      ctx.lineTo(
+        cx + Math.cos(ang + 4.3) * size * 0.85,
+        cy + Math.sin(ang + 4.3) * size * 0.85
+      );
+      ctx.closePath();
+      ctx.fillStyle = `rgba(224, 242, 254, ${shimmer.toFixed(3)})`;
+      ctx.fill();
+    }
+
+    // Crisp angular ice stress-cracks & frost veins branching inside the sheet
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let i = 1; i < pts.length - 1; i += 2) {
+      if (frostHash(seed + 53, i) < 0.32) continue;
+      const p = pts[i];
+      const n = normals[i];
+      const startSide = frostHash(seed + 61, i) < 0.5 ? 1 : -1;
+      const sx = p.x + n.x * startSide * halfW * (0.25 + frostHash(seed + 67, i) * 0.55);
+      const sy = p.y + n.y * startSide * halfW * (0.25 + frostHash(seed + 67, i) * 0.55);
+      const crackAngle = frostHash(seed + 71, i) * Math.PI * 2;
+      const len1 = 7 + frostHash(seed + 79, i) * 11;
+      const mx = sx + Math.cos(crackAngle) * len1;
+      const my = sy + Math.sin(crackAngle) * len1;
+      const bend = crackAngle + (frostHash(seed + 83, i) - 0.5) * 1.1;
+      const len2 = 5 + frostHash(seed + 89, i) * 9;
+      const ex = mx + Math.cos(bend) * len2;
+      const ey = my + Math.sin(bend) * len2;
+
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(mx, my);
+      ctx.lineTo(ex, ey);
+      ctx.strokeStyle = 'rgba(240, 249, 255, 0.52)';
+      ctx.lineWidth = 1.05;
+      ctx.stroke();
+
+      // Tiny fork branch
+      if (frostHash(seed + 97, i) > 0.5) {
+        const forkAng = bend + (frostHash(seed + 101, i) > 0.5 ? 0.65 : -0.65);
+        ctx.beginPath();
+        ctx.moveTo(mx, my);
+        ctx.lineTo(mx + Math.cos(forkAng) * 6, my + Math.sin(forkAng) * 6);
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.42)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+
+    // 1c. Delicate frosted crust perimeter rim (gives crisp frozen-edge definition)
+    traceFrozenPolygon();
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.48)';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    // 1d. Live drifting snowflakes & twinkling frost stars floating gently over the ice sheet
+    const flakeCount = Math.min(54, Math.max(16, Math.floor(pts.length * 1.1)));
+    for (let k = 0; k < flakeCount; k++) {
+      const idxF = frostHash(seed + 211, k) * (pts.length - 1);
+      const i0 = Math.floor(idxF);
+      const i1 = Math.min(pts.length - 1, i0 + 1);
+      const frac = idxF - i0;
+      const baseX = pts[i0].x + (pts[i1].x - pts[i0].x) * frac;
+      const baseY = pts[i0].y + (pts[i1].y - pts[i0].y) * frac;
+
+      const speed = 0.28 + frostHash(seed + 223, k) * 0.45;
+      const phase = (nowSec * speed + frostHash(seed + 227, k)) % 1;
+      const fade = Math.sin(phase * Math.PI); // Smooth fade-in and fade-out
+      const spreadX = (frostHash(seed + 229, k) - 0.5) * halfW * 2.4;
+      const spreadY = (frostHash(seed + 233, k) - 0.5) * halfW * 2.4;
+      const swayX = Math.sin(nowSec * 1.8 + k * 2.3) * 5.5;
+      const driftY = (phase - 0.5) * 26;
+
+      const fx = baseX + spreadX + swayX;
+      const fy = baseY + spreadY + driftY;
+      const radius = 0.9 + frostHash(seed + 239, k) * 2.0;
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha * fade * 0.92));
+
+      if (k % 5 === 0) {
+        // Tiny twinkling 4-point frost glint star
+        const arm = radius * 2.1;
+        ctx.strokeStyle = '#f0f9ff';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(fx - arm, fy);
+        ctx.lineTo(fx + arm, fy);
+        ctx.moveTo(fx, fy - arm);
+        ctx.lineTo(fx, fy + arm);
+        ctx.stroke();
+      } else {
+        // Soft glowing snow dot (matches gentle drifting snowfall feel)
+        const sGrad = ctx.createRadialGradient(fx, fy, 0, fx, fy, radius * 2.2);
+        sGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+        sGrad.addColorStop(0.5, 'rgba(224, 242, 254, 0.55)');
+        sGrad.addColorStop(1, 'rgba(186, 230, 253, 0)');
+        ctx.fillStyle = sGrad;
+        ctx.beginPath();
+        ctx.arc(fx, fy, radius * 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // 2. Sealed Pocket Crystalline Ice Barrier
+  if (domain.sealedPocketId !== null) {
+    const seg = buildSealedPocketSegment(domain.sealedPocketId);
+    if (seg) {
+      drawIceBarrierSegment(ctx, seg.a, seg.b, false);
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawIceBarrierSegment(
+  ctx: CanvasRenderingContext2D,
+  a: Vec2,
+  b: Vec2,
+  isPreview: boolean
+): void {
+  const nowSec = performance.now() * 0.001;
+  const pulse = 0.5 + 0.5 * Math.sin(nowSec * 5.2);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+
+  ctx.save();
+
+  // Build jagged crystalline ice-wall polygon along segment AB
+  const thick = isPreview ? 5 : 7.5;
+  const steps = 6;
+  const topPts: Vec2[] = [];
+  const botPts: Vec2[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const bx = a.x + dx * t;
+    const by = a.y + dy * t;
+    const spike = i === 0 || i === steps ? 0.45 : i % 2 === 1 ? 1.25 : 0.85;
+    topPts.push({ x: bx + nx * thick * spike, y: by + ny * thick * spike });
+    botPts.push({ x: bx - nx * thick * (spike * 0.85), y: by - ny * thick * (spike * 0.85) });
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(topPts[0].x, topPts[0].y);
+  for (let i = 1; i < topPts.length; i++) ctx.lineTo(topPts[i].x, topPts[i].y);
+  for (let i = botPts.length - 1; i >= 0; i--) ctx.lineTo(botPts[i].x, botPts[i].y);
+  ctx.closePath();
+
+  ctx.shadowColor = 'rgba(56, 189, 248, 0.75)';
+  ctx.shadowBlur = isPreview ? 10 : 16;
+  const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+  grad.addColorStop(0, isPreview ? 'rgba(125, 211, 252, 0.55)' : 'rgba(56, 189, 248, 0.78)');
+  grad.addColorStop(0.5, isPreview ? 'rgba(224, 242, 254, 0.78)' : 'rgba(224, 242, 254, 0.94)');
+  grad.addColorStop(1, isPreview ? 'rgba(125, 211, 252, 0.55)' : 'rgba(56, 189, 248, 0.78)');
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.strokeStyle = isPreview
+    ? `rgba(224, 242, 254, ${(0.65 + pulse * 0.3).toFixed(2)})`
+    : '#f0f9ff';
+  ctx.lineWidth = isPreview ? 1.5 : 1.8;
+  ctx.stroke();
+
+  // Internal crystal facet lines across the ice barrier
+  if (!isPreview) {
+    ctx.beginPath();
+    for (let i = 1; i < steps; i++) {
+      ctx.moveTo(topPts[i].x, topPts[i].y);
+      ctx.lineTo(botPts[Math.min(steps, i + 1)].x, botPts[Math.min(steps, i + 1)].y);
+    }
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Subtle drifting snow specks around the sealed ice barrier
+    for (let k = 0; k < 6; k++) {
+      const phase = (nowSec * (0.4 + k * 0.07) + k * 0.19) % 1;
+      const fade = Math.sin(phase * Math.PI);
+      const t = (k + 0.5) / 6;
+      const fx = a.x + dx * t + ux * Math.sin(nowSec * 2 + k) * 4;
+      const fy = a.y + dy * t + (phase - 0.5) * 22;
+      ctx.globalAlpha = fade * 0.9;
+      ctx.fillStyle = '#f0f9ff';
+      ctx.beginPath();
+      ctx.arc(fx, fy, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawEsdeathPocketPicker(
+  ctx: CanvasRenderingContext2D,
+  geometry: TableGeometry,
+  isPicking: boolean,
+  selectedPocketId: number | null
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.007);
+
+  ctx.save();
+  if (isPicking) {
+    for (const pocket of geometry.pockets) {
+      const isSelected = pocket.id === selectedPocketId;
+      const ringR = pocket.visualRadius + (isSelected ? 10 : 8 + pulse * 6);
+      ctx.beginPath();
+      ctx.arc(pocket.x, pocket.y, ringR, 0, Math.PI * 2);
+      ctx.fillStyle = isSelected
+        ? 'rgba(56, 189, 248, 0.34)'
+        : `rgba(56, 189, 248, ${(0.14 + pulse * 0.14).toFixed(2)})`;
+      ctx.fill();
+      ctx.strokeStyle = isSelected
+        ? '#e0f2fe'
+        : `rgba(125, 211, 252, ${(0.72 + pulse * 0.25).toFixed(2)})`;
+      ctx.lineWidth = isSelected ? 3.2 : 2.2;
+      ctx.stroke();
+    }
+  }
+
+  if (selectedPocketId !== null) {
+    const seg = buildSealedPocketSegment(selectedPocketId);
+    if (seg) {
+      drawIceBarrierSegment(ctx, seg.a, seg.b, true);
+    }
+  }
   ctx.restore();
 }
 
@@ -1200,7 +1632,10 @@ function drawBall(
   isPassableTarget = false
 ): void {
   const baseRadius = GAME_CONFIG.physics.ballRadius;
-  const color = GAME_CONFIG.visuals.ballColors[ball.id] ?? '#ffffff';
+  const color =
+    ball.group === 'red'
+      ? '#dc2626'
+      : (GAME_CONFIG.visuals.ballColors[ball.id] ?? '#ffffff');
   const z = ball.pocketed ? 0 : Math.max(0, ball.z ?? 0);
 
   let x = ball.x;
@@ -1302,8 +1737,8 @@ function drawBall(
     ctx.fill();
   }
 
-  // Number medallion for object balls (1..15)
-  if (ball.id > 0) {
+  // Number medallion for 8-ball object balls (1..15); Snooker red & color balls are solid unnumbered spheres
+  if (ball.id > 0 && ball.group !== 'red' && ball.group !== 'color') {
     const badgeR = radius * 0.47;
     ctx.beginPath();
     ctx.arc(x, y, badgeR, 0, Math.PI * 2);

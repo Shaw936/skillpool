@@ -11,6 +11,8 @@ export interface InputCallbacks {
   isBallInHand: () => boolean;
   onBallInHandHover: (pos: Vec2) => void;
   onBallInHandPlace: (pos: Vec2) => void;
+  /** Optional intercept for table taps (e.g. Esdeath selecting/switching a pocket to seal). Return true to consume. */
+  onTableTap?: (pos: Vec2) => boolean;
   onAimChange: (aim: AimState) => void;
   onShoot: (angleRad: number, normalizedPower: number) => void;
 }
@@ -207,6 +209,9 @@ export class BilliardsInputController {
     }
 
     const pt = this.clientToTable(e.clientX, e.clientY);
+    if (this.callbacks.onTableTap?.(pt)) {
+      return;
+    }
     const isTouchGesture = e.pointerType === 'touch' || this.touchSeparatedMode;
 
     if (this.callbacks.isBallInHand()) {

@@ -1,9 +1,18 @@
-import { GAME_CONFIG, TABLE_GEOMETRY } from '../config/gameConfig';
+import {
+  GAME_CONFIG,
+  ICE_DEFLECT_MAX_DEG,
+  ICE_DEFLECT_MIN_DEG,
+  TABLE_GEOMETRY,
+} from '../config/gameConfig';
 import type {
   Ball,
   BallCollisionEvent,
   CushionCollisionEvent,
   CushionSegment,
+  FrostDomainState,
+  GhostPassGroup,
+  IceBarrierHitEvent,
+  IceSlipEvent,
   PhysicsStepEvents,
   RailWarpEvent,
   ShotMode,
@@ -252,7 +261,8 @@ function resolveBallCushion(
   radius: number,
   subDt: number,
   cushionDeviationDeg = 0,
-  randFn: () => number = Math.random
+  randFn: () => number = Math.random,
+  overrideRestitution?: number
 ): CushionCollisionEvent | null {
   const closest = closestPointOnSegment(ball.x, ball.y, seg.a, seg.b);
   const dx = ball.x - closest.x;
@@ -299,9 +309,12 @@ function resolveBallCushion(
       ball.y += ny * penetration;
     }
 
-    const restitution = seg.isJaw
-      ? GAME_CONFIG.physics.jawRestitution
-      : GAME_CONFIG.physics.cushionRestitution;
+    const restitution =
+      overrideRestitution !== undefined
+        ? overrideRestitution
+        : seg.isJaw
+          ? GAME_CONFIG.physics.jawRestitution
+          : GAME_CONFIG.physics.cushionRestitution;
     const impulse = -(1 + restitution) * vn;
     ball.vx += impulse * nx;
     ball.vy += impulse * ny;
@@ -467,6 +480,153 @@ export interface GhostConductionState {
   ghostedTargetBallId: number | null;
 }
 
+export interface BallIceTrackState {
+  onIce: boolean;
+  iceEnterCount: number;
+  lastIceDeflectTime: number;
+}
+
+export interface FrostPhysicsContext {
+  domain: FrostDomainState;
+  /** True only during the shot in which Esdeath is actively painting new ice path vertices */
+  isLayingIce: boolean;
+  /** When false (e.g. Esdeath's own turn/streak), balls are immune to the ice path's slip & low friction */
+  applyIcePhysics?: boolean;
+  /** Accumulated deterministic simulation time (seconds) for slip cooldown */
+  simTime: number;
+  /** Per-ball ice entry tracking state (cleared on domain melt / match reset) */
+  ballIceStates: Map<number, BallIceTrackState>;
+}
+
+/**
+ * Constructs the exact temporary ice barrier segment sealing a chosen pocket mouth (0..5),
+ * positioned strictly outside the pocket capture circle so no ball can tunnel in.
+ * Shared by both `physics.ts` and `tableRenderer.ts`.
+ */
+export function buildSealedPocketSegment(pocketId: number): CushionSegment | null {
+  const { playWidth: W, playHeight: H, cornerPocketMouth: cm, sidePocketMouth: sm } =
+    GAME_CONFIG.table;
+  const midX = W / 2;
+
+  switch (pocketId) {
+    case 0: // top-left
+      return { id: 'frost-seal-0', a: { x: cm, y: 0 }, b: { x: 0, y: cm }, isJaw: false };
+    case 1: // top-mid
+      return { id: 'frost-seal-1', a: { x: midX - sm, y: 0 }, b: { x: midX + sm, y: 0 }, isJaw: false };
+    case 2: // top-right
+      return { id: 'frost-seal-2', a: { x: W - cm, y: 0 }, b: { x: W, y: cm }, isJaw: false };
+    case 3: // bottom-left
+      return { id: 'frost-seal-3', a: { x: 0, y: H - cm }, b: { x: cm, y: H }, isJaw: false };
+    case 4: // bottom-mid
+      return { id: 'frost-seal-4', a: { x: midX - sm, y: H }, b: { x: midX + sm, y: H }, isJaw: false };
+    case 5: // bottom-right
+      return { id: 'frost-seal-5', a: { x: W, y: H - cm }, b: { x: W - cm, y: H }, isJaw: false };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Pure deterministic hash computing the signed ice-slip deflection angle (in degrees)
+ * from (iceSeed, ballId, enterCount). Zero Math.random() so online peers match bit-for-bit.
+ */
+export function deterministicIceDeflectionDeg(
+  iceSeed: number,
+  ballId: number,
+  enterCount: number
+): number {
+  let h =
+    ((iceSeed >>> 0) ^
+      Math.imul((ballId + 17) | 0, 0x9e3779b1) ^
+      Math.imul((enterCount + 31) | 0, 0x85ebca6b)) >>>
+    0;
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0;
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39) >>> 0;
+  h = (h ^ (h >>> 15)) >>> 0;
+  const sign = (h & 1) === 0 ? 1 : -1;
+  const u = ((h >>> 1) & 0xffff) / 0xffff;
+  const mag = ICE_DEFLECT_MIN_DEG + u * (ICE_DEFLECT_MAX_DEG - ICE_DEFLECT_MIN_DEG);
+  return sign * mag;
+}
+
+function isPointOnIcePath(
+  px: number,
+  py: number,
+  points: Vec2[],
+  maxSegCount: number,
+  halfWidthSq: number
+): boolean {
+  if (maxSegCount <= 0 || points.length < 2) return false;
+  const limit = Math.min(maxSegCount, points.length - 1);
+  for (let i = 0; i < limit; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const c = closestPointOnSegment(px, py, a, b);
+    const dx = px - c.x;
+    const dy = py - c.y;
+    if (dx * dx + dy * dy <= halfWidthSq) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Trims the trailing vertices of Esdeath's ice path within `clearRadius` of the cue ball's
+ * final resting spot so the opponent's cue ball starts on normal felt and doesn't slip in every direction.
+ */
+export function trimIcePathTailNearCueBall(
+  pathPoints: Vec2[],
+  cueBallPos: Vec2
+): void {
+  const clearR = GAME_CONFIG.physics.ballRadius * (GAME_CONFIG.skills.esdeath.icePathWidthRatio * 0.5 + 1.15);
+  const clearRSq = clearR * clearR;
+  while (pathPoints.length > 0) {
+    const last = pathPoints[pathPoints.length - 1];
+    const dx = last.x - cueBallPos.x;
+    const dy = last.y - cueBallPos.y;
+    if (dx * dx + dy * dy <= clearRSq) {
+      pathPoints.pop();
+    } else {
+      break;
+    }
+  }
+}
+
+/**
+ * Seeds per-ball `onIce` state at the start of a shot so balls ALREADY resting on the ice path
+ * do not falsely trigger an "entering ice" slip deflection on frame 1 of the shot.
+ */
+export function seedBallIceStatesForShot(
+  balls: Ball[],
+  domain: FrostDomainState,
+  ballIceStates: Map<number, BallIceTrackState>
+): void {
+  const halfWidthSq =
+    (GAME_CONFIG.physics.ballRadius * GAME_CONFIG.skills.esdeath.icePathWidthRatio * 0.5) ** 2;
+  const segCount = Math.max(0, domain.pathPoints.length - 1);
+  for (const b of balls) {
+    if (b.pocketed) continue;
+    const currentlyOnIce = isPointOnIcePath(
+      b.x,
+      b.y,
+      domain.pathPoints,
+      segCount,
+      halfWidthSq
+    );
+    const existing = ballIceStates.get(b.id);
+    if (existing) {
+      existing.onIce = currentlyOnIce;
+    } else {
+      ballIceStates.set(b.id, {
+        onIce: currentlyOnIce,
+        iceEnterCount: 0,
+        lastIceDeflectTime: -999,
+      });
+    }
+  }
+}
+
 /**
  * Pure deterministic rail-warp coordinate mapping shared by BOTH `physics.ts`
  * and `trajectory.ts` so aiming previews and actual shots match to sub-pixel precision.
@@ -623,11 +783,12 @@ export function stepPhysics(
   geometry: TableGeometry = TABLE_GEOMETRY,
   cushionDeviationDeg = 0,
   randFn: () => number = Math.random,
-  ghostPassGroup: 'solid' | 'stripe' | null = null,
+  ghostPassGroup: GhostPassGroup | null = null,
   ghostPassEight = false,
   shockwaveState?: ShockwaveTriggerState,
   railWarpState?: RailWarpState,
-  ghostConductionState?: GhostConductionState
+  ghostConductionState?: GhostConductionState,
+  frostCtx?: FrostPhysicsContext
 ): PhysicsStepEvents {
   const {
     ballRadius,
@@ -646,6 +807,8 @@ export function stepPhysics(
   const newlyPocketedIds: number[] = [];
   let shockwavePoint: Vec2 | null = null;
   let railWarpEvent: RailWarpEvent | null = null;
+  const iceBarrierHits: IceBarrierHitEvent[] = [];
+  const iceSlipEvents: IceSlipEvent[] = [];
 
   // Advance sink animations for already-pocketed balls
   const sinkRate = dt / GAME_CONFIG.visuals.sinkAnimDuration;
@@ -686,6 +849,23 @@ export function stepPhysics(
   const curveDecayFactor = Math.exp(-GAME_CONFIG.physics.curveSpinDecay * subDt);
   const linearDecel = rollingFriction * subDt;
   const { jumpGravity, jumpBounceRestitution } = GAME_CONFIG.physics;
+  const {
+    iceFrictionMultiplier,
+    icePathWidthRatio,
+    icePathSampleDist,
+    icePathMaxPoints,
+    iceSlipMinSpeed,
+    iceSlipCooldownSec,
+    iceBarrierRestitution,
+  } = GAME_CONFIG.skills.esdeath;
+  const iceDragFactor = Math.exp(-linearDrag * iceFrictionMultiplier * subDt);
+  const iceLinearDecel = rollingFriction * iceFrictionMultiplier * subDt;
+  const iceHalfWidthSq = (ballRadius * icePathWidthRatio * 0.5) ** 2;
+  const iceSampleDistSq = icePathSampleDist * icePathSampleDist;
+  const activeFrostDomain = frostCtx?.domain.active ? frostCtx.domain : null;
+  const sealedPocketId = activeFrostDomain?.sealedPocketId ?? null;
+  const sealedBarrierSeg =
+    sealedPocketId !== null ? buildSealedPocketSegment(sealedPocketId) : null;
 
   // Hard outer clamp bounds (behind pocket jaws) as an absolute anti-escape guard
   const minBoundX = -jawDepth;
@@ -694,6 +874,10 @@ export function stepPhysics(
   const maxBoundY = playHeight + jawDepth;
 
   for (let step = 0; step < subSteps; step++) {
+    if (frostCtx) {
+      frostCtx.simTime += subDt;
+    }
+
     // 1. Integrate positions, vertical jump arc, lateral curve spin & rolling phase
     for (const b of balls) {
       if (b.pocketed) continue;
@@ -743,13 +927,35 @@ export function stepPhysics(
         b.rollPhase = (b.rollPhase + distMoved / ballRadius) % (Math.PI * 2);
         b.rollAngle = Math.atan2(dy, dx);
       }
+
+      // Esdeath Ice Path generation: sample cue ball position every ~12px while laying ice
+      if (
+        frostCtx?.isLayingIce &&
+        activeFrostDomain &&
+        b.id === 0 &&
+        (b.z ?? 0) === 0 &&
+        activeFrostDomain.pathPoints.length < icePathMaxPoints
+      ) {
+        const pts = activeFrostDomain.pathPoints;
+        if (pts.length === 0) {
+          pts.push({ x: b.x, y: b.y });
+        } else {
+          const last = pts[pts.length - 1];
+          const sdx = b.x - last.x;
+          const sdy = b.y - last.y;
+          if (sdx * sdx + sdy * sdy >= iceSampleDistSq) {
+            pts.push({ x: b.x, y: b.y });
+          }
+        }
+      }
     }
 
-    // 2. Pocket capture check (skip balls soaring high above the pocket lip)
+    // 2. Pocket capture check (skip balls soaring high above the pocket lip or hitting a frost-sealed pocket)
     for (const b of balls) {
       if (b.pocketed) continue;
       if ((b.z ?? 0) >= ballRadius * 0.85) continue;
       for (const pocket of geometry.pockets) {
+        if (sealedPocketId !== null && pocket.id === sealedPocketId) continue;
         const dx = b.x - pocket.x;
         const dy = b.y - pocket.y;
         if (dx * dx + dy * dy <= pocket.captureRadius * pocket.captureRadius) {
@@ -878,9 +1084,40 @@ export function stepPhysics(
         }
       }
 
-      // 3b. Ball-cushion & pocket-jaw collisions
+      // 3b. Ball-cushion, pocket-jaw & Esdeath sealed-pocket ice barrier collisions
       for (const b of balls) {
         if (b.pocketed) continue;
+
+        if (sealedBarrierSeg) {
+          const iceCol = resolveBallCushion(
+            b,
+            sealedBarrierSeg,
+            ballRadius,
+            subDt,
+            0,
+            randFn,
+            iceBarrierRestitution
+          );
+          if (iceCol) {
+            b.curveAccel = 0;
+            stepCushionCollisions.push(iceCol);
+            iceBarrierHits.push({
+              point: iceCol.point,
+              impactSpeed: iceCol.impactSpeed,
+            });
+            if (telemetry) {
+              telemetry.cushionCollisions.push(iceCol);
+              telemetry.cushionHitCount++;
+              if (telemetry.firstContactBallId !== null) {
+                telemetry.cushionHitAfterContact = true;
+              }
+              if (iceCol.impactSpeed > telemetry.maxImpactSpeed) {
+                telemetry.maxImpactSpeed = iceCol.impactSpeed;
+              }
+            }
+          }
+        }
+
         for (const seg of geometry.cushions) {
           // Yun's Rail Warp: first contact with a main rail teleports cue ball to the opposite rail
           if (b.id === 0 && railWarpState && railWarpState.remainingWarps > 0 && !seg.isJaw) {
@@ -950,16 +1187,76 @@ export function stepPhysics(
         continue;
       }
 
-      b.vx *= dragFactor;
-      b.vy *= dragFactor;
+      // Esdeath Ice Path: deterministic entry slip deflection + low-friction gliding
+      // (skipped when applyIcePhysics === false so Esdeath is immune to her own ice path)
+      let ballOnIce = false;
+      if (
+        activeFrostDomain &&
+        frostCtx &&
+        frostCtx.applyIcePhysics !== false &&
+        activeFrostDomain.pathPoints.length >= 2
+      ) {
+        const totalSegs = activeFrostDomain.pathPoints.length - 1;
+        // Prevent self-interference while the cue ball is actively laying fresh ice behind itself
+        const testableSegs =
+          frostCtx.isLayingIce && b.id === 0 ? Math.max(0, totalSegs - 4) : totalSegs;
+        ballOnIce = isPointOnIcePath(
+          b.x,
+          b.y,
+          activeFrostDomain.pathPoints,
+          testableSegs,
+          iceHalfWidthSq
+        );
+
+        let track = frostCtx.ballIceStates.get(b.id);
+        if (!track) {
+          track = { onIce: false, iceEnterCount: 0, lastIceDeflectTime: -999 };
+          frostCtx.ballIceStates.set(b.id, track);
+        }
+
+        if (!track.onIce && ballOnIce) {
+          const curSpeed = Math.hypot(b.vx, b.vy);
+          if (
+            curSpeed > iceSlipMinSpeed &&
+            frostCtx.simTime - track.lastIceDeflectTime >= iceSlipCooldownSec
+          ) {
+            const deflectDeg = deterministicIceDeflectionDeg(
+              activeFrostDomain.iceSeed,
+              b.id,
+              track.iceEnterCount
+            );
+            const rad = (deflectDeg * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const nvx = b.vx * cos - b.vy * sin;
+            const nvy = b.vx * sin + b.vy * cos;
+            b.vx = nvx;
+            b.vy = nvy;
+            track.iceEnterCount += 1;
+            track.lastIceDeflectTime = frostCtx.simTime;
+            iceSlipEvents.push({
+              point: { x: b.x, y: b.y },
+              ballId: b.id,
+              angleDeg: deflectDeg,
+            });
+          }
+        }
+        track.onIce = ballOnIce;
+      }
+
+      const activeDrag = ballOnIce ? iceDragFactor : dragFactor;
+      const activeDecel = ballOnIce ? iceLinearDecel : linearDecel;
+
+      b.vx *= activeDrag;
+      b.vy *= activeDrag;
 
       const speed = Math.hypot(b.vx, b.vy);
-      if (speed <= stopSpeedThreshold || speed <= linearDecel) {
+      if (speed <= stopSpeedThreshold || speed <= activeDecel) {
         b.vx = 0;
         b.vy = 0;
         b.curveAccel = 0;
       } else {
-        const nextSpeed = speed - linearDecel;
+        const nextSpeed = speed - activeDecel;
         const scale = nextSpeed / speed;
         b.vx *= scale;
         b.vy *= scale;
@@ -975,5 +1272,7 @@ export function stepPhysics(
     subStepsUsed: subSteps,
     shockwavePoint,
     railWarpEvent,
+    iceBarrierHits: iceBarrierHits.length > 0 ? iceBarrierHits : undefined,
+    iceSlipEvents: iceSlipEvents.length > 0 ? iceSlipEvents : undefined,
   };
 }

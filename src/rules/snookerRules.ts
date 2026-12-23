@@ -1,0 +1,615 @@
+import { GAME_CONFIG } from '../config/gameConfig';
+import { TRANSLATIONS, type Locale } from '../i18n/translations';
+import type {
+  Ball,
+  BallGroup,
+  MatchState,
+  PlayerId,
+  ShotTelemetry,
+  Vec2,
+} from '../types/game';
+import { getOpponent, type ShotEvaluationResult } from './eightBallRules';
+
+/** Snooker color ball IDs in official clearance order (Yellow -> Black) */
+export const SNOOKER_COLOR_ORDER = [21, 22, 23, 24, 25, 26] as const;
+
+export const SNOOKER_BAULK_X = 220;
+export const SNOOKER_D_RADIUS = 80;
+
+export function getSnookerBallGroup(id: number): BallGroup {
+  if (id === 0) return 'cue';
+  if (id >= 1 && id <= 15) return 'red';
+  return 'color';
+}
+
+export function getSnookerBallPoints(id: number): number {
+  if (id >= 1 && id <= 15) return 1;
+  switch (id) {
+    case 21:
+      return 2; // Yellow
+    case 22:
+      return 3; // Green
+    case 23:
+      return 4; // Brown
+    case 24:
+      return 5; // Blue
+    case 25:
+      return 6; // Pink
+    case 26:
+      return 7; // Black
+    default:
+      return 0;
+  }
+}
+
+export function getSnookerColorSpot(id: number): Vec2 {
+  const { playWidth: W, playHeight: H } = GAME_CONFIG.table;
+  const midY = H / 2;
+  switch (id) {
+    case 21:
+      return { x: SNOOKER_BAULK_X, y: midY + SNOOKER_D_RADIUS }; // Yellow (bottom-D)
+    case 22:
+      return { x: SNOOKER_BAULK_X, y: midY - SNOOKER_D_RADIUS }; // Green (top-D)
+    case 23:
+      return { x: SNOOKER_BAULK_X, y: midY }; // Brown (center baulk)
+    case 24:
+      return { x: W / 2, y: midY }; // Blue (table center)
+    case 25:
+      return { x: 696, y: midY }; // Pink (just left of red apex)
+    case 26:
+      return { x: 905, y: midY }; // Black (foot spot)
+    default:
+      return { x: W / 2, y: midY };
+  }
+}
+
+export function formatSnookerColorName(id: number, locale: Locale): string {
+  if (locale === 'en') {
+    switch (id) {
+      case 21:
+        return 'Yellow (2)';
+      case 22:
+        return 'Green (3)';
+      case 23:
+        return 'Brown (4)';
+      case 24:
+        return 'Blue (5)';
+      case 25:
+        return 'Pink (6)';
+      case 26:
+        return 'Black (7)';
+      default:
+        return 'Color';
+    }
+  }
+  switch (id) {
+    case 21:
+      return '黄球 (2分)';
+    case 22:
+      return '绿球 (3分)';
+    case 23:
+      return '棕球 (4分)';
+    case 24:
+      return '蓝球 (5分)';
+    case 25:
+      return '粉球 (6分)';
+    case 26:
+      return '黑球 (7分)';
+    default:
+      return '彩球';
+  }
+}
+
+/**
+ * Creates a full 22-ball Snooker rack (1 Cue Ball + 15 Reds + 6 Colors on official spots).
+ */
+export function createSnookerRack(): Ball[] {
+  const r = GAME_CONFIG.physics.ballRadius;
+  const d = r * 2 + GAME_CONFIG.physics.rackGap;
+  const rowDx = (Math.sqrt(3) / 2) * d;
+  const midY = GAME_CONFIG.table.playHeight / 2;
+
+  const balls: Ball[] = [
+    // Cue ball starting inside the D-zone
+    {
+      id: 0,
+      group: 'cue',
+      x: SNOOKER_BAULK_X - 42,
+      y: midY + 32,
+      vx: 0,
+      vy: 0,
+      pocketed: false,
+      sinkProgress: 0,
+      rollPhase: 0,
+      rollAngle: 0,
+    },
+  ];
+
+  // 15 Reds in a crisp 5-row triangle just right of Pink
+  const apexX = 728;
+  let redId = 1;
+  for (let row = 0; row < 5; row++) {
+    const x = apexX + row * rowDx;
+    for (let col = 0; col <= row; col++) {
+      const y = midY + (col - row / 2) * d;
+      balls.push({
+        id: redId++,
+        group: 'red',
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        pocketed: false,
+        sinkProgress: 0,
+        rollPhase: 0,
+        rollAngle: 0,
+      });
+    }
+  }
+
+  // 6 Colored balls on their official spots
+  for (const colorId of SNOOKER_COLOR_ORDER) {
+    const spot = getSnookerColorSpot(colorId);
+    balls.push({
+      id: colorId,
+      group: 'color',
+      x: spot.x,
+      y: spot.y,
+      vx: 0,
+      vy: 0,
+      pocketed: false,
+      sinkProgress: 0,
+      rollPhase: 0,
+      rollAngle: 0,
+    });
+  }
+
+  return balls;
+}
+
+export function createInitialSnookerMatchState(
+  p1Name = '玩家 1',
+  p2Name = '玩家 2',
+  locale: Locale = 'zh'
+): MatchState {
+  const b = TRANSLATIONS[locale].banners;
+  return {
+    ruleMode: 'snooker',
+    snooker: {
+      targetPhase: 'red',
+      endgameNextColorId: 21,
+      scores: { 1: 0, 2: 0 },
+      currentBreak: 0,
+    },
+    phase: 'aiming',
+    currentPlayer: 1,
+    isBreakShot: true,
+    tableState: 'assigned',
+    players: {
+      1: {
+        id: 1,
+        name: p1Name,
+        group: null,
+        shotsTaken: 0,
+        foulsCommitted: 0,
+        streakCount: 0,
+      },
+      2: {
+        id: 2,
+        name: p2Name,
+        group: null,
+        shotsTaken: 0,
+        foulsCommitted: 0,
+        streakCount: 0,
+      },
+    },
+    turnNumber: 1,
+    winner: null,
+    winReason: null,
+    lastFoul: null,
+    bannerText: b.snookerInitialBreak(p1Name),
+    bannerTone: 'info',
+  };
+}
+
+export interface SnookerEvaluationResult extends ShotEvaluationResult {
+  /** Colored ball IDs (21..26) that must be respotted onto their spots after this shot */
+  respotBallIds: number[];
+}
+
+/**
+ * Pure Snooker turn & scoring evaluator once all balls come to rest.
+ */
+export function evaluateSnookerShot(
+  state: MatchState,
+  balls: Ball[],
+  telemetry: ShotTelemetry,
+  locale: Locale = 'zh'
+): SnookerEvaluationResult {
+  const b = TRANSLATIONS[locale].banners;
+  const snooker = state.snooker ?? {
+    targetPhase: 'red' as const,
+    endgameNextColorId: 21,
+    scores: { 1: 0, 2: 0 },
+    currentBreak: 0,
+  };
+
+  const shooterId = state.currentPlayer;
+  const opponentId = getOpponent(shooterId);
+  const shooter = state.players[shooterId];
+  const opponent = state.players[opponentId];
+
+  const nextPlayers: MatchState['players'] = {
+    1: { ...state.players[1] },
+    2: { ...state.players[2] },
+  };
+  nextPlayers[shooterId].shotsTaken += 1;
+
+  const nextScores: Record<PlayerId, number> = {
+    1: snooker.scores[1],
+    2: snooker.scores[2],
+  };
+
+  const pocketedIds = telemetry.pocketedBallIds;
+  const scratched = pocketedIds.includes(0);
+  const pocketedReds = pocketedIds.filter((id) => id >= 1 && id <= 15);
+  const pocketedColors = pocketedIds.filter((id) => id >= 21 && id <= 26);
+  const firstHit =
+    telemetry.realCueFirstContactBallId != null
+      ? telemetry.realCueFirstContactBallId
+      : telemetry.firstContactBallId;
+
+  const remainingRedsCount = balls.filter((ball) => !ball.pocketed && ball.group === 'red').length;
+
+  // --- 1. Determine Snooker Foul & Penalty Points (min 4, max 7) ---
+  let isFoul = false;
+  let foulPenalty = 4;
+  let foulDesc = '';
+
+  const considerPenalty = (ballId: number | null) => {
+    if (ballId !== null) {
+      foulPenalty = Math.max(foulPenalty, getSnookerBallPoints(ballId));
+    }
+  };
+
+  if (snooker.targetPhase === 'endgame') {
+    considerPenalty(snooker.endgameNextColorId);
+  }
+
+  if (scratched) {
+    isFoul = true;
+    foulDesc = locale === 'zh' ? '母球洗袋' : 'Cue ball scratch';
+    considerPenalty(firstHit);
+    for (const cid of pocketedColors) considerPenalty(cid);
+  } else if (firstHit === null) {
+    isFoul = true;
+    foulDesc = locale === 'zh' ? '空杆未击中目标球' : 'Missed all balls';
+  } else if (snooker.targetPhase === 'red') {
+    if (!(firstHit >= 1 && firstHit <= 15)) {
+      isFoul = true;
+      considerPenalty(firstHit);
+      foulDesc = locale === 'zh' ? '首撞非红球' : 'Wrong first contact (not Red)';
+    } else if (pocketedColors.length > 0) {
+      isFoul = true;
+      for (const cid of pocketedColors) considerPenalty(cid);
+      foulDesc = locale === 'zh' ? '击红阶段误进彩球' : 'Pocketed Color on Red shot';
+    }
+  } else if (snooker.targetPhase === 'color') {
+    if (!(firstHit >= 21 && firstHit <= 26)) {
+      isFoul = true;
+      considerPenalty(firstHit);
+      foulDesc = locale === 'zh' ? '击彩阶段首撞非彩球' : 'Wrong first contact (not Color)';
+    } else if (pocketedReds.length > 0) {
+      isFoul = true;
+      foulDesc = locale === 'zh' ? '击彩阶段误进红球' : 'Pocketed Red on Color shot';
+    } else if (pocketedColors.length > 1) {
+      isFoul = true;
+      for (const cid of pocketedColors) considerPenalty(cid);
+      foulDesc = locale === 'zh' ? '同时击进多颗彩球' : 'Multiple Colors pocketed';
+    }
+  } else {
+    // Endgame: must hit & pot endgameNextColorId in strict order 21..26
+    if (firstHit !== snooker.endgameNextColorId) {
+      isFoul = true;
+      considerPenalty(firstHit);
+      foulDesc =
+        locale === 'zh'
+          ? `首撞非目标球（应击打${formatSnookerColorName(snooker.endgameNextColorId, locale)}）`
+          : `Wrong first contact (must hit ${formatSnookerColorName(snooker.endgameNextColorId, locale)})`;
+    } else if (pocketedColors.some((cid) => cid !== snooker.endgameNextColorId)) {
+      isFoul = true;
+      for (const cid of pocketedColors) considerPenalty(cid);
+      foulDesc = locale === 'zh' ? '误进非目标彩球' : 'Wrong Color pocketed';
+    }
+  }
+
+  // --- 2. Handle Foul ---
+  if (isFoul) {
+    nextPlayers[shooterId].foulsCommitted += 1;
+    nextPlayers[shooterId].streakCount = 0;
+    nextPlayers[opponentId].streakCount = 0;
+    nextScores[opponentId] += foulPenalty;
+
+    const nextTargetPhase: 'red' | 'endgame' = remainingRedsCount > 0 ? 'red' : 'endgame';
+    const nextEndgameColor =
+      nextTargetPhase === 'endgame'
+        ? findNextRemainingColorId(balls, pocketedColors, snooker.endgameNextColorId)
+        : 21;
+
+    return {
+      nextState: {
+        ...state,
+        phase: scratched ? 'ball_in_hand' : 'aiming',
+        currentPlayer: opponentId,
+        isBreakShot: false,
+        players: nextPlayers,
+        turnNumber: state.turnNumber + 1,
+        lastFoul: scratched ? 'scratch' : firstHit === null ? 'no_hit' : 'wrong_first_contact',
+        snooker: {
+          targetPhase: nextTargetPhase,
+          endgameNextColorId: nextEndgameColor,
+          scores: nextScores,
+          currentBreak: 0,
+        },
+        bannerText: b.snookerFoul(shooter.name, foulDesc, opponent.name, foulPenalty, scratched),
+        bannerTone: 'danger',
+        eventToast: null,
+      },
+      shouldRespotEightBall: false,
+      respotBallIds: [...pocketedColors],
+      turnSwitched: true,
+      legallyPocketedOwnCount: 0,
+      isFoul: true,
+      dominantStreakTriggered: false,
+    };
+  }
+
+  // --- 3. Legal Scoring Shot ---
+  if (snooker.targetPhase === 'red' && pocketedReds.length > 0) {
+    const pts = pocketedReds.length;
+    nextScores[shooterId] += pts;
+    const nextBreak = snooker.currentBreak + pts;
+    nextPlayers[shooterId].streakCount += pocketedReds.length;
+
+    return {
+      nextState: {
+        ...state,
+        phase: 'aiming',
+        currentPlayer: shooterId,
+        isBreakShot: false,
+        players: nextPlayers,
+        lastFoul: null,
+        snooker: {
+          targetPhase: 'color',
+          endgameNextColorId: 21,
+          scores: nextScores,
+          currentBreak: nextBreak,
+        },
+        bannerText: b.snookerPotRed(shooter.name, pts, nextBreak),
+        bannerTone: 'success',
+        eventToast: null,
+      },
+      shouldRespotEightBall: false,
+      respotBallIds: [],
+      turnSwitched: false,
+      legallyPocketedOwnCount: pocketedReds.length,
+      isFoul: false,
+      dominantStreakTriggered: false,
+    };
+  }
+
+  if (snooker.targetPhase === 'color' && pocketedColors.length === 1) {
+    const cid = pocketedColors[0];
+    const pts = getSnookerBallPoints(cid);
+    nextScores[shooterId] += pts;
+    const nextBreak = snooker.currentBreak + pts;
+    nextPlayers[shooterId].streakCount += 1;
+
+    const nextTargetPhase: 'red' | 'endgame' = remainingRedsCount > 0 ? 'red' : 'endgame';
+
+    return {
+      nextState: {
+        ...state,
+        phase: 'aiming',
+        currentPlayer: shooterId,
+        isBreakShot: false,
+        players: nextPlayers,
+        lastFoul: null,
+        snooker: {
+          targetPhase: nextTargetPhase,
+          endgameNextColorId: 21,
+          scores: nextScores,
+          currentBreak: nextBreak,
+        },
+        bannerText: b.snookerPotColor(
+          shooter.name,
+          formatSnookerColorName(cid, locale),
+          pts,
+          nextBreak,
+          nextTargetPhase === 'endgame'
+        ),
+        bannerTone: 'success',
+        eventToast: null,
+      },
+      shouldRespotEightBall: false,
+      // Colored ball respots after being potted during red-color alternation!
+      respotBallIds: [cid],
+      turnSwitched: false,
+      legallyPocketedOwnCount: 1,
+      isFoul: false,
+      dominantStreakTriggered: false,
+    };
+  }
+
+  if (
+    snooker.targetPhase === 'endgame' &&
+    pocketedColors.length === 1 &&
+    pocketedColors[0] === snooker.endgameNextColorId
+  ) {
+    const cid = pocketedColors[0];
+    const pts = getSnookerBallPoints(cid);
+    nextScores[shooterId] += pts;
+    const nextBreak = snooker.currentBreak + pts;
+    nextPlayers[shooterId].streakCount += 1;
+
+    const idx = SNOOKER_COLOR_ORDER.indexOf(cid as (typeof SNOOKER_COLOR_ORDER)[number]);
+    const isFinalBlack = idx === SNOOKER_COLOR_ORDER.length - 1;
+
+    if (isFinalBlack) {
+      // Tie on final black -> Sudden-death Re-spotted Black!
+      if (nextScores[1] === nextScores[2]) {
+        return {
+          nextState: {
+            ...state,
+            phase: 'aiming',
+            currentPlayer: opponentId,
+            isBreakShot: false,
+            players: nextPlayers,
+            turnNumber: state.turnNumber + 1,
+            lastFoul: null,
+            snooker: {
+              targetPhase: 'endgame',
+              endgameNextColorId: 26,
+              scores: nextScores,
+              currentBreak: 0,
+            },
+            bannerText: b.snookerRespottedBlack(nextScores[1]),
+            bannerTone: 'warning',
+            eventToast: null,
+          },
+          shouldRespotEightBall: false,
+          respotBallIds: [26],
+          turnSwitched: true,
+          legallyPocketedOwnCount: 1,
+          isFoul: false,
+          dominantStreakTriggered: false,
+        };
+      }
+
+      const winnerId: PlayerId = nextScores[1] > nextScores[2] ? 1 : 2;
+      const winnerName = nextPlayers[winnerId].name;
+      const winReason = b.snookerFrameWin(
+        winnerName,
+        nextScores[1],
+        nextScores[2]
+      );
+      return {
+        nextState: {
+          ...state,
+          phase: 'game_over',
+          currentPlayer: shooterId,
+          isBreakShot: false,
+          players: nextPlayers,
+          winner: winnerId,
+          winReason,
+          lastFoul: null,
+          snooker: {
+            targetPhase: 'endgame',
+            endgameNextColorId: 26,
+            scores: nextScores,
+            currentBreak: nextBreak,
+          },
+          bannerText: b.congratsWinner(winnerName),
+          bannerTone: 'success',
+          eventToast: null,
+        },
+        shouldRespotEightBall: false,
+        respotBallIds: [],
+        turnSwitched: false,
+        legallyPocketedOwnCount: 1,
+        isFoul: false,
+        dominantStreakTriggered: false,
+      };
+    }
+
+    const nextColorId = SNOOKER_COLOR_ORDER[idx + 1];
+    return {
+      nextState: {
+        ...state,
+        phase: 'aiming',
+        currentPlayer: shooterId,
+        isBreakShot: false,
+        players: nextPlayers,
+        lastFoul: null,
+        snooker: {
+          targetPhase: 'endgame',
+          endgameNextColorId: nextColorId,
+          scores: nextScores,
+          currentBreak: nextBreak,
+        },
+        bannerText: b.snookerEndgamePot(
+          shooter.name,
+          formatSnookerColorName(cid, locale),
+          formatSnookerColorName(nextColorId, locale),
+          nextBreak
+        ),
+        bannerTone: 'success',
+        eventToast: null,
+      },
+      shouldRespotEightBall: false,
+      respotBallIds: [],
+      turnSwitched: false,
+      legallyPocketedOwnCount: 1,
+      isFoul: false,
+      dominantStreakTriggered: false,
+    };
+  }
+
+  // --- 4. Clean Miss (no pot, no foul) -> Switch Turn ---
+  nextPlayers[shooterId].streakCount = 0;
+  nextPlayers[opponentId].streakCount = 0;
+  const nextTargetPhase: 'red' | 'endgame' = remainingRedsCount > 0 ? 'red' : 'endgame';
+  const nextColorId =
+    nextTargetPhase === 'endgame'
+      ? findNextRemainingColorId(balls, [], snooker.endgameNextColorId)
+      : 21;
+
+  return {
+    nextState: {
+      ...state,
+      phase: 'aiming',
+      currentPlayer: opponentId,
+      isBreakShot: false,
+      players: nextPlayers,
+      turnNumber: state.turnNumber + 1,
+      lastFoul: null,
+      snooker: {
+        targetPhase: nextTargetPhase,
+        endgameNextColorId: nextColorId,
+        scores: nextScores,
+        currentBreak: 0,
+      },
+      bannerText: b.snookerSwitchTurn(
+        opponent.name,
+        nextTargetPhase === 'red'
+          ? locale === 'zh'
+            ? '红球 (1分)'
+            : 'Red (1)'
+          : formatSnookerColorName(nextColorId, locale)
+      ),
+      bannerTone: 'info',
+      eventToast: null,
+    },
+    shouldRespotEightBall: false,
+    respotBallIds: [],
+    turnSwitched: true,
+    legallyPocketedOwnCount: 0,
+    isFoul: false,
+    dominantStreakTriggered: false,
+  };
+}
+
+function findNextRemainingColorId(
+  balls: Ball[],
+  willRespotIds: number[],
+  fallback: number
+): number {
+  const respotSet = new Set(willRespotIds);
+  for (const cid of SNOOKER_COLOR_ORDER) {
+    const ball = balls.find((b) => b.id === cid);
+    if (ball && (!ball.pocketed || respotSet.has(cid))) {
+      return cid;
+    }
+  }
+  return fallback;
+}

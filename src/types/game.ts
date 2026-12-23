@@ -3,9 +3,13 @@ export interface Vec2 {
   y: number;
 }
 
-export type BallGroup = 'cue' | 'solid' | 'stripe' | 'eight';
+export type RuleMode = 'eight_ball' | 'snooker';
 
-export type CharacterId = 'lawrence' | 'jebson' | 'yun' | 'rudeus';
+export type BallGroup = 'cue' | 'solid' | 'stripe' | 'eight' | 'red' | 'color';
+
+export type GhostPassGroup = 'solid' | 'stripe' | 'red' | 'color';
+
+export type CharacterId = 'lawrence' | 'jebson' | 'yun' | 'rudeus' | 'esdeath';
 
 export type ShotMode = 'normal' | 'jump' | 'curve_left' | 'curve_right';
 
@@ -99,6 +103,27 @@ export interface RailWarpEvent {
   exitBallPos: Vec2;
 }
 
+export interface FrostDomainState {
+  active: boolean;
+  owner: 'p1' | 'p2';
+  sealedPocketId: number | null;
+  pathPoints: Vec2[];
+  awaitingOpponentTurnEnd: boolean;
+  /** Deterministic seed generated once on shot release for identical online slip deflection */
+  iceSeed: number;
+}
+
+export interface IceBarrierHitEvent {
+  point: Vec2;
+  impactSpeed: number;
+}
+
+export interface IceSlipEvent {
+  point: Vec2;
+  ballId: number;
+  angleDeg: number;
+}
+
 export interface PhysicsStepEvents {
   ballCollisions: BallCollisionEvent[];
   cushionCollisions: CushionCollisionEvent[];
@@ -109,6 +134,10 @@ export interface PhysicsStepEvents {
   shockwavePoint?: Vec2 | null;
   /** Non-null on the exact step Yun's Ghost Cue warps through a rail */
   railWarpEvent?: RailWarpEvent | null;
+  /** Impacts against Esdeath's temporary sealed-pocket ice barrier */
+  iceBarrierHits?: IceBarrierHitEvent[];
+  /** Deterministic slip deflections when balls enter Esdeath's ice path */
+  iceSlipEvents?: IceSlipEvent[];
 }
 
 export interface TrajectorySegment {
@@ -178,7 +207,20 @@ export interface PlayerMatchState {
   streakCount: number;
 }
 
+export interface SnookerMatchState {
+  /** 'red' = must pot red; 'color' = free choice of any color; 'endgame' = clear colors 21..26 in order */
+  targetPhase: 'red' | 'color' | 'endgame';
+  /** Next required color ball ID in endgame (21=Yellow .. 26=Black) */
+  endgameNextColorId: number;
+  /** Current frame points for P1 and P2 */
+  scores: Record<PlayerId, number>;
+  /** Current uninterrupted break score for the active shooter */
+  currentBreak: number;
+}
+
 export interface MatchState {
+  ruleMode?: RuleMode;
+  snooker?: SnookerMatchState;
   phase: TurnPhase;
   currentPlayer: PlayerId;
   isBreakShot: boolean;

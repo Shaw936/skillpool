@@ -1,4 +1,5 @@
 import { GAME_CONFIG } from '../config/gameConfig';
+import type { Locale } from '../i18n/translations';
 import type {
   AssignedGroup,
   CharacterId,
@@ -17,7 +18,21 @@ export interface ShotExecutionParams {
   triggeredSkill: CharacterId | null;
 }
 
-export function formatCharacterName(id: CharacterId): string {
+export function formatCharacterName(id: CharacterId, locale: Locale = 'en'): string {
+  if (locale === 'zh') {
+    switch (id) {
+      case 'lawrence':
+        return '劳伦斯';
+      case 'jebson':
+        return '杰布森';
+      case 'yun':
+        return '云';
+      case 'rudeus':
+        return '鲁迪乌斯';
+      case 'esdeath':
+        return '艾斯德斯';
+    }
+  }
   switch (id) {
     case 'lawrence':
       return 'Lawrence';
@@ -27,6 +42,8 @@ export function formatCharacterName(id: CharacterId): string {
       return 'Yun';
     case 'rudeus':
       return 'Rudeus';
+    case 'esdeath':
+      return 'Esdeath';
   }
 }
 
@@ -52,7 +69,9 @@ export function createInitialSkillState(characterId: CharacterId): PlayerSkillSt
         ? GAME_CONFIG.skills.jebson.initialCooldown
         : characterId === 'yun'
           ? GAME_CONFIG.skills.yun.initialCooldown
-          : GAME_CONFIG.skills.rudeus.initialCooldown;
+          : characterId === 'rudeus'
+            ? GAME_CONFIG.skills.rudeus.initialCooldown
+            : GAME_CONFIG.skills.esdeath.initialCooldown;
 
   return {
     characterId,
@@ -144,6 +163,15 @@ export function computeShotExecutionParams(
     };
   }
 
+  if (skill.characterId === 'esdeath' && skill.isArmed) {
+    return {
+      angleRad: baseAngleRad,
+      powerMultiplier: 1,
+      appliedDeviationDeg: 0,
+      triggeredSkill: 'esdeath',
+    };
+  }
+
   return {
     angleRad: baseAngleRad,
     powerMultiplier: 1,
@@ -187,7 +215,9 @@ export function onShotFiredSkillUpdate(skill: PlayerSkillState): PlayerSkillStat
         ? GAME_CONFIG.skills.jebson.cooldownShots
         : skill.characterId === 'yun'
           ? GAME_CONFIG.skills.yun.cooldownShots
-          : GAME_CONFIG.skills.rudeus.cooldownShots;
+          : skill.characterId === 'rudeus'
+            ? GAME_CONFIG.skills.rudeus.cooldownShots
+            : GAME_CONFIG.skills.esdeath.cooldownShots;
 
   if (skill.isArmed) {
     return {

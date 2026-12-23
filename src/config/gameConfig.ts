@@ -1,5 +1,9 @@
 import type { CushionSegment, Pocket, TableGeometry, TrajectoryPreviewOptions } from '../types/game';
 
+/** Esdeath Ice Path deterministic slip deflection angle range (degrees) — tweak here for feel */
+export const ICE_DEFLECT_MIN_DEG = 10.0;
+export const ICE_DEFLECT_MAX_DEG = 16.0;
+
 /**
  * Centralized game configuration for physics, table geometry, rendering colors,
  * and character skill balance values.
@@ -173,6 +177,31 @@ export const GAME_CONFIG = {
       /** Lateral perpendicular distance (px) from real cue ball center to each clone center */
       cloneLateralOffset: 30,
     },
+    esdeath: {
+      id: 'esdeath' as const,
+      name: 'Esdeath',
+      title: '防守控场型 · 冰霜领域',
+      /** Cooldown in own shots/turns after activation (3 own shots, no pot refresh) */
+      cooldownShots: 3,
+      /** Ready at match start */
+      initialCooldown: 0,
+      /** Friction & drag multiplier while rolling on the ice path (~0.22x normal) */
+      iceFrictionMultiplier: 0.22,
+      /** Full ice path width as a multiple of ballRadius (2.4x ballRadius) */
+      icePathWidthRatio: 2.4,
+      /** Minimum cue-ball travel distance (px) between recorded ice path points */
+      icePathSampleDist: 12,
+      /** Hard cap on ice path polyline vertices to keep snapshots compact */
+      icePathMaxPoints: 200,
+      /** Minimum ball speed (px/s) required to trigger slip deflection on entering ice */
+      iceSlipMinSpeed: 48,
+      /** Per-ball cooldown (seconds) between slip deflections after exiting & re-entering ice */
+      iceSlipCooldownSec: 0.3,
+      /** Elastic restitution of the temporary sealed-pocket ice barrier */
+      iceBarrierRestitution: 0.84,
+      /** Visual fade-out duration (seconds) when the frost domain melts */
+      meltFadeDuration: 0.3,
+    },
   },
 
   visuals: {
@@ -194,6 +223,13 @@ export const GAME_CONFIG = {
       13: '#f97316', // Orange stripe
       14: '#16a34a', // Green stripe
       15: '#991b1b', // Maroon stripe
+      // Snooker color balls (IDs 21..26; Reds use 1..15 with group === 'red')
+      21: '#facc15', // Yellow (2 pts)
+      22: '#16a34a', // Green (3 pts)
+      23: '#92400e', // Brown (4 pts)
+      24: '#2563eb', // Blue (5 pts)
+      25: '#ec4899', // Pink (6 pts)
+      26: '#111827', // Black (7 pts)
     } as Record<number, string>,
     feltCenterColor: '#147a57',
     feltEdgeColor: '#0a4d37',

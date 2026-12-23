@@ -7,6 +7,7 @@ import {
 import type {
   Ball,
   CushionSegment,
+  GhostPassGroup,
   RailWarpEvent,
   ShotMode,
   TableGeometry,
@@ -241,7 +242,7 @@ export function computeTrajectoryPreview(
   balls: Ball[],
   options: TrajectoryPreviewOptions = GAME_CONFIG.aim.normalPreview,
   geometry: TableGeometry = TABLE_GEOMETRY,
-  ghostPassGroup: 'solid' | 'stripe' | null = null,
+  ghostPassGroup: GhostPassGroup | null = null,
   ghostPassEight = false,
   railWarpCount = 0
 ): TrajectoryPreview {
@@ -522,7 +523,7 @@ export function computeCurvePreview(
   powerMultiplier: number,
   shotMode: Extract<ShotMode, 'curve_left' | 'curve_right'>,
   balls: Ball[],
-  ghostPassGroup: 'solid' | 'stripe' | null = null,
+  ghostPassGroup: GhostPassGroup | null = null,
   ghostPassEight = false,
   isJebsonEnhanced = false
 ): CurvePreview {
