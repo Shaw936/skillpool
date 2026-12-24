@@ -13,6 +13,7 @@ import type {
   GhostPassGroup,
   IceBarrierHitEvent,
   IceSlipEvent,
+  MikasaGrappleState,
   PhysicsStepEvents,
   PlayerId,
   RailWarpEvent,
@@ -855,7 +856,8 @@ export function stepPhysics(
   railWarpState?: RailWarpState,
   ghostConductionState?: GhostConductionState,
   frostCtx?: FrostPhysicsContext,
-  rezeCtx?: RezePhysicsContext
+  rezeCtx?: RezePhysicsContext,
+  pocketScale = 1
 ): PhysicsStepEvents {
   const {
     ballRadius,
@@ -1027,7 +1029,8 @@ export function stepPhysics(
         if (sealedPocketId !== null && pocket.id === sealedPocketId) continue;
         const dx = b.x - pocket.x;
         const dy = b.y - pocket.y;
-        if (dx * dx + dy * dy <= pocket.captureRadius * pocket.captureRadius) {
+        const effCaptureR = pocket.captureRadius * pocketScale;
+        if (dx * dx + dy * dy <= effCaptureR * effCaptureR) {
           b.pocketed = true;
           b.vx = 0;
           b.vy = 0;
@@ -1361,6 +1364,22 @@ export function stepPhysics(
         }
 
         for (const seg of geometry.cushions) {
+          // When Lawrence enlarges pockets, allow balls inside the widened mouth to bypass narrow jaws cleanly
+          if (pocketScale > 1.01 && seg.isJaw) {
+            let nearExpandedPocket = false;
+            for (const pk of geometry.pockets) {
+              if (sealedPocketId !== null && pk.id === sealedPocketId) continue;
+              const clearR = pk.captureRadius * pocketScale + ballRadius * 0.55;
+              const pdx = b.x - pk.x;
+              const pdy = b.y - pk.y;
+              if (pdx * pdx + pdy * pdy <= clearR * clearR) {
+                nearExpandedPocket = true;
+                break;
+              }
+            }
+            if (nearExpandedPocket) continue;
+          }
+
           // Yun's Rail Warp: first contact with a main rail teleports cue ball to the opposite rail
           if (b.id === 0 && railWarpState && railWarpState.remainingWarps > 0 && !seg.isJaw) {
             const warped = tryTriggerRailWarp(b, seg, ballRadius, subDt, railWarpState);
@@ -1519,4 +1538,297 @@ export function stepPhysics(
     rezeMissileDetonation,
     rezeBombTriggers: rezeBombTriggers.length > 0 ? rezeBombTriggers : undefined,
   };
+}
+
+/**
+ * Casts a deterministic ray from the cue ball along `angleRad` to find:
+ * - `anchorPoint`: exact point on the cushion wall where Mikasa's ODM grapple hook latches
+ * - `stopPoint`: safe ball-center resting spot flush against that cushion (no rail bounce)
+ */
+export function computeMikasaGrappleTarget(
+  origin: Vec2,
+  angleRad: number
+): { anchorPoint: Vec2; stopPoint: Vec2; dir: Vec2 } {
+  const { playWidth, playHeight } = GAME_CONFIG.table;
+  const r = GAME_CONFIG.physics.ballRadius;
+  const dx = Math.cos(angleRad);
+  const dy = Math.sin(angleRad);
+
+  const rayToRect = (minX: number, maxX: number, minY: number, maxY: number): Vec2 => {
+    let tMin = Infinity;
+    if (dx > 1e-6) tMin = Math.min(tMin, (maxX - origin.x) / dx);
+    else if (dx < -1e-6) tMin = Math.min(tMin, (minX - origin.x) / dx);
+    if (dy > 1e-6) tMin = Math.min(tMin, (maxY - origin.y) / dy);
+    else if (dy < -1e-6) tMin = Math.min(tMin, (minY - origin.y) / dy);
+    if (!Number.isFinite(tMin) || tMin < 0) tMin = 0;
+    return {
+      x: Math.max(minX, Math.min(maxX, origin.x + dx * tMin)),
+      y: Math.max(minY, Math.min(maxY, origin.y + dy * tMin)),
+    };
+  };
+
+  const anchorPoint = rayToRect(0, playWidth, 0, playHeight);
+  const stopPoint = rayToRect(r + 1, playWidth - r - 1, r + 1, playHeight - r - 1);
+  return { anchorPoint, stopPoint, dir: { x: dx, y: dy } };
+}
+
+export interface MikasaGrappleStepResult {
+  latchedThisStep: boolean;
+  finished: boolean;
+  newlyPocketedIds: number[];
+  maxBallImpact: number;
+}
+
+/**
+ * Deterministic physics stepper for Mikasa's ODM Grapple Hook maneuver:
+ * - mode === 'airborne': launches cue ball into a smooth vertical arc over all balls, landing cleanly at the rail.
+ * - mode === 'surface': triggered on first object-ball contact during a normal shot; reels the cue ball
+ *   along the felt plane straight to the planted rail anchor, knocking away any balls in its path while
+ *   simulating all moving object balls (pockets, cushions, collisions & friction).
+ */
+export function stepMikasaGrapple(
+  balls: Ball[],
+  grapple: MikasaGrappleState,
+  dt: number,
+  telemetry?: ShotTelemetry,
+  geometry: TableGeometry = TABLE_GEOMETRY,
+  sealedPocketId: number | null = null
+): MikasaGrappleStepResult {
+  const newlyPocketedIds: number[] = [];
+  let maxBallImpact = 0;
+  if (!grapple.active) {
+    return { latchedThisStep: false, finished: true, newlyPocketedIds, maxBallImpact };
+  }
+
+  const cue = balls.find((b) => b.id === 0);
+  if (!cue || cue.pocketed) {
+    grapple.active = false;
+    return { latchedThisStep: false, finished: true, newlyPocketedIds, maxBallImpact };
+  }
+
+  // Advance sink animations for any already-pocketed balls
+  const sinkRate = dt / GAME_CONFIG.visuals.sinkAnimDuration;
+  for (const ball of balls) {
+    if (ball.pocketed && ball.sinkProgress < 1) {
+      ball.sinkProgress = Math.min(1, ball.sinkProgress + sinkRate);
+    }
+  }
+
+  // Phase 1: Steel cable shoots out to the cushion anchor
+  if (grapple.phase === 'firing') {
+    const dur = Math.max(0.02, GAME_CONFIG.skills.mikasa.hookFireDuration);
+    grapple.cableProgress = Math.min(1, grapple.cableProgress + dt / dur);
+    cue.vx = 0;
+    cue.vy = 0;
+    cue.z = 0;
+    cue.vz = 0;
+    if (grapple.cableProgress >= 1) {
+      grapple.phase = 'reeling';
+      if (!grapple.startPoint) {
+        grapple.startPoint = { x: cue.x, y: cue.y };
+      }
+      if (!grapple.totalDist) {
+        grapple.totalDist = Math.max(
+          1,
+          Math.hypot(grapple.stopPoint.x - cue.x, grapple.stopPoint.y - cue.y)
+        );
+      }
+      return { latchedThisStep: true, finished: false, newlyPocketedIds, maxBallImpact };
+    }
+    return { latchedThisStep: false, finished: false, newlyPocketedIds, maxBallImpact };
+  }
+
+  // Phase 2: High-speed reel-in (airborne OR surface-plane)
+  const { playWidth, playHeight } = GAME_CONFIG.table;
+  const { ballRadius: r, rollingFriction, linearDrag, stopSpeedThreshold } = GAME_CONFIG.physics;
+  const minSep = r * 2;
+  const isAirborne = grapple.mode === 'airborne';
+  const totalDist =
+    grapple.totalDist ??
+    Math.max(1, Math.hypot(grapple.stopPoint.x - cue.x, grapple.stopPoint.y - cue.y));
+  const arcPeak = Math.max(42, Math.min(82, totalDist * 0.22));
+  const subSteps = 6;
+  const subDt = dt / subSteps;
+  const dragFactor = Math.exp(-linearDrag * subDt);
+  const linearDecel = rollingFriction * subDt;
+
+  let finished = false;
+
+  for (let s = 0; s < subSteps; s++) {
+    if (grapple.triggerGraceTimer && grapple.triggerGraceTimer > 0) {
+      grapple.triggerGraceTimer = Math.max(0, grapple.triggerGraceTimer - subDt);
+    }
+
+    const toStopX = grapple.stopPoint.x - cue.x;
+    const toStopY = grapple.stopPoint.y - cue.y;
+    const remDist = Math.hypot(toStopX, toStopY);
+    const stepMove = grapple.reelSpeed * subDt;
+
+    let reachedRail = false;
+    if (remDist <= stepMove + 0.5) {
+      cue.x = grapple.stopPoint.x;
+      cue.y = grapple.stopPoint.y;
+      cue.vx = 0;
+      cue.vy = 0;
+      cue.z = 0;
+      cue.vz = 0;
+      reachedRail = true;
+    } else {
+      const ux = toStopX / remDist;
+      const uy = toStopY / remDist;
+      cue.x += ux * stepMove;
+      cue.y += uy * stepMove;
+      cue.vx = ux * grapple.reelSpeed;
+      cue.vy = uy * grapple.reelSpeed;
+      if (isAirborne) {
+        const progress = Math.max(0, Math.min(1, 1 - (remDist - stepMove) / totalDist));
+        cue.z = Math.sin(progress * Math.PI) * arcPeak;
+      } else {
+        cue.z = 0;
+      }
+      cue.vz = 0;
+      cue.rollPhase = (cue.rollPhase + stepMove / r) % (Math.PI * 2);
+      cue.rollAngle = Math.atan2(uy, ux);
+    }
+
+    // Surface-plane pull: knock aside any object balls along the path & simulate all moving object balls
+    if (!isAirborne) {
+      for (const b of balls) {
+        if (b.id <= 0 || b.pocketed) continue;
+        if (
+          grapple.triggerBallId === b.id &&
+          (grapple.triggerGraceTimer ?? 0) > 0
+        ) {
+          continue;
+        }
+        const dx = b.x - cue.x;
+        const dy = b.y - cue.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < minSep) {
+          let nx: number;
+          let ny: number;
+          if (dist > 1e-4) {
+            nx = dx / dist;
+            ny = dy / dist;
+          } else {
+            nx = -grapple.dir.y;
+            ny = grapple.dir.x;
+          }
+          const cross = grapple.dir.x * ny - grapple.dir.y * nx;
+          const dotForward = grapple.dir.x * nx + grapple.dir.y * ny;
+          if (Math.abs(cross) < 0.22 && dotForward > 0.7) {
+            const sideSign = cross >= 0 ? 1 : -1;
+            const sideX = -grapple.dir.y * sideSign;
+            const sideY = grapple.dir.x * sideSign;
+            const bx = nx * 0.78 + sideX * 0.62;
+            const by = ny * 0.78 + sideY * 0.62;
+            const bLen = Math.hypot(bx, by) || 1;
+            nx = bx / bLen;
+            ny = by / bLen;
+          }
+          const overlap = minSep - dist + 0.5;
+          b.x = Math.max(r + 1, Math.min(playWidth - r - 1, b.x + nx * overlap));
+          b.y = Math.max(r + 1, Math.min(playHeight - r - 1, b.y + ny * overlap));
+
+          const knockSpeed = Math.max(460, grapple.reelSpeed * 0.72);
+          const relAlongNormal = (b.vx - cue.vx) * nx + (b.vy - cue.vy) * ny;
+          const impulse =
+            relAlongNormal < 0 ? Math.max(knockSpeed, -relAlongNormal * 0.92) : knockSpeed * 0.55;
+          b.vx += nx * impulse;
+          b.vy += ny * impulse;
+          if (impulse > maxBallImpact) maxBallImpact = impulse;
+        }
+      }
+
+      // Integrate all moving object balls (including the first-struck ball + knocked-aside balls)
+      for (const b of balls) {
+        if (b.id <= 0 || b.pocketed) continue;
+        if (b.vx === 0 && b.vy === 0) continue;
+        const moveX = b.vx * subDt;
+        const moveY = b.vy * subDt;
+        b.x += moveX;
+        b.y += moveY;
+        const dm = Math.hypot(moveX, moveY);
+        if (dm > 1e-4) {
+          b.rollPhase = (b.rollPhase + dm / r) % (Math.PI * 2);
+          b.rollAngle = Math.atan2(moveY, moveX);
+        }
+
+        let potted = false;
+        for (const pocket of geometry.pockets) {
+          if (sealedPocketId !== null && pocket.id === sealedPocketId) continue;
+          const pdx = b.x - pocket.x;
+          const pdy = b.y - pocket.y;
+          if (pdx * pdx + pdy * pdy <= pocket.captureRadius * pocket.captureRadius) {
+            b.pocketed = true;
+            b.vx = 0;
+            b.vy = 0;
+            b.sinkProgress = 0;
+            b.sinkPocketPos = { x: pocket.x, y: pocket.y };
+            newlyPocketedIds.push(b.id);
+            if (telemetry && !telemetry.pocketedBallIds.includes(b.id)) {
+              telemetry.pocketedBallIds.push(b.id);
+            }
+            potted = true;
+            break;
+          }
+        }
+        if (potted) continue;
+
+        for (const seg of geometry.cushions) {
+          const cCol = resolveBallCushion(b, seg, r, subDt, 0, Math.random);
+          if (cCol && telemetry) {
+            telemetry.cushionHitCount++;
+            if (telemetry.firstContactBallId !== null) {
+              telemetry.cushionHitAfterContact = true;
+            }
+          }
+        }
+
+        b.vx *= dragFactor;
+        b.vy *= dragFactor;
+        const sp = Math.hypot(b.vx, b.vy);
+        if (sp <= stopSpeedThreshold || sp <= linearDecel) {
+          b.vx = 0;
+          b.vy = 0;
+        } else {
+          const sc = (sp - linearDecel) / sp;
+          b.vx *= sc;
+          b.vy *= sc;
+        }
+      }
+
+      // Object-to-object ball collisions while surface-pulling
+      for (let i = 0; i < balls.length; i++) {
+        const a = balls[i];
+        if (a.id <= 0 || a.pocketed) continue;
+        for (let j = i + 1; j < balls.length; j++) {
+          const b = balls[j];
+          if (b.id <= 0 || b.pocketed) continue;
+          const col = resolveBallBall(a, b, r, subDt);
+          if (col && col.impactSpeed > maxBallImpact) {
+            maxBallImpact = col.impactSpeed;
+          }
+        }
+      }
+    }
+
+    if (reachedRail) {
+      cue.vx = 0;
+      cue.vy = 0;
+      cue.z = 0;
+      cue.vz = 0;
+      if (telemetry) {
+        telemetry.cushionHitCount++;
+        if (telemetry.firstContactBallId !== null) {
+          telemetry.cushionHitAfterContact = true;
+        }
+      }
+      grapple.active = false;
+      finished = true;
+      break;
+    }
+  }
+
+  return { latchedThisStep: false, finished, newlyPocketedIds, maxBallImpact };
 }

@@ -427,6 +427,12 @@ class BilliardsSoundEngine {
         osc.frequency.exponentialRampToValueAtTime(armed ? 520 : 120, now + 0.13);
         gain.gain.setValueAtTime(0.18, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      } else if (characterId === 'mikasa') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(armed ? 960 : 1320, now);
+        osc.frequency.exponentialRampToValueAtTime(armed ? 1680 : 720, now + 0.11);
+        gain.gain.setValueAtTime(0.22, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
       } else {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(armed ? 580 : 720, now);
@@ -591,6 +597,98 @@ class BilliardsSoundEngine {
       nGain.connect(out);
       noise.start(now);
       noise.stop(now + boomDur + 0.04);
+    });
+  }
+
+  /**
+   * Realistic Attack-on-Titan ODM grapple SFX:
+   * 1. Mechanical spring launch + taut steel wire whizzing out (0..85ms)
+   * 2. Solid anchor thunk + bright metallic rail bite (85ms)
+   * 3. Pressurized steam/gas burst + high-speed ratchet winch zip (90..420ms)
+   */
+  public playGrappleZip(): void {
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+
+      // 1. Mechanical trigger snap & ascending steel wire whiz (0 -> 0.085s)
+      const wire = ctx.createOscillator();
+      const wireGain = ctx.createGain();
+      wire.type = 'sawtooth';
+      wire.frequency.setValueAtTime(780, now);
+      wire.frequency.exponentialRampToValueAtTime(2400, now + 0.082);
+      const wireBp = ctx.createBiquadFilter();
+      wireBp.type = 'bandpass';
+      wireBp.frequency.setValueAtTime(1600, now);
+      wireBp.Q.setValueAtTime(3.2, now);
+      wireGain.gain.setValueAtTime(0.18, now);
+      wireGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      wire.connect(wireBp);
+      wireBp.connect(wireGain);
+      wireGain.connect(out);
+      wire.start(now);
+      wire.stop(now + 0.095);
+
+      // 2. Anchor impact into rail at t = 0.085s (wood/metal thunk + steel ring)
+      const latchT = now + 0.085;
+      const thunk = ctx.createOscillator();
+      const thunkGain = ctx.createGain();
+      thunk.type = 'sine';
+      thunk.frequency.setValueAtTime(210, latchT);
+      thunk.frequency.exponentialRampToValueAtTime(62, latchT + 0.07);
+      thunkGain.gain.setValueAtTime(0.42, latchT);
+      thunkGain.gain.exponentialRampToValueAtTime(0.001, latchT + 0.08);
+      thunk.connect(thunkGain);
+      thunkGain.connect(out);
+      thunk.start(latchT);
+      thunk.stop(latchT + 0.085);
+
+      [2250, 3680].forEach((freq, idx) => {
+        const ring = ctx.createOscillator();
+        const rg = ctx.createGain();
+        ring.type = 'triangle';
+        ring.frequency.setValueAtTime(freq, latchT);
+        ring.frequency.exponentialRampToValueAtTime(freq * 0.94, latchT + 0.09);
+        rg.gain.setValueAtTime(idx === 0 ? 0.2 : 0.12, latchT);
+        rg.gain.exponentialRampToValueAtTime(0.001, latchT + 0.1);
+        ring.connect(rg);
+        rg.connect(out);
+        ring.start(latchT);
+        ring.stop(latchT + 0.11);
+      });
+
+      // 3. Pressurized ODM gas jet burst + taut cable winch zip (0.09s -> 0.44s)
+      const reelT = now + 0.09;
+      const steam = ctx.createBufferSource();
+      steam.buffer = this.getExplosionNoiseBuffer(ctx);
+      const steamFilter = ctx.createBiquadFilter();
+      steamFilter.type = 'bandpass';
+      steamFilter.frequency.setValueAtTime(2600, reelT);
+      steamFilter.frequency.exponentialRampToValueAtTime(980, reelT + 0.34);
+      steamFilter.Q.setValueAtTime(0.95, reelT);
+      const steamGain = ctx.createGain();
+      steamGain.gain.setValueAtTime(0.001, reelT);
+      steamGain.gain.linearRampToValueAtTime(0.46, reelT + 0.025);
+      steamGain.gain.exponentialRampToValueAtTime(0.001, reelT + 0.36);
+      steam.connect(steamFilter);
+      steamFilter.connect(steamGain);
+      steamGain.connect(out);
+      steam.start(reelT);
+      steam.stop(reelT + 0.38);
+
+      // Subtle high-speed mechanical winch clicks during reel-in
+      for (let i = 0; i < 6; i++) {
+        const ct = reelT + 0.02 + i * 0.042;
+        const click = ctx.createOscillator();
+        const cg = ctx.createGain();
+        click.type = 'square';
+        click.frequency.setValueAtTime(1450 + i * 110, ct);
+        cg.gain.setValueAtTime(0.055 * (1 - i * 0.12), ct);
+        cg.gain.exponentialRampToValueAtTime(0.001, ct + 0.018);
+        click.connect(cg);
+        cg.connect(out);
+        click.start(ct);
+        click.stop(ct + 0.02);
+      }
     });
   }
 

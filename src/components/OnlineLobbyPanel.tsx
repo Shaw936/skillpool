@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Anchor,
   Bomb,
   Check,
   Copy,
@@ -367,6 +368,14 @@ export function OnlineLobbyPanel({
         roleTag: ts.reze.roleTag,
         bullets: ts.reze.bullets,
       },
+      {
+        id: 'mikasa',
+        name: formatCharacterName('mikasa', locale),
+        skillName: ts.mikasa.skillName,
+        shortTag: ts.mikasa.shortTag,
+        roleTag: ts.mikasa.roleTag,
+        bullets: ts.mikasa.bullets,
+      },
     ];
 
     return (
@@ -616,6 +625,17 @@ export function OnlineLobbyPanel({
                           check: 'bg-rose-500 border-rose-200 text-slate-950',
                           dot: 'bg-rose-400',
                         };
+                      case 'mikasa':
+                        return {
+                          picked: 'border-emerald-400 shadow-[0_0_24px_rgba(34,197,94,0.5)]',
+                          flowBg: 'linear-gradient(125deg, rgba(5,46,22,0.92), rgba(22,163,74,0.54), rgba(239,68,68,0.28), rgba(20,83,45,0.92))',
+                          shimmer: 'linear-gradient(90deg, transparent, rgba(187,247,208,0.55), transparent)',
+                          card: 'bg-emerald-950/40 border-emerald-400/55',
+                          iconBox: 'bg-emerald-500/20 border-emerald-400/55 text-emerald-300',
+                          tag: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
+                          check: 'bg-emerald-400 border-emerald-200 text-slate-950',
+                          dot: 'bg-emerald-400',
+                        };
                       default:
                         return {
                           picked: 'border-sky-400 shadow-[0_0_22px_rgba(56,189,248,0.38)]',
@@ -640,6 +660,8 @@ export function OnlineLobbyPanel({
                       <Snowflake className={cls} />
                     ) : id === 'reze' ? (
                       <Bomb className={cls} />
+                    ) : id === 'mikasa' ? (
+                      <Anchor className={cls} />
                     ) : (
                       <Eye className={cls} />
                     );
@@ -649,8 +671,8 @@ export function OnlineLobbyPanel({
 
                   return (
                     <div className="flex flex-col gap-3">
-                      {/* 6-Character Compact Strip (all 6 visible at once) */}
-                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                      {/* 7-Character Compact Strip (all 7 visible at once) */}
+                      <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
                         {profiles.map((char) => {
                           const isPicked = peer.character === char.id;
                           const theme = getTheme(char.id);

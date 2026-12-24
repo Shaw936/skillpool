@@ -9,7 +9,14 @@ export type BallGroup = 'cue' | 'solid' | 'stripe' | 'eight' | 'red' | 'color';
 
 export type GhostPassGroup = 'solid' | 'stripe' | 'red' | 'color';
 
-export type CharacterId = 'lawrence' | 'jebson' | 'yun' | 'rudeus' | 'esdeath' | 'reze';
+export type CharacterId =
+  | 'lawrence'
+  | 'jebson'
+  | 'yun'
+  | 'rudeus'
+  | 'esdeath'
+  | 'reze'
+  | 'mikasa';
 
 export type ShotMode = 'normal' | 'jump' | 'curve_left' | 'curve_right';
 
@@ -152,6 +159,45 @@ export interface RezeBombTriggerEvent {
   owner: PlayerId;
 }
 
+/** Planted rail anchor marker placed by Mikasa's 1st skill press */
+export interface MikasaAnchorState {
+  owner: PlayerId;
+  anchorPoint: Vec2;
+  stopPoint: Vec2;
+  dir: Vec2;
+  /** 0..1 animation progress of initial rope shooting out to plant the anchor */
+  plantProgress: number;
+}
+
+/** Active state for Mikasa's ODM Grapple Hook pull (either airborne or surface-plane) */
+export interface MikasaGrappleState {
+  active: boolean;
+  /** 'airborne' = 2nd skill press (soars over balls, free maneuver); 'surface' = post-first-hit ground pull (knocks path balls) */
+  mode: 'airborne' | 'surface';
+  /** 'firing' = cable shoots out to rail; 'reeling' = cue ball zips to rail */
+  phase: 'firing' | 'reeling';
+  /** 0..1 progress of cable extending from cue ball to rail anchor */
+  cableProgress: number;
+  /** Exact point on the cushion wall where the grapple hook latches */
+  anchorPoint: Vec2;
+  /** Launch origin of the cue ball (used for smooth airborne vertical arc) */
+  startPoint?: Vec2;
+  /** Total horizontal travel distance from startPoint to stopPoint */
+  totalDist?: number;
+  /** Safe stop point for the cue ball center right beside the cushion (no bounce) */
+  stopPoint: Vec2;
+  /** Unit direction from launch cue position to stopPoint */
+  dir: Vec2;
+  /** Reel speed (px/s) */
+  reelSpeed: number;
+  /** Ball ID that triggered surface pull (briefly spared from re-knock so aimed pot stays true) */
+  triggerBallId?: number | null;
+  /** Grace timer (s) during which triggerBallId is not re-knocked */
+  triggerGraceTimer?: number;
+  /** Legacy/unused list kept for compatibility */
+  draggedBallIds: number[];
+}
+
 export interface PhysicsStepEvents {
   ballCollisions: BallCollisionEvent[];
   cushionCollisions: CushionCollisionEvent[];
@@ -264,8 +310,8 @@ export interface MatchState {
   lastFoul: FoulReason | null;
   bannerText: string;
   bannerTone: 'info' | 'success' | 'warning' | 'danger';
-  /** Short-lived highlight toast synced across online peers (e.g. Lawrence Dominant Streak / Cooldown Refresh / Rudeus Refresh) */
-  eventToast?: 'dominant_streak' | 'cooldown_refresh' | 'rudeus_refresh' | null;
+  /** Short-lived highlight toast synced across online peers */
+  eventToast?: 'dominant_streak' | 'cooldown_refresh' | 'rudeus_refresh' | 'mikasa_refresh' | null;
   eventToastId?: number;
 }
 

@@ -267,6 +267,7 @@ export class RealtimeRoomService {
         'rematch_ready',
         'return_to_room',
         'surrender',
+        'mikasa_anchor_action',
         'presence_ping',
         'spectator_sync_request',
         'spectator_sync_state',

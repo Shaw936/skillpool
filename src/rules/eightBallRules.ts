@@ -222,7 +222,7 @@ export function evaluateShot(
       : telemetry.firstContactBallId;
   let foulReason: FoulReason | null = null;
 
-  if (scratched) {
+  if (scratched && !lawrenceSkillActive) {
     foulReason = 'scratch';
   } else if (firstHit === null) {
     foulReason = 'no_hit';
@@ -631,35 +631,6 @@ export function evaluateShot(
       legallyPocketedOwnCount: ownPocketedThisShot,
       isFoul: false,
       dominantStreakTriggered: false,
-    };
-  }
-
-  // Lawrence Dominant Streak: on a clean Power Smash shot, pocketing opponent non-8 ball(s) still keeps the turn!
-  const opponentPocketedThisShot =
-    shooter.group === 'solid'
-      ? pocketedStripes.length
-      : shooter.group === 'stripe'
-        ? pocketedSolids.length
-        : 0;
-  if (lawrenceSkillActive && opponentPocketedThisShot > 0) {
-    nextPlayers[shooterId].streakCount += opponentPocketedThisShot;
-    return {
-      nextState: {
-        ...state,
-        phase: 'aiming',
-        currentPlayer: shooterId,
-        players: nextPlayers,
-        lastFoul: null,
-        bannerText: b.lawrenceDominantStreak(shooter.name, opponentPocketedThisShot),
-        bannerTone: 'warning',
-        eventToast: 'dominant_streak',
-        eventToastId: Date.now(),
-      },
-      shouldRespotEightBall: false,
-      turnSwitched: false,
-      legallyPocketedOwnCount: 0,
-      isFoul: false,
-      dominantStreakTriggered: true,
     };
   }
 

@@ -8,6 +8,7 @@ import {
 } from '../config/gameConfig';
 import {
   areAnyBallsMoving,
+  computeMikasaGrappleTarget,
   computeShotModeParams,
   createEmptyShotTelemetry,
   createSeededRandom,
@@ -15,6 +16,7 @@ import {
   removeCloneBalls,
   seedBallIceStatesForShot,
   spawnRudeusClones,
+  stepMikasaGrapple,
   stepPhysics,
   strikeCueBall,
   trimIcePathTailNearCueBall,
@@ -72,6 +74,7 @@ import {
   getOpponentGroup,
   onShotFiredSkillUpdate,
   refreshLawrenceCooldown,
+  refreshMikasaCooldown,
   refreshRudeusCooldown,
   toggleSkillArmed,
 } from '../skills/skillManager';
@@ -86,6 +89,8 @@ import type {
   ImpactFlashRing,
   IncinerationEffect,
   MatchState,
+  MikasaAnchorState,
+  MikasaGrappleState,
   PlayerId,
   PlayerSkillState,
   RailWarpEvent,
@@ -392,6 +397,8 @@ export function BilliardsCanvas({
   const isJebsonPrecisionShotRef = useRef(false);
   /** True during a shot fired with Lawrence's Power Smash (shockwave + dominant streak + own-ball CD refresh) */
   const isLawrenceShotRef = useRef(false);
+  /** Locked pocket size multiplier for the active Lawrence shot (1.0 .. pocketScaleMax) */
+  const activePocketScaleRef = useRef(1);
   /** Mutable one-shot trigger state for Lawrence's first-contact radial shockwave */
   const lawrenceShockwaveRef = useRef<ShockwaveTriggerState>({ armed: false });
   /** True during a shot fired with Yun's Ghost Cue · Rail Warp */
@@ -417,6 +424,14 @@ export function BilliardsCanvas({
   const rezeBombNextIdRef = useRef(1);
   /** Active burning-to-ash ball incineration animations */
   const incinerationsRef = useRef<IncinerationEffect[]>([]);
+  /** Active ODM Grapple Hook state during Mikasa's skill shot */
+  const mikasaGrappleRef = useRef<MikasaGrappleState | null>(null);
+  /** Planted rail anchor waiting for either 2nd skill press (airborne pull) or normal shot (post-hit surface pull) */
+  const mikasaAnchorRef = useRef<MikasaAnchorState | null>(null);
+  /** Anchor carried into an active normal shot to trigger surface-plane pull on first object-ball contact */
+  const mikasaPendingSurfaceAnchorRef = useRef<{ anchorPoint: Vec2; stopPoint: Vec2 } | null>(null);
+  /** True while the current motion is Mikasa's free airborne ODM Grapple maneuver (does not count as a stroke) */
+  const isMikasaGrappleShotRef = useRef(false);
   /** Mutable remaining rail-warp counter for Yun's active shot (1 per shot) */
   const yunRailWarpRef = useRef<RailWarpState>({ remainingWarps: 0 });
   /** Mutable ghost conduction state tracking the first object ball struck by Yun's ghost cue */
@@ -509,6 +524,7 @@ export function BilliardsCanvas({
     }
 
     isLawrenceShotRef.current = false;
+    activePocketScaleRef.current = 1;
     lawrenceShockwaveRef.current = { armed: false };
     isYunShotRef.current = false;
     isRudeusShotRef.current = false;
@@ -520,6 +536,10 @@ export function BilliardsCanvas({
     rezeMissileArmedRef.current = false;
     rezeBombsRef.current = [];
     incinerationsRef.current = [];
+    mikasaGrappleRef.current = null;
+    mikasaAnchorRef.current = null;
+    mikasaPendingSurfaceAnchorRef.current = null;
+    isMikasaGrappleShotRef.current = false;
     removeCloneBalls(ballsRef.current);
     yunRailWarpRef.current = { remainingWarps: 0 };
     yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
@@ -565,6 +585,7 @@ export function BilliardsCanvas({
     curveAccel?: number;
     sealedPocketId?: number | null;
     iceSeed?: number;
+    mikasaAnchor?: { anchorPoint: Vec2; stopPoint: Vec2 } | null;
   }) => {
     const {
       shooterId,
@@ -579,6 +600,7 @@ export function BilliardsCanvas({
       curveAccel,
       sealedPocketId = null,
       iceSeed,
+      mikasaAnchor = null,
     } = params;
 
     const cueBall = ballsRef.current.find((b) => b.id === 0);
@@ -595,6 +617,12 @@ export function BilliardsCanvas({
     awaitingTurnSyncRef.current = false;
 
     const strikeOrigin = cueBall ? { x: cueBall.x, y: cueBall.y } : null;
+    mikasaGrappleRef.current = null;
+    mikasaAnchorRef.current = null;
+    isMikasaGrappleShotRef.current = false;
+    mikasaPendingSurfaceAnchorRef.current =
+      skillTriggered === 'mikasa' && mikasaAnchor ? mikasaAnchor : null;
+
     const speed = strikeCueBall(
       ballsRef.current,
       finalAngle,
@@ -603,7 +631,6 @@ export function BilliardsCanvas({
       shotMode,
       { jumpVz, curveAccel }
     );
-
     if (speed <= 0) return;
 
     // Reset shotMode back to normal after firing so next shot defaults cleanly
@@ -649,6 +676,10 @@ export function BilliardsCanvas({
     // Reset per-shot hitstop gate & mark Lawrence / Jebson / Yun / Rudeus active shot effects
     hitstopUsedThisShotRef.current = false;
     isLawrenceShotRef.current = skillTriggered === 'lawrence';
+    activePocketScaleRef.current =
+      skillTriggered === 'lawrence'
+        ? 1 + (GAME_CONFIG.skills.lawrence.pocketScaleMax - 1) * Math.max(0, Math.min(1, power))
+        : 1;
     lawrenceShockwaveRef.current = { armed: skillTriggered === 'lawrence' };
     isJebsonPrecisionShotRef.current = skillTriggered === 'jebson';
     isYunShotRef.current = skillTriggered === 'yun';
@@ -759,13 +790,17 @@ export function BilliardsCanvas({
                   ? b.esdeathFired
                   : skillTriggered === 'reze'
                     ? b.rezeFired
-                    : matchRef.current.bannerText,
+                    : skillTriggered === 'mikasa'
+                      ? b.mikasaFired
+                      : matchRef.current.bannerText,
       bannerTone:
         skillTriggered === 'lawrence'
           ? 'warning'
           : skillTriggered === 'reze'
             ? 'danger'
-            : matchRef.current.bannerTone,
+            : skillTriggered === 'mikasa'
+              ? 'success'
+              : matchRef.current.bannerTone,
     };
     pushHudSnapshot();
   };
@@ -798,12 +833,144 @@ export function BilliardsCanvas({
       });
     };
 
+    /** Launches Mikasa's free airborne grapple pull to a planted rail anchor (2nd skill press) */
+    const triggerMikasaAirbornePull = (
+      shooterId: PlayerId,
+      anchor: { anchorPoint: Vec2; stopPoint: Vec2; dir: Vec2 },
+      cueBallPos?: Vec2
+    ) => {
+      const cueBall = ballsRef.current.find((b) => b.id === 0);
+      if (!cueBall || cueBall.pocketed) return;
+      if (cueBallPos) {
+        cueBall.x = cueBallPos.x;
+        cueBall.y = cueBallPos.y;
+      }
+      const safeLanding = findNearestValidSpot(anchor.stopPoint, ballsRef.current, 0);
+      const dx = safeLanding.x - cueBall.x;
+      const dy = safeLanding.y - cueBall.y;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+
+      mikasaAnchorRef.current = null;
+      mikasaPendingSurfaceAnchorRef.current = null;
+      telemetryRef.current = createEmptyShotTelemetry();
+      cueBall.vx = 0;
+      cueBall.vy = 0;
+      cueBall.z = 0;
+      cueBall.vz = 0;
+      cueBall.curveAccel = 0;
+
+      skillsRef.current = {
+        ...skillsRef.current,
+        [shooterId]: onShotFiredSkillUpdate(
+          { ...skillsRef.current[shooterId], isArmed: true },
+          matchRef.current.ruleMode ?? 'eight_ball'
+        ),
+      };
+
+      mikasaGrappleRef.current = {
+        active: true,
+        mode: 'airborne',
+        phase: 'reeling',
+        cableProgress: 1,
+        startPoint: { x: cueBall.x, y: cueBall.y },
+        totalDist: dist,
+        anchorPoint: anchor.anchorPoint,
+        stopPoint: safeLanding,
+        dir: { x: dx / dist, y: dy / dist },
+        reelSpeed: 1380,
+        draggedBallIds: [],
+      };
+      isMikasaGrappleShotRef.current = true;
+      soundEngine.playGrappleZip();
+
+      const b = TRANSLATIONS[localeRef.current].banners;
+      matchRef.current = {
+        ...matchRef.current,
+        phase: 'shooting',
+        eventToast: null,
+        bannerText: b.mikasaFired,
+        bannerTone: 'success',
+      };
+      pushHudSnapshot();
+    };
+
     const handleToggleSkill = () => {
       if (matchRef.current.phase !== 'aiming') return;
       if (!isLocalTurn()) return;
 
       const cur = matchRef.current.currentPlayer;
       const currentSkill = skillsRef.current[cur];
+
+      // Mikasa 2-Stage ODM Anchor:
+      // 1st press: plant rope marker on the aimed rail (stays in aiming phase)
+      // 2nd press: launch airborne pull to the planted rail anchor (free maneuver)
+      if (currentSkill.characterId === 'mikasa') {
+        const cueBall = ballsRef.current.find((b) => b.id === 0);
+        if (!cueBall || cueBall.pocketed) return;
+
+        if (!mikasaAnchorRef.current) {
+          if (currentSkill.cooldownRemaining > 0) return;
+          const target = computeMikasaGrappleTarget(
+            { x: cueBall.x, y: cueBall.y },
+            aimRef.current.angle
+          );
+          const safeLanding = findNearestValidSpot(target.stopPoint, ballsRef.current, 0);
+          mikasaAnchorRef.current = {
+            owner: cur,
+            anchorPoint: target.anchorPoint,
+            stopPoint: safeLanding,
+            dir: target.dir,
+            plantProgress: 0,
+          };
+          skillsRef.current = {
+            ...skillsRef.current,
+            [cur]: { ...currentSkill, isArmed: true },
+          };
+          impactRingsRef.current.push({
+            x: target.anchorPoint.x,
+            y: target.anchorPoint.y,
+            life: 0.28,
+            maxLife: 0.28,
+            maxRadius: 34,
+            color: '#4ade80',
+          });
+          particlesRef.current.push(...spawnIceSparks(target.anchorPoint, 8));
+          soundEngine.playSkillToggle('mikasa', true);
+
+          const b = TRANSLATIONS[localeRef.current].banners;
+          matchRef.current = {
+            ...matchRef.current,
+            bannerText: b.mikasaAnchorPlanted(matchRef.current.players[cur].name),
+            bannerTone: 'info',
+          };
+          if (onlineRef.current) {
+            void realtimeRoom.broadcast('mikasa_anchor_action', {
+              playerId: cur,
+              action: 'plant',
+              anchorPoint: target.anchorPoint,
+              stopPoint: safeLanding,
+              dir: target.dir,
+              cueBallPos: { x: cueBall.x, y: cueBall.y },
+            });
+          }
+          pushHudSnapshot();
+        } else {
+          const anchor = mikasaAnchorRef.current;
+          if (onlineRef.current) {
+            void realtimeRoom.broadcast('mikasa_anchor_action', {
+              playerId: cur,
+              action: 'pull_airborne',
+              anchorPoint: anchor.anchorPoint,
+              stopPoint: anchor.stopPoint,
+              dir: anchor.dir,
+              cueBallPos: { x: cueBall.x, y: cueBall.y },
+            });
+          }
+          triggerMikasaAirbornePull(cur, anchor);
+        }
+        return;
+      }
+
       const nextSkill = toggleSkillArmed(currentSkill, matchRef.current.tableState);
       if (nextSkill !== currentSkill) {
         if (nextSkill.characterId === 'esdeath' && !nextSkill.isArmed) {
@@ -975,7 +1142,81 @@ export function BilliardsCanvas({
         curveAccel: payload.curveAccel,
         sealedPocketId: payload.sealedPocketId,
         iceSeed: payload.iceSeed,
+        mikasaAnchor: payload.mikasaAnchor ?? null,
       });
+    });
+
+    const unsubMikasaAction = realtimeRoom.onBroadcast('mikasa_anchor_action', (payload) => {
+      if (payload.playerId === myId) return;
+      if (payload.action === 'plant') {
+        mikasaAnchorRef.current = {
+          owner: payload.playerId,
+          anchorPoint: payload.anchorPoint,
+          stopPoint: payload.stopPoint,
+          dir: payload.dir,
+          plantProgress: 0,
+        };
+        skillsRef.current = {
+          ...skillsRef.current,
+          [payload.playerId]: { ...skillsRef.current[payload.playerId], isArmed: true },
+        };
+        impactRingsRef.current.push({
+          x: payload.anchorPoint.x,
+          y: payload.anchorPoint.y,
+          life: 0.28,
+          maxLife: 0.28,
+          maxRadius: 34,
+          color: '#4ade80',
+        });
+        soundEngine.playSkillToggle('mikasa', true);
+        pushHudSnapshot();
+      } else {
+        const cueBall = ballsRef.current.find((b) => b.id === 0);
+        if (!cueBall || cueBall.pocketed) return;
+        cueBall.x = payload.cueBallPos.x;
+        cueBall.y = payload.cueBallPos.y;
+        const safeLanding = findNearestValidSpot(payload.stopPoint, ballsRef.current, 0);
+        const dx = safeLanding.x - cueBall.x;
+        const dy = safeLanding.y - cueBall.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        mikasaAnchorRef.current = null;
+        mikasaPendingSurfaceAnchorRef.current = null;
+        telemetryRef.current = createEmptyShotTelemetry();
+        cueBall.vx = 0;
+        cueBall.vy = 0;
+        cueBall.z = 0;
+        cueBall.vz = 0;
+        skillsRef.current = {
+          ...skillsRef.current,
+          [payload.playerId]: onShotFiredSkillUpdate(
+            { ...skillsRef.current[payload.playerId], isArmed: true },
+            matchRef.current.ruleMode ?? 'eight_ball'
+          ),
+        };
+        mikasaGrappleRef.current = {
+          active: true,
+          mode: 'airborne',
+          phase: 'reeling',
+          cableProgress: 1,
+          startPoint: { x: cueBall.x, y: cueBall.y },
+          totalDist: dist,
+          anchorPoint: payload.anchorPoint,
+          stopPoint: safeLanding,
+          dir: { x: dx / dist, y: dy / dist },
+          reelSpeed: 1380,
+          draggedBallIds: [],
+        };
+        isMikasaGrappleShotRef.current = true;
+        soundEngine.playGrappleZip();
+        matchRef.current = {
+          ...matchRef.current,
+          phase: 'shooting',
+          eventToast: null,
+          bannerText: TRANSLATIONS[localeRef.current].banners.mikasaFired,
+          bannerTone: 'success',
+        };
+        pushHudSnapshot();
+      }
     });
 
     const unsubSettled = realtimeRoom.onBroadcast('turn_settled', (payload) => {
@@ -1000,6 +1241,7 @@ export function BilliardsCanvas({
       matchRef.current = payload.match;
       skillsRef.current = payload.skills;
       isLawrenceShotRef.current = false;
+      activePocketScaleRef.current = 1;
       lawrenceShockwaveRef.current = { armed: false };
       isYunShotRef.current = false;
       isRudeusShotRef.current = false;
@@ -1021,6 +1263,10 @@ export function BilliardsCanvas({
         frostDomainRef.current = payload.frostDomain ?? null;
       }
       rezeMissileArmedRef.current = false;
+      mikasaGrappleRef.current = null;
+      mikasaAnchorRef.current = null;
+      mikasaPendingSurfaceAnchorRef.current = null;
+      isMikasaGrappleShotRef.current = false;
       if (payload.rezeBombs !== undefined) {
         rezeBombsRef.current = payload.rezeBombs.map((bm) => ({ ...bm }));
       }
@@ -1096,6 +1342,7 @@ export function BilliardsCanvas({
       unsubAim();
       unsubBih();
       unsubShot();
+      unsubMikasaAction();
       unsubSettled();
       unsubSurrender();
       unsubSpecReq();
@@ -1136,6 +1383,7 @@ export function BilliardsCanvas({
     hitstopTimerRef.current = 0;
     hitstopUsedThisShotRef.current = false;
     isLawrenceShotRef.current = false;
+    activePocketScaleRef.current = 1;
     lawrenceShockwaveRef.current = { armed: false };
     isYunShotRef.current = false;
     isRudeusShotRef.current = false;
@@ -1150,6 +1398,10 @@ export function BilliardsCanvas({
       ? onlineSession.initialRezeBombs.map((bm) => ({ ...bm }))
       : [];
     incinerationsRef.current = [];
+    mikasaGrappleRef.current = null;
+    mikasaAnchorRef.current = null;
+    mikasaPendingSurfaceAnchorRef.current = null;
+    isMikasaGrappleShotRef.current = false;
     yunRailWarpRef.current = { remainingWarps: 0 };
     yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
     isJebsonPrecisionShotRef.current = false;
@@ -1360,6 +1612,13 @@ export function BilliardsCanvas({
           const activeShotMode = shotModeRef.current;
           const modeParams = computeShotModeParams(normalizedPower, activeShotMode);
           const wire = toWireShotMode(activeShotMode);
+          const plantedMikasaAnchor =
+            execParams.triggeredSkill === 'mikasa' && mikasaAnchorRef.current
+              ? {
+                  anchorPoint: mikasaAnchorRef.current.anchorPoint,
+                  stopPoint: mikasaAnchorRef.current.stopPoint,
+                }
+              : null;
 
           // Broadcast exact pre-computed shot parameters before local physics ticks
           if (onlineRef.current && cueBall) {
@@ -1378,6 +1637,7 @@ export function BilliardsCanvas({
               curveAccel: modeParams.curveAccel,
               sealedPocketId: chosenPocketId,
               iceSeed,
+              mikasaAnchor: plantedMikasaAnchor,
             });
           }
 
@@ -1394,6 +1654,7 @@ export function BilliardsCanvas({
             curveAccel: modeParams.curveAccel,
             sealedPocketId: chosenPocketId,
             iceSeed,
+            mikasaAnchor: plantedMikasaAnchor,
           });
         },
       },
@@ -1451,6 +1712,15 @@ export function BilliardsCanvas({
         if (meltingFrostRef.current.life <= 0) {
           meltingFrostRef.current = null;
         }
+      }
+
+      // Advance Mikasa's planted anchor rope shoot-out animation
+      if (mikasaAnchorRef.current && mikasaAnchorRef.current.plantProgress < 1) {
+        mikasaAnchorRef.current.plantProgress = Math.min(
+          1,
+          mikasaAnchorRef.current.plantProgress +
+            frameDt / Math.max(0.02, GAME_CONFIG.skills.mikasa.hookFireDuration)
+        );
       }
 
       // Advance active incineration (burning-to-ash) animations
@@ -1562,6 +1832,51 @@ export function BilliardsCanvas({
           : undefined;
 
       while (!isHitstopped && accumulator >= fixedDt) {
+        if (mikasaGrappleRef.current?.active) {
+          const gRes = stepMikasaGrapple(
+            ballsRef.current,
+            mikasaGrappleRef.current,
+            fixedDt,
+            telemetryRef.current,
+            undefined,
+            frostDomainRef.current?.active ? frostDomainRef.current.sealedPocketId : null
+          );
+          if (gRes.latchedThisStep) {
+            const ap = mikasaGrappleRef.current.anchorPoint;
+            impactRingsRef.current.push({
+              x: ap.x,
+              y: ap.y,
+              life: 0.24,
+              maxLife: 0.24,
+              maxRadius: 34,
+              color: '#4ade80',
+            });
+            particlesRef.current.push(...spawnIceSparks(ap, 8));
+          }
+          if (gRes.maxBallImpact > maxBallImpact) {
+            maxBallImpact = gRes.maxBallImpact;
+          }
+          if (gRes.newlyPocketedIds.length > 0) {
+            pocketedThisFrame.push(...gRes.newlyPocketedIds);
+          }
+          if (gRes.finished) {
+            const cueLand = ballsRef.current.find((b) => b.id === 0);
+            if (cueLand && !cueLand.pocketed) {
+              impactRingsRef.current.push({
+                x: cueLand.x,
+                y: cueLand.y,
+                life: 0.24,
+                maxLife: 0.24,
+                maxRadius: 32,
+                color: '#e2e8f0',
+              });
+            }
+            mikasaGrappleRef.current = null;
+          }
+          accumulator -= fixedDt;
+          continue;
+        }
+
         const stepRes = stepPhysics(
           ballsRef.current,
           fixedDt,
@@ -1575,7 +1890,8 @@ export function BilliardsCanvas({
           yunRailWarpRef.current,
           yunGhostConductionRef.current,
           frostCtx,
-          rezeCtx
+          rezeCtx,
+          activePocketScaleRef.current
         );
         if (frostCtx) {
           frostSimTimeRef.current = frostCtx.simTime;
@@ -1613,6 +1929,36 @@ export function BilliardsCanvas({
           if (bc.impactSpeed > maxBallImpact) {
             maxBallImpact = bc.impactSpeed;
             strongestImpactPoint = bc.point;
+          }
+          // Mikasa Option B: normal shot with planted rail anchor -> upon hitting the FIRST object ball,
+          // snap cue ball along the felt surface straight toward the anchor, knocking aside path balls!
+          if (
+            mikasaPendingSurfaceAnchorRef.current &&
+            ((bc.ballAId === 0 && bc.ballBId > 0) || (bc.ballBId === 0 && bc.ballAId > 0))
+          ) {
+            const cueNow = ballsRef.current.find((b) => b.id === 0);
+            if (cueNow && !cueNow.pocketed) {
+              const firstHitId = bc.ballAId === 0 ? bc.ballBId : bc.ballAId;
+              const pending = mikasaPendingSurfaceAnchorRef.current;
+              mikasaPendingSurfaceAnchorRef.current = null;
+              const dx = pending.stopPoint.x - cueNow.x;
+              const dy = pending.stopPoint.y - cueNow.y;
+              const dist = Math.max(1, Math.hypot(dx, dy));
+              mikasaGrappleRef.current = {
+                active: true,
+                mode: 'surface',
+                phase: 'reeling',
+                cableProgress: 1,
+                anchorPoint: pending.anchorPoint,
+                stopPoint: pending.stopPoint,
+                dir: { x: dx / dist, y: dy / dist },
+                reelSpeed: 1360,
+                triggerBallId: firstHitId,
+                triggerGraceTimer: 0.04,
+                draggedBallIds: [],
+              };
+              soundEngine.playGrappleZip();
+            }
           }
         }
         for (const cc of stepRes.cushionCollisions) {
@@ -1848,6 +2194,35 @@ export function BilliardsCanvas({
         lastSubStepsRef.current = maxSubStepsThisFrame;
       }
 
+      // Emit pressurized ODM gas puffs & crimson scarf streaks while Mikasa is reeling to the rail
+      if (
+        mikasaGrappleRef.current?.active &&
+        mikasaGrappleRef.current.phase === 'reeling' &&
+        matchRef.current.phase === 'shooting'
+      ) {
+        const movingCue = ballsRef.current.find((b) => b.id === 0);
+        if (movingCue && !movingCue.pocketed) {
+          const ux = mikasaGrappleRef.current.dir.x;
+          const uy = mikasaGrappleRef.current.dir.y;
+          const px = -uy;
+          const py = ux;
+          for (let i = 0; i < 3; i++) {
+            const isScarf = i === 0 && Math.random() < 0.45;
+            const maxLife = 0.18 + Math.random() * 0.18;
+            particlesRef.current.push({
+              x: movingCue.x - ux * 10 + px * (Math.random() - 0.5) * 14,
+              y: movingCue.y - uy * 10 + py * (Math.random() - 0.5) * 14,
+              vx: -ux * (45 + Math.random() * 95) + px * (Math.random() - 0.5) * 40,
+              vy: -uy * (45 + Math.random() * 95) + py * (Math.random() - 0.5) * 40,
+              life: maxLife,
+              maxLife,
+              radius: isScarf ? 2.4 + Math.random() * 1.8 : 3.4 + Math.random() * 3.0,
+              color: isScarf ? '#ef4444' : i === 1 ? '#f8fafc' : '#cbd5e1',
+            });
+          }
+        }
+      }
+
       // Emit fiery crimson-white rocket exhaust & smoke trail behind Reze's flying Bomb Missile
       if (rezeMissileArmedRef.current && matchRef.current.phase === 'shooting') {
         const movingCue = ballsRef.current.find((b) => b.id === 0);
@@ -1986,21 +2361,25 @@ export function BilliardsCanvas({
         }
       }
 
-      // Evaluate 8-Ball rules once all balls have stopped
+      // Evaluate rules once all balls have stopped (and Mikasa grapple is finished)
       if (
         matchRef.current.phase === 'shooting' &&
+        !mikasaGrappleRef.current?.active &&
         !areAnyBallsMoving(ballsRef.current)
       ) {
         const wasGhostShot = isYunShotRef.current;
         const conductedTargetId = yunGhostConductionRef.current.ghostedTargetBallId;
         const wasLawrenceShot = isLawrenceShotRef.current;
         const wasRudeusShot = isRudeusShotRef.current;
+        const wasMikasaGrapple = isMikasaGrappleShotRef.current;
         isLawrenceShotRef.current = false;
+        activePocketScaleRef.current = 1;
         lawrenceShockwaveRef.current = { armed: false };
         const wasLayingIce = isLayingIceRef.current;
         isYunShotRef.current = false;
         isRudeusShotRef.current = false;
         isLayingIceRef.current = false;
+        isMikasaGrappleShotRef.current = false;
         yunRailWarpRef.current = { remainingWarps: 0 };
 
         // Trim the very end of the newly laid ice path around the cue ball's final resting position
@@ -2054,14 +2433,63 @@ export function BilliardsCanvas({
 
           const prevShooterId = matchRef.current.currentPlayer;
           rezeMissileArmedRef.current = false;
+          mikasaPendingSurfaceAnchorRef.current = null;
 
-          const isSnooker = ruleModeRef.current === 'snooker';
+          // Mikasa ODM Grapple is a free repositioning/drag maneuver: does NOT count as a stroke;
+          // control immediately returns to Mikasa in aiming phase to take her actual shot!
+          if (wasMikasaGrapple) {
+            // Respot 8-ball if accidentally dragged into a pocket during the free maneuver
+            if (ruleModeRef.current !== 'snooker' && telemetryRef.current.pocketedBallIds.includes(8)) {
+              const eight = ballsRef.current.find((b) => b.id === 8);
+              if (eight) {
+                const spot = findNearestValidSpot(GAME_CONFIG.table.footSpot, ballsRef.current, 8);
+                eight.x = spot.x;
+                eight.y = spot.y;
+                eight.vx = 0;
+                eight.vy = 0;
+                eight.pocketed = false;
+                eight.sinkProgress = 0;
+                eight.sinkPocketPos = undefined;
+              }
+            }
+            skillsRef.current = disarmAllSkills(skillsRef.current);
+            const b = TRANSLATIONS[localeRef.current].banners;
+            matchRef.current = {
+              ...matchRef.current,
+              phase: 'aiming',
+              lastFoul: null,
+              eventToast: null,
+              bannerText: b.mikasaGrappleDone(matchRef.current.players[prevShooterId].name),
+              bannerTone: 'info',
+            };
+            ballInHandRef.current = null;
+            if (sess) {
+              void realtimeRoom.broadcast('turn_settled', {
+                balls: serializeBalls(ballsRef.current),
+                match: matchRef.current,
+                skills: {
+                  1: { ...skillsRef.current[1] },
+                  2: { ...skillsRef.current[2] },
+                },
+                frostDomain: frostDomainRef.current
+                  ? {
+                      ...frostDomainRef.current,
+                      pathPoints: [...frostDomainRef.current.pathPoints],
+                    }
+                  : null,
+                rezeBombs: rezeBombsRef.current.map((bm) => ({ ...bm })),
+              });
+            }
+            pushHudSnapshot();
+          } else {
+            const isSnooker = ruleModeRef.current === 'snooker';
           const evaluation = isSnooker
             ? evaluateSnookerShot(
                 matchRef.current,
                 ballsRef.current,
                 telemetryRef.current,
-                localeRef.current
+                localeRef.current,
+                { lawrenceSkillActive: wasLawrenceShot }
               )
             : evaluateShot(
                 matchRef.current,
@@ -2079,8 +2507,12 @@ export function BilliardsCanvas({
             for (const respotId of evaluation.respotBallIds as number[]) {
               const targetBall = ballsRef.current.find((b) => b.id === respotId);
               if (targetBall) {
+                const preferredSpot =
+                  respotId >= 21 && respotId <= 26
+                    ? getSnookerColorSpot(respotId)
+                    : GAME_CONFIG.table.footSpot;
                 const spot = findNearestValidSpot(
-                  getSnookerColorSpot(respotId),
+                  preferredSpot,
                   ballsRef.current,
                   respotId
                 );
@@ -2110,6 +2542,48 @@ export function BilliardsCanvas({
               eight.pocketed = false;
               eight.sinkProgress = 0;
               eight.sinkPocketPos = undefined;
+            }
+          }
+
+          // Lawrence Scratch Immunity: if cue ball was pocketed during Power Smash (and no Ball-in-Hand foul),
+          // respawn the cue ball right beside the pocket it entered!
+          if (
+            wasLawrenceShot &&
+            evaluation.nextState.phase !== 'ball_in_hand' &&
+            evaluation.nextState.phase !== 'game_over'
+          ) {
+            const cue = ballsRef.current.find((b) => b.id === 0);
+            if (cue && cue.pocketed) {
+              const pkPos = cue.sinkPocketPos ?? GAME_CONFIG.table.headSpot;
+              const centerX = GAME_CONFIG.table.playWidth / 2;
+              const centerY = GAME_CONFIG.table.playHeight / 2;
+              const toCenterX = centerX - pkPos.x;
+              const toCenterY = centerY - pkPos.y;
+              const toCenterDist = Math.hypot(toCenterX, toCenterY) || 1;
+              const offsetDist =
+                GAME_CONFIG.table.cornerPocketCaptureRadius +
+                GAME_CONFIG.physics.ballRadius +
+                16;
+              const preferred = clampToPlayArea({
+                x: pkPos.x + (toCenterX / toCenterDist) * offsetDist,
+                y: pkPos.y + (toCenterY / toCenterDist) * offsetDist,
+              });
+              const safeSpot = findNearestValidSpot(preferred, ballsRef.current, 0);
+              cue.x = safeSpot.x;
+              cue.y = safeSpot.y;
+              cue.vx = 0;
+              cue.vy = 0;
+              cue.pocketed = false;
+              cue.sinkProgress = 0;
+              cue.sinkPocketPos = undefined;
+              impactRingsRef.current.push({
+                x: safeSpot.x,
+                y: safeSpot.y,
+                life: 0.34,
+                maxLife: 0.34,
+                maxRadius: 36,
+                color: '#fb923c',
+              });
             }
           }
 
@@ -2149,6 +2623,29 @@ export function BilliardsCanvas({
           }
 
           matchRef.current = nextMatchState;
+
+          // Mikasa Passive: legally pocketing ANY own ball at ANY time immediately refreshes cooldown to 0!
+          if (
+            skillsRef.current[prevShooterId].characterId === 'mikasa' &&
+            !evaluation.isFoul &&
+            evaluation.legallyPocketedOwnCount > 0 &&
+            nextMatchState.phase !== 'game_over'
+          ) {
+            const hadCd = skillsRef.current[prevShooterId].cooldownRemaining > 0;
+            skillsRef.current = {
+              ...skillsRef.current,
+              [prevShooterId]: refreshMikasaCooldown(skillsRef.current[prevShooterId]),
+            };
+            if (hadCd) {
+              const b = TRANSLATIONS[localeRef.current].banners;
+              matchRef.current = {
+                ...matchRef.current,
+                bannerText: `${matchRef.current.bannerText} ${b.mikasaCooldownRefreshed}`,
+                eventToast: 'mikasa_refresh',
+                eventToastId: Date.now(),
+              };
+            }
+          }
 
           // Reze Passive: after legally scoring, spawn 1 bomb at a random clear spot (max 3 active bombs per Reze)
           if (
@@ -2242,7 +2739,8 @@ export function BilliardsCanvas({
             });
           }
 
-          pushHudSnapshot();
+            pushHudSnapshot();
+          }
         } else if (!awaitingTurnSyncRef.current) {
           // Spectator's balls settled first; wait cleanly for shooter's authoritative turn_settled
           awaitingTurnSyncRef.current = true;
@@ -2276,6 +2774,10 @@ export function BilliardsCanvas({
       const isRezeArmed =
         showAimOverlay &&
         activeSkill.characterId === 'reze' &&
+        activeSkill.isArmed;
+      const isMikasaArmed =
+        showAimOverlay &&
+        activeSkill.characterId === 'mikasa' &&
         activeSkill.isArmed;
       const isEsdeathPickingPocket = isEsdeathArmed;
       const esdeathPreviewPocketId = isEsdeathArmed
@@ -2374,6 +2876,23 @@ export function BilliardsCanvas({
           ? Math.max(0, meltingFrostRef.current.life / meltingFrostRef.current.maxLife)
           : 0;
 
+      const mikasaPreviewAnchor =
+        isMikasaArmed && !mikasaAnchorRef.current && cueBall && !cueBall.pocketed && canShowAimGuide
+          ? computeMikasaGrappleTarget({ x: cueBall.x, y: cueBall.y }, aimRef.current.angle)
+              .anchorPoint
+          : null;
+      const activeMikasaAnchor: MikasaAnchorState | null =
+        mikasaAnchorRef.current ??
+        (mikasaPendingSurfaceAnchorRef.current
+          ? {
+              owner: matchRef.current.currentPlayer,
+              anchorPoint: mikasaPendingSurfaceAnchorRef.current.anchorPoint,
+              stopPoint: mikasaPendingSurfaceAnchorRef.current.stopPoint,
+              dir: { x: 1, y: 0 },
+              plantProgress: 1,
+            }
+          : null);
+
       renderBilliardsScene(ctx, {
         balls: ballsRef.current,
         aim: aimRef.current,
@@ -2393,6 +2912,9 @@ export function BilliardsCanvas({
         isRezeMissile: isRezeArmed || rezeMissileArmedRef.current,
         rezeBombs: rezeBombsRef.current,
         incinerations: incinerationsRef.current,
+        mikasaPreviewAnchor,
+        mikasaAnchor: activeMikasaAnchor,
+        mikasaGrapple: mikasaGrappleRef.current,
         viewerPlayerId: onlineRef.current?.myPlayerId ?? null,
         locale: localeRef.current,
         jumpPreview: canShowAimGuide ? jumpPreview : null,
@@ -2404,6 +2926,11 @@ export function BilliardsCanvas({
         powerMultiplier: isLawrenceArmed
           ? GAME_CONFIG.skills.lawrence.powerMultiplier
           : 1,
+        pocketScale: isLawrenceArmed
+          ? 1 + (GAME_CONFIG.skills.lawrence.pocketScaleMax - 1) * aimRef.current.power
+          : matchRef.current.phase === 'shooting'
+            ? activePocketScaleRef.current
+            : 1,
         showPhysicsDebug: showPhysicsDebugRef.current,
         ruleMode: ruleModeRef.current,
       });

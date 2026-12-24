@@ -135,6 +135,8 @@ export const GAME_CONFIG = {
       shockwaveVisualDuration: 0.36,
       /** Screen shake amplitude on release / shockwave (px) */
       screenShakeIntensity: 7.5,
+      /** Max pocket radius multiplier at 100% charge while Power Smash is active (scales linearly from 1.0) */
+      pocketScaleMax: 1.55,
     },
     jebson: {
       id: 'jebson' as const,
@@ -234,6 +236,23 @@ export const GAME_CONFIG = {
       bombSmallShockwaveMaxImpulse: 420,
       /** Minimum radial impulse (px/s) at edge of small bomb shockwave */
       bombSmallShockwaveMinImpulse: 120,
+    },
+    mikasa: {
+      id: 'mikasa' as const,
+      name: 'Mikasa',
+      title: '机动型 · 立体机动钩索',
+      /** Base cooldown in own shots/turns after firing ODM Grapple */
+      cooldownShots: 2,
+      /** Ready at match start */
+      initialCooldown: 0,
+      /** Duration (seconds) for the steel grapple wire to shoot from cue ball to the rail */
+      hookFireDuration: 0.085,
+      /** Minimum reel-in zip speed (px/s) at low charge */
+      reelMinSpeed: 980,
+      /** Maximum reel-in zip speed (px/s) at full charge */
+      reelMaxSpeed: 1580,
+      /** Grab radius multiplier around cue ball (2.35x ballRadius) to drag balls along the path */
+      dragGrabRadiusRatio: 2.35,
     },
   },
 

@@ -71,6 +71,14 @@ export interface Translations {
       bullets: string[];
       stats: Array<{ label: string; value: number }>;
     };
+    mikasa: {
+      roleTag: string;
+      shortTag: string;
+      skillName: string;
+      summary: string;
+      bullets: string[];
+      stats: Array<{ label: string; value: number }>;
+    };
   };
   hud: {
     turnTitle: (turn: number) => string;
@@ -115,6 +123,11 @@ export interface Translations {
     rezeReady: (cd: number) => string;
     rezeActiveBtn: string;
     rezeActivateBtn: string;
+    mikasaSkillHeader: string;
+    mikasaReady: (cd: number) => string;
+    mikasaActiveBtn: string;
+    mikasaActivateBtn: string;
+    toastMikasaRefreshed: string;
     snookerTitle: (turn: number) => string;
     snookerScore: (pts: number) => string;
     snookerBreak: (pts: number) => string;
@@ -275,6 +288,10 @@ export interface Translations {
     rudeusCooldownRefreshed: string;
     esdeathFired: string;
     rezeFired: string;
+    mikasaFired: string;
+    mikasaAnchorPlanted: (name: string) => string;
+    mikasaGrappleDone: (name: string) => string;
+    mikasaCooldownRefreshed: string;
     rezeBurnNoStreak: (shooterName: string, oppName: string) => string;
     snookerRezeBurnNoStreak: (shooterName: string, pts: number, oppName: string) => string;
     breakEightRespot: (name: string) => string;
@@ -341,15 +358,15 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       ruleEightBall: '美式八球',
       ruleSnooker: '斯诺克',
       lawrence: {
-        roleTag: '力量型 · 震撼冲击波与霸道连杆',
-        shortTag: '重击·冲击波',
+        roleTag: '力量型 · 震撼冲击波与袋口扩张',
+        shortTag: '重击·扩袋',
         skillName: '狂暴重击',
-        summary: '零偏差精准重击，首撞释放冲击波震散球堆，进任意彩球连杆、进己方球刷新冷却。',
+        summary: '200% 精准重击并随蓄力扩大球袋，首撞释放冲击波，技能期间母球洗袋免犯规并原地袋口旁重生。',
         bullets: [
-          `出杆力度提升至 200%（最高速度 ×${GAME_CONFIG.skills.lawrence.powerMultiplier}），零随机偏移并附带烈焰拖尾`,
+          `出杆力度提升至 200%（最高速度 ×${GAME_CONFIG.skills.lawrence.powerMultiplier}），并随蓄力程度扩大 6 个球袋（满蓄力最大 ×${GAME_CONFIG.skills.lawrence.pocketScaleMax}）`,
           '首撞目标球时释放「震撼冲击波」，将周围贴球与死球强行震散',
-          '霸道连杆：未犯规前提下打进己方或对方任意非黑八球均可继续连杆',
-          `冷却 ${GAME_CONFIG.skills.lawrence.cooldownShots} 次己方出杆；打进己方目标球立即刷新冷却（仅进对方球连杆但不刷新）`,
+          '技能期间母球进袋不判洗袋犯规，停球后自动在进袋球袋旁重新生成；斯诺克误进非目标球将自动复位且无罚分',
+          `冷却 ${GAME_CONFIG.skills.lawrence.cooldownShots} 次己方出杆；打进己方目标球立即刷新冷却`,
         ],
         stats: [
           { label: '爆发力度', value: 99 },
@@ -441,6 +458,23 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: '战术推演', value: 92 },
         ],
       },
+      mikasa: {
+        roleTag: '机动型 · 双态钩索锚点与进球刷新',
+        shortTag: '锚点·双态拉回',
+        skillName: '立体机动钩索',
+        summary: '发射钢索在库边钉下锚点：再按一次 Q 凌空拉回（免出杆），或直接正常击球在首撞后沿平面拉向锚点撞开路径球！',
+        bullets: [
+          '一段【钉入锚点】：按 Q 朝瞄准方向的库边发射钢索标记锚点',
+          '二段分支 A【空中拉回】：再按一次 Q 将母球从空中飞越全桌落在库边（不碰球、不计出杆，落地后可立即出杆）',
+          '二段分支 B【首撞平面拉回】：标记锚点后直接正常击球，母球撞击首颗目标球后立刻沿台面平面拉向锚点并击退路径上的球',
+          `基础冷却 ${GAME_CONFIG.skills.mikasa.cooldownShots} 回合；任意时刻合法打进己方目标球立即刷新技能冷却！`,
+        ],
+        stats: [
+          { label: '爆发力度', value: 82 },
+          { label: '控球精度', value: 95 },
+          { label: '战术推演', value: 96 },
+        ],
+      },
     },
     hud: {
       turnTitle: (turn) => `美式八球 · 第 ${turn} 回合`,
@@ -458,8 +492,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       openTableHint: '开放球台（合法进袋后自动锁定花色）',
       pocketEightToWin: '击进 8 号黑八即获胜',
       ballTooltip: (id) => `${id}号球`,
-      lawrenceSkillHeader: '狂暴重击 (200% · 冲击波)',
-      lawrenceReady: '就绪 · 冲击波 + 霸道连杆',
+      lawrenceSkillHeader: '狂暴重击 (200% · 扩袋 + 冲击波)',
+      lawrenceReady: '就绪 · 扩袋 + 冲击波 + 免洗袋',
       toastDominantStreak: '狂暴连杆！',
       toastSmashRefreshed: '重击刷新！',
       jebsonSkillHeader: '轨迹洞察 (多段零偏差)',
@@ -485,6 +519,11 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rezeReady: (cd) => `就绪 · 被动埋雷 · 冷却 ${cd} 回合`,
       rezeActiveBtn: '导弹就绪 (Q取消)',
       rezeActivateBtn: '炸弹导弹 (Q)',
+      mikasaSkillHeader: '立体机动钩索 (锚点 · 空中/平面双态拉回)',
+      mikasaReady: (cd) => `就绪 · 进球即刷新 · 冷却 ${cd} 回合`,
+      mikasaActiveBtn: '空中拉回 (Q)',
+      mikasaActivateBtn: '发射锚点 (Q)',
+      toastMikasaRefreshed: '钩索刷新！',
       snookerTitle: (turn) => `斯诺克 · 第 ${turn} 回合`,
       snookerScore: (pts) => `得分 ${pts}`,
       snookerBreak: (pts) => `单杆 +${pts}`,
@@ -654,6 +693,12 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusCooldownRefreshed: '分身刷新！【三重分身】冷却已立即归零！',
       esdeathFired: '艾斯德斯展开【冰霜领域】！袋口已霜封，母球轨迹正凝结寒冰路径！',
       rezeFired: '蕾塞发动【炸弹导弹】！母球化身爆裂导弹，首撞将直接烧毁目标并引爆巨型冲击波！',
+      mikasaFired: '三笠发动【立体机动钩索】！钢索钉入库边，母球凌空飞跃落至库边！',
+      mikasaAnchorPlanted: (name) =>
+        `${name} 已在库边钉入钩索锚点！再按 Q 空中免费拉回，或直接正常击球（首撞后平面拉向锚点）。`,
+      mikasaGrappleDone: (name) =>
+        `${name} 完成【立体机动钩索】机动位移（不计出杆），请继续瞄准出杆！`,
+      mikasaCooldownRefreshed: '钩索刷新！【立体机动钩索】冷却已立即归零！',
       rezeBurnNoStreak: (name, opp) =>
         `${name} 通过【炸弹导弹】烧毁得分（导弹烧毁不触发连击），轮换至 ${opp} 出杆。`,
       snookerRezeBurnNoStreak: (name, pts, opp) =>
@@ -731,14 +776,14 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       ruleEightBall: '8-Ball Pool',
       ruleSnooker: 'Snooker',
       lawrence: {
-        roleTag: 'Power · Shockwave & Dominant Streak',
+        roleTag: 'Power · Shockwave & Pocket Expansion',
         shortTag: '200% · Blast',
         skillName: 'Power Smash',
-        summary: 'Pinpoint 200% power strike with a blazing flame trail, cluster-scattering shockwave, and dominant streak.',
+        summary: 'Pinpoint 200% power strike that widens all 6 pockets as you charge, unleashes a shockwave, and grants scratch immunity.',
         bullets: [
-          `200% shot power (max cue speed ×${GAME_CONFIG.skills.lawrence.powerMultiplier}) with zero aim drift & crimson flame trail`,
+          `200% shot power (max cue speed ×${GAME_CONFIG.skills.lawrence.powerMultiplier}) & dynamically widens all 6 pockets as you charge (up to ×${GAME_CONFIG.skills.lawrence.pocketScaleMax} at full power)`,
           'Detonates a First-Contact Shockwave on the first ball hit, scattering tight nearby clusters',
-          'Dominant Streak: on a clean shot, pocketing ANY non-8 ball (own or opponent’s) keeps your turn',
+          'Scratch Immunity: cue ball scratches during Power Smash do not foul (cue respawns beside that pocket); Snooker non-target pots respot with no penalty',
           `Base ${GAME_CONFIG.skills.lawrence.cooldownShots}-shot cooldown; pocketing your own target ball immediately refreshes cooldown`,
         ],
         stats: [
@@ -831,6 +876,23 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: 'Tactics', value: 92 },
         ],
       },
+      mikasa: {
+        roleTag: 'Mobility · Dual-Mode ODM Anchor',
+        shortTag: 'Anchor · Pull',
+        skillName: 'ODM Grapple',
+        summary: 'Plant a steel anchor on the rail: press Q again to fly airborne there (free maneuver), or shoot normally to zip across the felt to the anchor after first hit!',
+        bullets: [
+          'Stage 1 [Plant Anchor]: press Q to fire a steel rope and mark an anchor point on the aimed cushion',
+          'Option A [Airborne Pull]: press Q again to soar airborne over all balls to land cleanly at the anchor (free maneuver — shoot immediately after)',
+          'Option B [Post-Hit Surface Pull]: shoot normally with the anchor planted — after striking the first ball, cue ball zips across the felt to the anchor, knocking path balls aside',
+          `Base ${GAME_CONFIG.skills.mikasa.cooldownShots}-shot cooldown; legally pocketing ANY own ball at any time immediately refreshes cooldown!`,
+        ],
+        stats: [
+          { label: 'Power', value: 82 },
+          { label: 'Accuracy', value: 95 },
+          { label: 'Tactics', value: 96 },
+        ],
+      },
     },
     hud: {
       turnTitle: (turn) => `8-Ball · Turn ${turn}`,
@@ -848,8 +910,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       openTableHint: 'Open table (first legal pot assigns Solids / Stripes)',
       pocketEightToWin: 'Legally pocket the 8-ball to win',
       ballTooltip: (id) => `Ball #${id}`,
-      lawrenceSkillHeader: 'Power Smash (200% · Shockwave)',
-      lawrenceReady: 'Ready · Shockwave & Streak',
+      lawrenceSkillHeader: 'Power Smash (200% · Wide Pockets)',
+      lawrenceReady: 'Ready · Wide Pockets & No Scratch',
       toastDominantStreak: 'DOMINANT STREAK!',
       toastSmashRefreshed: 'SMASH REFRESHED!',
       jebsonSkillHeader: 'Trajectory Insight (0° Drift)',
@@ -875,6 +937,11 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rezeReady: (cd) => `Ready · Passive Bomb · ${cd}-Shot CD`,
       rezeActiveBtn: 'Missile Armed (Q)',
       rezeActivateBtn: 'Bomb Missile (Q)',
+      mikasaSkillHeader: 'ODM Grapple (Anchor · Air / Felt Pull)',
+      mikasaReady: (cd) => `Ready · Resets on Pot · ${cd}-Shot CD`,
+      mikasaActiveBtn: 'Pull Airborne (Q)',
+      mikasaActivateBtn: 'Plant Anchor (Q)',
+      toastMikasaRefreshed: 'GRAPPLE REFRESHED!',
       snookerTitle: (turn) => `Snooker · Turn ${turn}`,
       snookerScore: (pts) => `Score ${pts}`,
       snookerBreak: (pts) => `Break +${pts}`,
@@ -1044,6 +1111,12 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusCooldownRefreshed: 'Split Refreshed! Triple Split cooldown reset to 0!',
       esdeathFired: 'Esdeath unleashed [Frost Domain]! Pocket sealed & ice path freezing across the felt!',
       rezeFired: 'Reze launched [Bomb Missile]! First ball hit will be incinerated in a massive explosion!',
+      mikasaFired: 'Mikasa fired [ODM Grapple]! Launching airborne over the table to land cleanly at the rail!',
+      mikasaAnchorPlanted: (name) =>
+        `${name} planted an ODM rail anchor! Press Q again to fly airborne there, or shoot normally (cue zips across felt to anchor after first hit).`,
+      mikasaGrappleDone: (name) =>
+        `${name} finished [ODM Grapple] repositioning (free maneuver) — aim and take your shot!`,
+      mikasaCooldownRefreshed: 'Grapple Refreshed! ODM Grapple cooldown reset to 0!',
       rezeBurnNoStreak: (name, opp) =>
         `${name} scored via [Bomb Missile] incineration (missile burn does not grant a streak). Turn passes to ${opp}.`,
       snookerRezeBurnNoStreak: (name, pts, opp) =>

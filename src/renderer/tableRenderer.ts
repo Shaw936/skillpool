@@ -24,6 +24,8 @@ import type {
   GhostPassGroup,
   ImpactFlashRing,
   IncinerationEffect,
+  MikasaAnchorState,
+  MikasaGrappleState,
   PlayerId,
   RezeBombState,
   RuleMode,
@@ -73,6 +75,12 @@ export interface RenderOptions {
   rezeBombs?: RezeBombState[];
   /** Active ball incineration (burning-to-ash) animations */
   incinerations?: IncinerationEffect[];
+  /** Cushion anchor preview point while Mikasa's ODM Grapple is armed */
+  mikasaPreviewAnchor?: Vec2 | null;
+  /** Planted rail anchor marker awaiting 2nd skill press (airborne pull) or normal shot (post-hit surface pull) */
+  mikasaAnchor?: MikasaAnchorState | null;
+  /** Active ODM Grapple wire & dragged-ball state during Mikasa's skill shot */
+  mikasaGrapple?: MikasaGrappleState | null;
   /** Local online player ID (1 | 2) for distinguishing own vs opponent bombs; null in local/spectator */
   viewerPlayerId?: PlayerId | null;
   /** Current UI locale ('zh' | 'en') for concise canvas labels */
@@ -89,8 +97,10 @@ export interface RenderOptions {
   impactRings?: ImpactFlashRing[];
   /** Screen shake offset in logical pixels */
   shakeOffset?: Vec2;
-  /** Optional multiplier highlight (e.g. Lawrence 1.5x) */
+  /** Optional multiplier highlight (e.g. Lawrence 2.0x) */
   powerMultiplier?: number;
+  /** Dynamic pocket size multiplier (> 1 while Lawrence Power Smash is charging / firing) */
+  pocketScale?: number;
   /** Optional debug overlay showing exact physics cushion/jaw segments */
   showPhysicsDebug?: boolean;
   /** Active table rule mode ('eight_ball' or 'snooker') */
@@ -125,6 +135,9 @@ export function renderBilliardsScene(
     isRezeMissile = false,
     rezeBombs = [],
     incinerations = [],
+    mikasaPreviewAnchor = null,
+    mikasaAnchor = null,
+    mikasaGrapple = null,
     viewerPlayerId = null,
     locale = 'zh',
     jumpPreview = null,
@@ -134,6 +147,7 @@ export function renderBilliardsScene(
     impactRings = [],
     shakeOffset = { x: 0, y: 0 },
     powerMultiplier = 1,
+    pocketScale = 1,
     showPhysicsDebug = false,
     ruleMode = 'eight_ball',
     geometry = TABLE_GEOMETRY,
@@ -162,8 +176,8 @@ export function renderBilliardsScene(
   // 3. Recessed rubber cushions & pocket jaw aprons
   drawCushions(ctx, playWidth, playHeight);
 
-  // 4. Pocket wells
-  drawPockets(ctx, geometry);
+  // 4. Pocket wells (dynamically enlarged while Lawrence Power Smash is active)
+  drawPockets(ctx, geometry, pocketScale);
 
   // 4b. Esdeath Frost Domain (Ice Path & Sealed Pocket Barrier rendered on felt beneath balls)
   if (frostDomain && frostDomainAlpha > 0.01) {
@@ -255,7 +269,15 @@ export function renderBilliardsScene(
     drawBall(ctx, cueBall, isYunGhost, false);
   }
 
-  // 7b. Ball incineration (burning-to-ash) animations, collision rings & burst particles
+  // 7b. Mikasa ODM Grapple preview, planted rail anchor & live steel cable
+  if (mikasaAnchor && !mikasaGrapple?.active && cueBall && !cueBall.pocketed && !ballInHandPreview) {
+    drawMikasaPlantedAnchor(ctx, cueBall, mikasaAnchor);
+  } else if (mikasaPreviewAnchor && cueBall && !cueBall.pocketed && !ballInHandPreview) {
+    drawMikasaGrapplePreview(ctx, cueBall, mikasaPreviewAnchor);
+  }
+  if (mikasaGrapple?.active && cueBall && !cueBall.pocketed) {
+    drawMikasaActiveGrapple(ctx, cueBall, balls, mikasaGrapple);
+  }
   if (incinerations.length > 0) {
     for (const fx of incinerations) {
       drawIncinerationEffect(ctx, fx);
@@ -1032,16 +1054,44 @@ function drawEsdeathPocketPicker(
   ctx.restore();
 }
 
-function drawPockets(ctx: CanvasRenderingContext2D, geometry: TableGeometry): void {
+function drawPockets(
+  ctx: CanvasRenderingContext2D,
+  geometry: TableGeometry,
+  pocketScale = 1
+): void {
   const { pocketDarkColor, pocketRimColor } = GAME_CONFIG.visuals;
+  const isExpanded = pocketScale > 1.02;
+  const expandT = isExpanded ? Math.min(1, (pocketScale - 1) / 0.55) : 0;
+  const pulse = isExpanded ? 0.5 + 0.5 * Math.sin(performance.now() * 0.008) : 0;
 
   ctx.save();
   for (const pocket of geometry.pockets) {
+    const r = pocket.visualRadius * pocketScale;
+
+    // Fiery orange-gold expansion aura when Lawrence enlarges the pockets
+    if (isExpanded) {
+      const auraR = r + 10 + pulse * 4;
+      const auraGrad = ctx.createRadialGradient(pocket.x, pocket.y, r * 0.75, pocket.x, pocket.y, auraR);
+      auraGrad.addColorStop(0, `rgba(249, 115, 22, ${0.42 * expandT})`);
+      auraGrad.addColorStop(0.6, `rgba(251, 146, 60, ${0.24 * expandT})`);
+      auraGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(pocket.x, pocket.y, auraR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Outer leather/rubber pocket rim
     ctx.beginPath();
-    ctx.arc(pocket.x, pocket.y, pocket.visualRadius + 3.5, 0, Math.PI * 2);
-    ctx.fillStyle = pocketRimColor;
+    ctx.arc(pocket.x, pocket.y, r + 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = isExpanded ? '#7c2d12' : pocketRimColor;
     ctx.fill();
+
+    if (isExpanded) {
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = `rgba(251, 191, 36, ${0.55 + pulse * 0.35})`;
+      ctx.stroke();
+    }
 
     // Inner dark pocket well with subtle depth gradient
     const wellGrad = ctx.createRadialGradient(
@@ -1050,14 +1100,14 @@ function drawPockets(ctx: CanvasRenderingContext2D, geometry: TableGeometry): vo
       2,
       pocket.x,
       pocket.y,
-      pocket.visualRadius
+      r
     );
     wellGrad.addColorStop(0, '#020406');
     wellGrad.addColorStop(0.75, pocketDarkColor);
-    wellGrad.addColorStop(1, '#14191f');
+    wellGrad.addColorStop(1, isExpanded ? '#2a120a' : '#14191f');
 
     ctx.beginPath();
-    ctx.arc(pocket.x, pocket.y, pocket.visualRadius, 0, Math.PI * 2);
+    ctx.arc(pocket.x, pocket.y, r, 0, Math.PI * 2);
     ctx.fillStyle = wellGrad;
     ctx.fill();
   }
@@ -2475,6 +2525,199 @@ function drawRezeMissileCueBall(
   ctx.strokeStyle = '#18181b';
   ctx.lineWidth = 0.85;
   ctx.stroke();
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function drawMikasaPlantedAnchor(
+  ctx: CanvasRenderingContext2D,
+  cueBall: Ball,
+  anchor: MikasaAnchorState
+): void {
+  const now = performance.now() * 0.001;
+  const pulse = 0.5 + 0.5 * Math.sin(now * 6.5);
+  const tipX =
+    cueBall.x + (anchor.anchorPoint.x - cueBall.x) * Math.min(1, anchor.plantProgress);
+  const tipY =
+    cueBall.y + (anchor.anchorPoint.y - cueBall.y) * Math.min(1, anchor.plantProgress);
+  const angle = Math.atan2(anchor.dir.y, anchor.dir.x);
+
+  ctx.save();
+
+  // Taut silver-emerald tether cable connecting cue ball to the planted rail anchor
+  ctx.beginPath();
+  ctx.moveTo(cueBall.x, cueBall.y);
+  ctx.lineTo(tipX, tipY);
+  ctx.strokeStyle = `rgba(74, 222, 128, ${0.3 + pulse * 0.22})`;
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(cueBall.x, cueBall.y);
+  ctx.lineTo(tipX, tipY);
+  ctx.strokeStyle = 'rgba(241, 245, 249, 0.85)';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  // Pulsing beacon ring around the planted anchor spike on the rail
+  ctx.translate(tipX, tipY);
+  ctx.beginPath();
+  ctx.arc(0, 0, 11 + pulse * 4, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(74, 222, 128, ${0.55 + pulse * 0.35})`;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(7, 0);
+  ctx.lineTo(-6, -8);
+  ctx.lineTo(-2, 0);
+  ctx.lineTo(-6, 8);
+  ctx.closePath();
+  ctx.fillStyle = '#f8fafc';
+  ctx.fill();
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+  ctx.fillStyle = '#ef4444';
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawMikasaGrapplePreview(
+  ctx: CanvasRenderingContext2D,
+  cueBall: Ball,
+  anchor: Vec2
+): void {
+  const now = performance.now() * 0.001;
+  const pulse = 0.5 + 0.5 * Math.sin(now * 7);
+  const dx = anchor.x - cueBall.x;
+  const dy = anchor.y - cueBall.y;
+  const angle = Math.atan2(dy, dx);
+
+  ctx.save();
+
+  // Twin steel-wire preview path
+  ctx.beginPath();
+  ctx.moveTo(cueBall.x, cueBall.y);
+  ctx.lineTo(anchor.x, anchor.y);
+  ctx.strokeStyle = 'rgba(74, 222, 128, 0.35)';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(cueBall.x, cueBall.y);
+  ctx.lineTo(anchor.x, anchor.y);
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.85)';
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash([7, 5]);
+  ctx.lineDashOffset = -now * 36;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Target anchor reticle pinned on the cushion edge
+  ctx.translate(anchor.x, anchor.y);
+  ctx.beginPath();
+  ctx.arc(0, 0, 10 + pulse * 3, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(74, 222, 128, ${0.55 + pulse * 0.35})`;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Mini 3-prong grapple head icon pointing into the rail
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(6, 0);
+  ctx.lineTo(-4, -6);
+  ctx.lineTo(-1, 0);
+  ctx.lineTo(-4, 6);
+  ctx.closePath();
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fill();
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawMikasaActiveGrapple(
+  ctx: CanvasRenderingContext2D,
+  cueBall: Ball,
+  balls: Ball[],
+  grapple: MikasaGrappleState
+): void {
+  const tipX =
+    grapple.phase === 'firing'
+      ? cueBall.x + (grapple.anchorPoint.x - cueBall.x) * grapple.cableProgress
+      : grapple.anchorPoint.x;
+  const tipY =
+    grapple.phase === 'firing'
+      ? cueBall.y + (grapple.anchorPoint.y - cueBall.y) * grapple.cableProgress
+      : grapple.anchorPoint.y;
+
+  const angle = Math.atan2(grapple.dir.y, grapple.dir.x);
+  const px = -Math.sin(angle);
+  const py = Math.cos(angle);
+  const r = GAME_CONFIG.physics.ballRadius;
+
+  ctx.save();
+
+  // Emerald-silver glow around cue ball & all dragged balls
+  const highlightedIds = [0, ...grapple.draggedBallIds];
+  for (const id of highlightedIds) {
+    const b = balls.find((x) => x.id === id);
+    if (!b || b.pocketed) continue;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, r + 3.5, 0, Math.PI * 2);
+    ctx.strokeStyle = id === 0 ? 'rgba(74, 222, 128, 0.85)' : 'rgba(226, 232, 240, 0.72)';
+    ctx.lineWidth = id === 0 ? 2.4 : 1.8;
+    ctx.stroke();
+  }
+
+  // Twin taut metallic ODM steel cables
+  for (const offset of [-2.2, 2.2]) {
+    ctx.beginPath();
+    ctx.moveTo(cueBall.x + px * offset, cueBall.y + py * offset);
+    ctx.lineTo(tipX + px * (offset * 0.4), tipY + py * (offset * 0.4));
+    ctx.strokeStyle = '#f1f5f9';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  // Subtle green energy shimmer along the centerline of the cable
+  ctx.beginPath();
+  ctx.moveTo(cueBall.x, cueBall.y);
+  ctx.lineTo(tipX, tipY);
+  ctx.strokeStyle = 'rgba(74, 222, 128, 0.45)';
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+
+  // Metallic 3-prong ODM grapple spike embedded in the rail
+  ctx.save();
+  ctx.translate(tipX, tipY);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(7, 0);
+  ctx.lineTo(-6, -8);
+  ctx.lineTo(-2, 0);
+  ctx.lineTo(-6, 8);
+  ctx.closePath();
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fill();
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Crimson scarf-accent flare at the anchor clamp
+  ctx.beginPath();
+  ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+  ctx.fillStyle = '#ef4444';
+  ctx.fill();
   ctx.restore();
 
   ctx.restore();

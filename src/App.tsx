@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Anchor,
   ArrowLeft,
   Bomb,
   CheckCircle2,
@@ -85,21 +86,16 @@ function useMobileViewport() {
     if (typeof window === 'undefined') {
       return { isMobileUi: false, isPortrait: false };
     }
-    // Avoid false-positives on Windows desktop monitors with 125%-150% DPI scaling
-    // or touch/pen drivers: only treat as touch device when coarse pointer is primary
-    // (no fine mouse hover) or on an explicit mobile UA / narrow viewport.
+    // Only activate Mobile Touch UI on real touch/mobile devices (never on desktop split-screen windows)
     const primaryCoarse = window.matchMedia('(pointer: coarse)').matches;
     const hasFineHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
     const isMobileUa = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|MicroMessenger/i.test(
       navigator.userAgent
     );
-    const narrowScreen = window.innerWidth < 860;
-    const isPortrait = window.innerHeight > window.innerWidth && window.innerWidth < 820;
+    const isMobileUi = (primaryCoarse && !hasFineHover) || isMobileUa;
+    const isPortrait = isMobileUi && window.innerHeight > window.innerWidth;
     return {
-      isMobileUi:
-        narrowScreen ||
-        (primaryCoarse && !hasFineHover) ||
-        (isMobileUa && window.innerWidth < 1100),
+      isMobileUi,
       isPortrait,
     };
   };
@@ -220,6 +216,7 @@ function PlayerHudCard({
   const isRudeus = skill.characterId === 'rudeus';
   const isEsdeath = skill.characterId === 'esdeath';
   const isReze = skill.characterId === 'reze';
+  const isMikasa = skill.characterId === 'mikasa';
   const isReady = canActivateSkill(skill, tableState);
   const isOnFire = streakCount >= 2;
 
@@ -235,7 +232,9 @@ function PlayerHudCard({
             ? 'bg-[#0c4a6e]/55 border-[#38bdf8]/85 shadow-[0_0_28px_rgba(56,189,248,0.28)]'
             : isReze
               ? 'bg-rose-950/45 border-rose-400/80 shadow-[0_0_28px_rgba(244,63,94,0.3)]'
-              : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
+              : isMikasa
+                ? 'bg-emerald-950/45 border-emerald-400/80 shadow-[0_0_28px_rgba(34,197,94,0.3)]'
+                : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
 
   return (
     <div
@@ -265,7 +264,9 @@ function PlayerHudCard({
                         ? 'bg-[#38bdf8] text-slate-950 border-[#e0f2fe]'
                         : isReze
                           ? 'bg-rose-500 text-white border-rose-200'
-                          : 'bg-sky-400 text-slate-950 border-sky-200'
+                          : isMikasa
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-200'
+                            : 'bg-sky-400 text-slate-950 border-sky-200'
                 : 'bg-slate-800 text-slate-300 border-white/15'
             }`}
           >
@@ -291,7 +292,9 @@ function PlayerHudCard({
                           ? 'bg-[#38bdf8]/20 text-[#e0f2fe] border-[#38bdf8]/45'
                           : isReze
                             ? 'bg-rose-500/20 text-rose-200 border-rose-400/45'
-                            : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
+                            : isMikasa
+                              ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45'
+                              : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
                 }`}
               >
                 {isLawrence ? (
@@ -304,6 +307,8 @@ function PlayerHudCard({
                   <Snowflake className="w-2.5 h-2.5" />
                 ) : isReze ? (
                   <Bomb className="w-2.5 h-2.5" />
+                ) : isMikasa ? (
+                  <Anchor className="w-2.5 h-2.5" />
                 ) : (
                   <Eye className="w-2.5 h-2.5" />
                 )}
@@ -570,6 +575,43 @@ function PlayerHudCard({
                   : th.cdShort(skill.cooldownRemaining)}
             </button>
           </>
+        ) : isMikasa ? (
+          <>
+            <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
+              <div className="font-semibold text-emerald-200">
+                {th.mikasaSkillHeader}
+              </div>
+              <div className="text-slate-400">
+                {skill.cooldownRemaining === 0 ? (
+                  <span className="text-emerald-300">
+                    {th.mikasaReady(GAME_CONFIG.skills.mikasa.cooldownShots)}
+                  </span>
+                ) : (
+                  <span className="text-amber-300">
+                    {th.cooldownLeft(skill.cooldownRemaining)}
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={!canToggleSkill || (!isReady && !skill.isArmed)}
+              onClick={onToggleSkill}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition shrink-0 ${
+                skill.isArmed
+                  ? 'bg-emerald-400 border-emerald-100 text-slate-950 shadow-[0_0_20px_rgba(34,197,94,0.6)] cursor-pointer'
+                  : canToggleSkill && isReady
+                    ? 'bg-emerald-500/20 border-emerald-400/65 text-emerald-200 hover:bg-emerald-500/35 cursor-pointer'
+                    : 'bg-slate-800/60 border-white/5 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              {skill.isArmed
+                ? th.mikasaActiveBtn
+                : isReady
+                  ? th.mikasaActivateBtn
+                  : th.cdShort(skill.cooldownRemaining)}
+            </button>
+          </>
         ) : (
           <>
             <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
@@ -807,7 +849,7 @@ export default function App() {
   }));
 
   const [activeToast, setActiveToast] = useState<
-    'dominant_streak' | 'cooldown_refresh' | 'rudeus_refresh' | null
+    'dominant_streak' | 'cooldown_refresh' | 'rudeus_refresh' | 'mikasa_refresh' | null
   >(null);
 
   useEffect(() => {
@@ -1048,11 +1090,15 @@ export default function App() {
           className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wider border ${
             activeToast === 'rudeus_refresh'
               ? 'bg-gradient-to-r from-teal-500/95 via-cyan-400/95 to-emerald-400/95 text-slate-950 shadow-[0_0_28px_rgba(45,212,191,0.75)] border-teal-100/80'
-              : 'bg-gradient-to-r from-orange-600/95 via-amber-500/95 to-rose-600/95 text-slate-950 shadow-[0_0_28px_rgba(249,115,22,0.75)] border-amber-200/80'
+              : activeToast === 'mikasa_refresh'
+                ? 'bg-gradient-to-r from-emerald-500/95 via-green-400/95 to-teal-300/95 text-slate-950 shadow-[0_0_28px_rgba(34,197,94,0.75)] border-emerald-100/80'
+                : 'bg-gradient-to-r from-orange-600/95 via-amber-500/95 to-rose-600/95 text-slate-950 shadow-[0_0_28px_rgba(249,115,22,0.75)] border-amber-200/80'
           }`}
         >
           {activeToast === 'rudeus_refresh' ? (
             <Layers className="w-4 h-4" />
+          ) : activeToast === 'mikasa_refresh' ? (
+            <Anchor className="w-4 h-4" />
           ) : (
             <Flame className="w-4 h-4 fill-slate-950" />
           )}
@@ -1061,7 +1107,9 @@ export default function App() {
               ? th.toastSmashRefreshed
               : activeToast === 'rudeus_refresh'
                 ? th.toastRudeusRefreshed
-                : th.toastDominantStreak}
+                : activeToast === 'mikasa_refresh'
+                  ? th.toastMikasaRefreshed
+                  : th.toastDominantStreak}
           </span>
         </div>
       </div>
@@ -1288,7 +1336,9 @@ export default function App() {
                           ? 'bg-[#38bdf8] border-[#e0f2fe] text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.6)]'
                           : activeSkill.characterId === 'reze'
                             ? 'bg-rose-500 border-rose-200 text-white shadow-[0_0_18px_rgba(244,63,94,0.65)]'
-                            : 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
+                            : activeSkill.characterId === 'mikasa'
+                              ? 'bg-emerald-400 border-emerald-100 text-slate-950 shadow-[0_0_18px_rgba(34,197,94,0.6)]'
+                              : 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
                   : canUseActiveSkill
                     ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 active:bg-emerald-500/35 cursor-pointer'
                     : 'bg-slate-900/75 border-white/10 text-slate-500 cursor-not-allowed'
@@ -1304,6 +1354,8 @@ export default function App() {
                 <Snowflake className="w-4 h-4 shrink-0" />
               ) : activeSkill.characterId === 'reze' ? (
                 <Bomb className="w-4 h-4 shrink-0" />
+              ) : activeSkill.characterId === 'mikasa' ? (
+                <Anchor className="w-4 h-4 shrink-0" />
               ) : (
                 <Eye className="w-4 h-4 shrink-0" />
               )}

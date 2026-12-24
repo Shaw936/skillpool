@@ -135,6 +135,11 @@ export interface RealtimeBroadcastMap {
     /** Esdeath Frost Domain: sealed pocket ID and deterministic ice slip seed */
     sealedPocketId?: number | null;
     iceSeed?: number;
+    /** Mikasa planted rail anchor (triggers surface pull toward anchor after first object-ball contact) */
+    mikasaAnchor?: {
+      anchorPoint: Vec2;
+      stopPoint: Vec2;
+    } | null;
   };
   turn_settled: {
     balls: SerializedBallState[];
@@ -154,6 +159,15 @@ export interface RealtimeBroadcastMap {
   };
   surrender: {
     playerId: PlayerId;
+  };
+  /** Mikasa 2-stage ODM anchor plant or 2nd-press airborne pull */
+  mikasa_anchor_action: {
+    playerId: PlayerId;
+    action: 'plant' | 'pull_airborne';
+    anchorPoint: Vec2;
+    stopPoint: Vec2;
+    dir: Vec2;
+    cueBallPos: Vec2;
   };
   /** Lightweight heartbeat/heal ping to re-sync Presence after silent WebSocket reconnects */
   presence_ping: {

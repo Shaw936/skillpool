@@ -34,6 +34,8 @@ export function formatCharacterName(id: CharacterId, locale: Locale = 'en'): str
         return '艾斯德斯';
       case 'reze':
         return '蕾塞';
+      case 'mikasa':
+        return '三笠';
     }
   }
   switch (id) {
@@ -49,6 +51,8 @@ export function formatCharacterName(id: CharacterId, locale: Locale = 'en'): str
       return 'Esdeath';
     case 'reze':
       return 'Reze';
+    case 'mikasa':
+      return 'Mikasa';
   }
 }
 
@@ -78,7 +82,9 @@ export function createInitialSkillState(characterId: CharacterId): PlayerSkillSt
             ? GAME_CONFIG.skills.rudeus.initialCooldown
             : characterId === 'esdeath'
               ? GAME_CONFIG.skills.esdeath.initialCooldown
-              : GAME_CONFIG.skills.reze.initialCooldown;
+              : characterId === 'reze'
+                ? GAME_CONFIG.skills.reze.initialCooldown
+                : GAME_CONFIG.skills.mikasa.initialCooldown;
 
   return {
     characterId,
@@ -188,6 +194,15 @@ export function computeShotExecutionParams(
     };
   }
 
+  if (skill.characterId === 'mikasa' && skill.isArmed) {
+    return {
+      angleRad: baseAngleRad,
+      powerMultiplier: 1,
+      appliedDeviationDeg: 0,
+      triggeredSkill: 'mikasa',
+    };
+  }
+
   return {
     angleRad: baseAngleRad,
     powerMultiplier: 1,
@@ -219,6 +234,17 @@ export function refreshRudeusCooldown(skill: PlayerSkillState): PlayerSkillState
 }
 
 /**
+ * Immediately refreshes Mikasa's cooldown to 0 whenever she legally pockets any own ball.
+ */
+export function refreshMikasaCooldown(skill: PlayerSkillState): PlayerSkillState {
+  if (skill.characterId !== 'mikasa') return skill;
+  return {
+    ...skill,
+    cooldownRemaining: 0,
+  };
+}
+
+/**
  * Updates cooldown at the exact moment a shot is fired:
  * - If armed: disarms and enters character's cooldown (Lawrence: 2, Jebson: 4, Yun: 2, Rudeus: 3).
  * - If not armed (normal shot): decrements remaining cooldown by 1 down to 0.
@@ -240,7 +266,9 @@ export function onShotFiredSkillUpdate(
             ? GAME_CONFIG.skills.rudeus.cooldownShots
             : skill.characterId === 'esdeath'
               ? GAME_CONFIG.skills.esdeath.cooldownShots
-              : GAME_CONFIG.skills.reze.cooldownShots;
+              : skill.characterId === 'reze'
+                ? GAME_CONFIG.skills.reze.cooldownShots
+                : GAME_CONFIG.skills.mikasa.cooldownShots;
 
   if (skill.isArmed) {
     return {
