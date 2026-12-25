@@ -507,6 +507,18 @@ export interface FrostPhysicsContext {
 }
 
 /**
+ * Returns all deduplicated sealed pocket IDs stored in a FrostDomainState
+ * (supports both legacy single `sealedPocketId` and multi-cast `sealedPocketIds`).
+ */
+export function getFrostSealedPocketIds(domain: FrostDomainState | null | undefined): number[] {
+  if (!domain) return [];
+  if (domain.sealedPocketIds && domain.sealedPocketIds.length > 0) {
+    return domain.sealedPocketIds;
+  }
+  return domain.sealedPocketId !== null ? [domain.sealedPocketId] : [];
+}
+
+/**
  * Constructs the exact temporary ice barrier segment sealing a chosen pocket mouth (0..5),
  * positioned strictly outside the pocket capture circle so no ball can tunnel in.
  * Shared by both `physics.ts` and `tableRenderer.ts`.
@@ -602,7 +614,32 @@ export function trimIcePathTailNearCueBall(
 }
 
 /**
- * Seeds per-ball `onIce` state at the start of a shot so balls ALREADY resting on the ice path
+ * Checks whether point (x, y) lies on ANY ice ribbon in `domain` (all earlier `extraPaths`
+ * accumulated during Esdeath's turn, plus the current `pathPoints` ribbon).
+ */
+export function isPointOnFrostDomain(
+  x: number,
+  y: number,
+  domain: FrostDomainState,
+  halfWidthSq: number,
+  excludeCurrentTailSegs = 0
+): boolean {
+  if (domain.extraPaths) {
+    for (const ep of domain.extraPaths) {
+      if (ep.length >= 2 && isPointOnIcePath(x, y, ep, ep.length - 1, halfWidthSq)) {
+        return true;
+      }
+    }
+  }
+  const segCount = Math.max(0, domain.pathPoints.length - 1 - excludeCurrentTailSegs);
+  if (segCount > 0 && isPointOnIcePath(x, y, domain.pathPoints, segCount, halfWidthSq)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Seeds per-ball `onIce` state at the start of a shot so balls ALREADY resting on any ice path
  * do not falsely trigger an "entering ice" slip deflection on frame 1 of the shot.
  */
 export function seedBallIceStatesForShot(
@@ -612,16 +649,9 @@ export function seedBallIceStatesForShot(
 ): void {
   const halfWidthSq =
     (GAME_CONFIG.physics.ballRadius * GAME_CONFIG.skills.esdeath.icePathWidthRatio * 0.5) ** 2;
-  const segCount = Math.max(0, domain.pathPoints.length - 1);
   for (const b of balls) {
     if (b.pocketed) continue;
-    const currentlyOnIce = isPointOnIcePath(
-      b.x,
-      b.y,
-      domain.pathPoints,
-      segCount,
-      halfWidthSq
-    );
+    const currentlyOnIce = isPointOnFrostDomain(b.x, b.y, domain, halfWidthSq, 0);
     const existing = ballIceStates.get(b.id);
     if (existing) {
       existing.onIce = currentlyOnIce;
@@ -934,9 +964,14 @@ export function stepPhysics(
   const iceHalfWidthSq = (ballRadius * icePathWidthRatio * 0.5) ** 2;
   const iceSampleDistSq = icePathSampleDist * icePathSampleDist;
   const activeFrostDomain = frostCtx?.domain.active ? frostCtx.domain : null;
-  const sealedPocketId = activeFrostDomain?.sealedPocketId ?? null;
-  const sealedBarrierSeg =
-    sealedPocketId !== null ? buildSealedPocketSegment(sealedPocketId) : null;
+  // Esdeath's sealed-pocket ice walls ONLY rise during the opponent's turn (never block her own shots/streaks)
+  const isFrostBarrierRaised = frostCtx ? frostCtx.applyIcePhysics !== false : false;
+  const sealedPocketIds =
+    activeFrostDomain && isFrostBarrierRaised ? getFrostSealedPocketIds(activeFrostDomain) : [];
+  const sealedPocketSet = sealedPocketIds.length > 0 ? new Set(sealedPocketIds) : null;
+  const sealedBarrierSegs = sealedPocketIds
+    .map((pid) => buildSealedPocketSegment(pid))
+    .filter((seg): seg is CushionSegment => seg !== null);
 
   // Hard outer clamp bounds (behind pocket jaws) as an absolute anti-escape guard
   const minBoundX = -jawDepth;
@@ -1026,7 +1061,7 @@ export function stepPhysics(
       if (b.pocketed) continue;
       if ((b.z ?? 0) >= ballRadius * 0.85) continue;
       for (const pocket of geometry.pockets) {
-        if (sealedPocketId !== null && pocket.id === sealedPocketId) continue;
+        if (sealedPocketSet?.has(pocket.id)) continue;
         const dx = b.x - pocket.x;
         const dy = b.y - pocket.y;
         const effCaptureR = pocket.captureRadius * pocketScale;
@@ -1333,7 +1368,7 @@ export function stepPhysics(
       for (const b of balls) {
         if (b.pocketed) continue;
 
-        if (sealedBarrierSeg) {
+        for (const sealedBarrierSeg of sealedBarrierSegs) {
           const iceCol = resolveBallCushion(
             b,
             sealedBarrierSeg,
@@ -1368,7 +1403,7 @@ export function stepPhysics(
           if (pocketScale > 1.01 && seg.isJaw) {
             let nearExpandedPocket = false;
             for (const pk of geometry.pockets) {
-              if (sealedPocketId !== null && pk.id === sealedPocketId) continue;
+              if (sealedPocketSet?.has(pk.id)) continue;
               const clearR = pk.captureRadius * pocketScale + ballRadius * 0.55;
               const pdx = b.x - pk.x;
               const pdy = b.y - pk.y;
@@ -1451,22 +1486,24 @@ export function stepPhysics(
       // Esdeath Ice Path: deterministic entry slip deflection + low-friction gliding
       // (skipped when applyIcePhysics === false so Esdeath is immune to her own ice path)
       let ballOnIce = false;
+      const hasAnyIceRibbon =
+        activeFrostDomain !== null &&
+        (activeFrostDomain.pathPoints.length >= 2 ||
+          Boolean(activeFrostDomain.extraPaths?.some((ep) => ep.length >= 2)));
       if (
         activeFrostDomain &&
         frostCtx &&
         frostCtx.applyIcePhysics !== false &&
-        activeFrostDomain.pathPoints.length >= 2
+        hasAnyIceRibbon
       ) {
-        const totalSegs = activeFrostDomain.pathPoints.length - 1;
         // Prevent self-interference while the cue ball is actively laying fresh ice behind itself
-        const testableSegs =
-          frostCtx.isLayingIce && b.id === 0 ? Math.max(0, totalSegs - 4) : totalSegs;
-        ballOnIce = isPointOnIcePath(
+        const excludeTail = frostCtx.isLayingIce && b.id === 0 ? 4 : 0;
+        ballOnIce = isPointOnFrostDomain(
           b.x,
           b.y,
-          activeFrostDomain.pathPoints,
-          testableSegs,
-          iceHalfWidthSq
+          activeFrostDomain,
+          iceHalfWidthSq,
+          excludeTail
         );
 
         let track = frostCtx.ballIceStates.get(b.id);
@@ -1592,7 +1629,7 @@ export function stepMikasaGrapple(
   dt: number,
   telemetry?: ShotTelemetry,
   geometry: TableGeometry = TABLE_GEOMETRY,
-  sealedPocketId: number | null = null
+  sealedPocketIds: number[] = []
 ): MikasaGrappleStepResult {
   const newlyPocketedIds: number[] = [];
   let maxBallImpact = 0;
@@ -1756,7 +1793,7 @@ export function stepMikasaGrapple(
 
         let potted = false;
         for (const pocket of geometry.pockets) {
-          if (sealedPocketId !== null && pocket.id === sealedPocketId) continue;
+          if (sealedPocketIds.includes(pocket.id)) continue;
           const pdx = b.x - pocket.x;
           const pdy = b.y - pocket.y;
           if (pdx * pdx + pdy * pdy <= pocket.captureRadius * pocket.captureRadius) {

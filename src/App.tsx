@@ -846,10 +846,11 @@ export default function App() {
     shotMode: 'normal',
     esdeathNeedsPocket: false,
     esdeathSelectedPocketId: null,
+    rudeusNeedsCueChoice: false,
   }));
 
   const [activeToast, setActiveToast] = useState<
-    'dominant_streak' | 'cooldown_refresh' | 'rudeus_refresh' | 'mikasa_refresh' | null
+    'dominant_streak' | 'cooldown_refresh' | 'rudeus_refresh' | 'esdeath_refresh' | 'mikasa_refresh' | null
   >(null);
 
   useEffect(() => {
@@ -1077,7 +1078,14 @@ export default function App() {
       : activeSkillReady);
 
   const renderToastBadge = () =>
-    hud.esdeathNeedsPocket && isMyTurn ? (
+    hud.rudeusNeedsCueChoice && isMyTurn ? (
+      <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30">
+        <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wide border bg-teal-950/95 text-teal-100 border-teal-400 shadow-[0_0_24px_rgba(45,212,191,0.65)]">
+          <Layers className="w-4 h-4 text-teal-300 animate-pulse" />
+          <span>{th.rudeusPickCuePrompt}</span>
+        </div>
+      </div>
+    ) : hud.esdeathNeedsPocket && isMyTurn ? (
       <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30">
         <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wide border bg-[#0c4a6e]/95 text-[#e0f2fe] border-[#38bdf8] shadow-[0_0_24px_rgba(56,189,248,0.65)]">
           <Snowflake className="w-4 h-4 text-[#7dd3fc] animate-spin" style={{ animationDuration: '4s' }} />
@@ -1090,13 +1098,17 @@ export default function App() {
           className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wider border ${
             activeToast === 'rudeus_refresh'
               ? 'bg-gradient-to-r from-teal-500/95 via-cyan-400/95 to-emerald-400/95 text-slate-950 shadow-[0_0_28px_rgba(45,212,191,0.75)] border-teal-100/80'
-              : activeToast === 'mikasa_refresh'
-                ? 'bg-gradient-to-r from-emerald-500/95 via-green-400/95 to-teal-300/95 text-slate-950 shadow-[0_0_28px_rgba(34,197,94,0.75)] border-emerald-100/80'
-                : 'bg-gradient-to-r from-orange-600/95 via-amber-500/95 to-rose-600/95 text-slate-950 shadow-[0_0_28px_rgba(249,115,22,0.75)] border-amber-200/80'
+              : activeToast === 'esdeath_refresh'
+                ? 'bg-gradient-to-r from-sky-500/95 via-cyan-300/95 to-blue-400/95 text-slate-950 shadow-[0_0_28px_rgba(56,189,248,0.8)] border-sky-100/85'
+                : activeToast === 'mikasa_refresh'
+                  ? 'bg-gradient-to-r from-emerald-500/95 via-green-400/95 to-teal-300/95 text-slate-950 shadow-[0_0_28px_rgba(34,197,94,0.75)] border-emerald-100/80'
+                  : 'bg-gradient-to-r from-orange-600/95 via-amber-500/95 to-rose-600/95 text-slate-950 shadow-[0_0_28px_rgba(249,115,22,0.75)] border-amber-200/80'
           }`}
         >
           {activeToast === 'rudeus_refresh' ? (
             <Layers className="w-4 h-4" />
+          ) : activeToast === 'esdeath_refresh' ? (
+            <Snowflake className="w-4 h-4" />
           ) : activeToast === 'mikasa_refresh' ? (
             <Anchor className="w-4 h-4" />
           ) : (
@@ -1107,9 +1119,11 @@ export default function App() {
               ? th.toastSmashRefreshed
               : activeToast === 'rudeus_refresh'
                 ? th.toastRudeusRefreshed
-                : activeToast === 'mikasa_refresh'
-                  ? th.toastMikasaRefreshed
-                  : th.toastDominantStreak}
+                : activeToast === 'esdeath_refresh'
+                  ? th.toastEsdeathRefreshed
+                  : activeToast === 'mikasa_refresh'
+                    ? th.toastMikasaRefreshed
+                    : th.toastDominantStreak}
           </span>
         </div>
       </div>
@@ -1304,7 +1318,12 @@ export default function App() {
             </div>
 
             <MobilePowerSlider
-              disabled={match.phase !== 'aiming' || !isMyTurn || hud.esdeathNeedsPocket}
+              disabled={
+                match.phase !== 'aiming' ||
+                !isMyTurn ||
+                hud.esdeathNeedsPocket ||
+                hud.rudeusNeedsCueChoice
+              }
               power={hud.aimPower}
               isBoosted={isLawrencePower}
               pullLabel={tmob.pullLabel}

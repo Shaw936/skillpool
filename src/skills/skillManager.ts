@@ -223,10 +223,24 @@ export function refreshLawrenceCooldown(skill: PlayerSkillState): PlayerSkillSta
 }
 
 /**
- * Immediately resets Rudeus's cooldown to 0 when his empowered shot legally pots an own ball.
+ * Reduces Rudeus's cooldown by `amount` (1 per legally pocketed own ball).
  */
-export function refreshRudeusCooldown(skill: PlayerSkillState): PlayerSkillState {
-  if (skill.characterId !== 'rudeus') return skill;
+export function reduceRudeusCooldown(
+  skill: PlayerSkillState,
+  amount = 1
+): PlayerSkillState {
+  if (skill.characterId !== 'rudeus' || skill.cooldownRemaining <= 0) return skill;
+  return {
+    ...skill,
+    cooldownRemaining: Math.max(0, skill.cooldownRemaining - Math.max(1, amount)),
+  };
+}
+
+/**
+ * Immediately resets Esdeath's cooldown to 0 when her Frost Domain shot legally pots an own ball.
+ */
+export function refreshEsdeathCooldown(skill: PlayerSkillState): PlayerSkillState {
+  if (skill.characterId !== 'esdeath') return skill;
   return {
     ...skill,
     cooldownRemaining: 0,

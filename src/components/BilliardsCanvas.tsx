@@ -13,6 +13,7 @@ import {
   createEmptyShotTelemetry,
   createSeededRandom,
   findRandomRezeBombSpot,
+  getFrostSealedPocketIds,
   removeCloneBalls,
   seedBallIceStatesForShot,
   spawnRudeusClones,
@@ -73,9 +74,10 @@ import {
   disarmAllSkills,
   getOpponentGroup,
   onShotFiredSkillUpdate,
+  reduceRudeusCooldown,
+  refreshEsdeathCooldown,
   refreshLawrenceCooldown,
   refreshMikasaCooldown,
-  refreshRudeusCooldown,
   toggleSkillArmed,
 } from '../skills/skillManager';
 import type {
@@ -117,6 +119,7 @@ export interface OnlineCanvasSession {
   initialSkills?: Record<PlayerId, PlayerSkillState>;
   initialFrostDomain?: FrostDomainState | null;
   initialRezeBombs?: RezeBombState[];
+  initialRudeusSavedClones?: Record<PlayerId, Vec2[]>;
 }
 
 export interface GameHudSnapshot {
@@ -137,6 +140,8 @@ export interface GameHudSnapshot {
   esdeathNeedsPocket: boolean;
   /** Currently preview-selected pocket ID (0..5) when Esdeath is armed */
   esdeathSelectedPocketId: number | null;
+  /** True when Rudeus has surviving clones and must tap one of the 3 cue balls to become the real cue ball */
+  rudeusNeedsCueChoice: boolean;
 }
 
 export interface MobilePowerSliderApi {
@@ -405,6 +410,8 @@ export function BilliardsCanvas({
   const isYunShotRef = useRef(false);
   /** True during a shot fired with Rudeus's Triple Split */
   const isRudeusShotRef = useRef(false);
+  /** Surviving Rudeus clone cue-ball resting spots preserved until Rudeus's next turn (per player) */
+  const rudeusSavedClonesRef = useRef<Record<PlayerId, Vec2[]>>({ 1: [], 2: [] });
   /** Esdeath preview-selected pocket ID (0..5) before releasing an armed Frost Domain shot */
   const esdeathSelectedPocketRef = useRef<number | null>(null);
   /** Active Esdeath Frost Domain state (persists until opponent's next turn ends) */
@@ -500,6 +507,9 @@ export function BilliardsCanvas({
       shotMode: shotModeRef.current,
       esdeathNeedsPocket: esdeathArmed && esdeathSelectedPocketRef.current === null,
       esdeathSelectedPocketId: esdeathArmed ? esdeathSelectedPocketRef.current : null,
+      rudeusNeedsCueChoice:
+        matchRef.current.phase === 'aiming' &&
+        rudeusSavedClonesRef.current[matchRef.current.currentPlayer].length > 0,
     });
   };
 
@@ -528,6 +538,7 @@ export function BilliardsCanvas({
     lawrenceShockwaveRef.current = { armed: false };
     isYunShotRef.current = false;
     isRudeusShotRef.current = false;
+    rudeusSavedClonesRef.current = { 1: [], 2: [] };
     esdeathSelectedPocketRef.current = null;
     isLayingIceRef.current = false;
     frostDomainRef.current = null;
@@ -695,11 +706,34 @@ export function BilliardsCanvas({
     };
     if (skillTriggered === 'esdeath' && sealedPocketId !== null) {
       const startPt = strikeOrigin ?? { x: 250, y: 250 };
+      const ownerKey: 'p1' | 'p2' = shooterId === 1 ? 'p1' : 'p2';
+      const prev = frostDomainRef.current;
+      // Preserve all previous ice paths & sealed pockets laid earlier in this same Esdeath turn!
+      const preservedPaths: Vec2[][] = [];
+      const preservedPocketIds: number[] = [];
+      if (prev?.active && prev.owner === ownerKey && !prev.awaitingOpponentTurnEnd) {
+        for (const pid of getFrostSealedPocketIds(prev)) {
+          if (!preservedPocketIds.includes(pid)) preservedPocketIds.push(pid);
+        }
+        if (prev.extraPaths) {
+          for (const ep of prev.extraPaths) {
+            if (ep.length >= 2) preservedPaths.push([...ep]);
+          }
+        }
+        if (prev.pathPoints.length >= 2) {
+          preservedPaths.push([...prev.pathPoints]);
+        }
+      }
+      if (!preservedPocketIds.includes(sealedPocketId)) {
+        preservedPocketIds.push(sealedPocketId);
+      }
       frostDomainRef.current = {
         active: true,
-        owner: shooterId === 1 ? 'p1' : 'p2',
+        owner: ownerKey,
         sealedPocketId,
+        sealedPocketIds: preservedPocketIds,
         pathPoints: [{ x: startPt.x, y: startPt.y }],
+        extraPaths: preservedPaths.length > 0 ? preservedPaths : undefined,
         awaitingOpponentTurnEnd: false,
         iceSeed: iceSeed ?? ((Math.random() * 0xffffffff) >>> 0),
       };
@@ -1253,7 +1287,11 @@ export function BilliardsCanvas({
           meltingFrostRef.current = {
             domain: {
               ...frostDomainRef.current,
+              sealedPocketIds: frostDomainRef.current.sealedPocketIds
+                ? [...frostDomainRef.current.sealedPocketIds]
+                : undefined,
               pathPoints: [...frostDomainRef.current.pathPoints],
+              extraPaths: frostDomainRef.current.extraPaths?.map((ep) => [...ep]),
             },
             life: meltDur,
             maxLife: meltDur,
@@ -1261,6 +1299,12 @@ export function BilliardsCanvas({
           ballIceStatesRef.current.clear();
         }
         frostDomainRef.current = payload.frostDomain ?? null;
+      }
+      if (payload.rudeusSavedClones !== undefined) {
+        rudeusSavedClonesRef.current = {
+          1: (payload.rudeusSavedClones[1] ?? []).map((p) => ({ ...p })),
+          2: (payload.rudeusSavedClones[2] ?? []).map((p) => ({ ...p })),
+        };
       }
       rezeMissileArmedRef.current = false;
       mikasaGrappleRef.current = null;
@@ -1301,6 +1345,51 @@ export function BilliardsCanvas({
       pushHudSnapshot();
     });
 
+    const unsubRudeusSelect = realtimeRoom.onBroadcast('rudeus_select_cue', (payload) => {
+      const cue = ballsRef.current.find((b) => b.id === 0);
+      const saved = rudeusSavedClonesRef.current[payload.playerId] ?? [];
+      const vanishPoints: Vec2[] = [];
+      if (cue && !cue.pocketed && Math.hypot(cue.x - payload.x, cue.y - payload.y) > 4) {
+        vanishPoints.push({ x: cue.x, y: cue.y });
+      }
+      for (const c of saved) {
+        if (Math.hypot(c.x - payload.x, c.y - payload.y) > 4) {
+          vanishPoints.push(c);
+        }
+      }
+      if (cue && !cue.pocketed) {
+        cue.x = payload.x;
+        cue.y = payload.y;
+        cue.vx = 0;
+        cue.vy = 0;
+      }
+      for (const vp of vanishPoints) {
+        particlesRef.current.push(...spawnCloneBurst(vp));
+        impactRingsRef.current.push({
+          x: vp.x,
+          y: vp.y,
+          life: 0.3,
+          maxLife: 0.3,
+          maxRadius: 34,
+          color: '#2dd4bf',
+        });
+      }
+      impactRingsRef.current.push({
+        x: payload.x,
+        y: payload.y,
+        life: 0.36,
+        maxLife: 0.36,
+        maxRadius: 42,
+        color: '#5eead4',
+      });
+      rudeusSavedClonesRef.current = {
+        ...rudeusSavedClonesRef.current,
+        [payload.playerId]: [],
+      };
+      soundEngine.playSkillToggle('rudeus', true);
+      pushHudSnapshot();
+    });
+
     const unsubSurrender = realtimeRoom.onBroadcast('surrender', (payload) => {
       applySurrender(payload.playerId);
     });
@@ -1335,6 +1424,10 @@ export function BilliardsCanvas({
         },
         frostDomain: frostDomainRef.current,
         rezeBombs: rezeBombsRef.current.map((bm) => ({ ...bm })),
+        rudeusSavedClones: {
+          1: rudeusSavedClonesRef.current[1].map((p) => ({ ...p })),
+          2: rudeusSavedClonesRef.current[2].map((p) => ({ ...p })),
+        },
       });
     });
 
@@ -1344,6 +1437,7 @@ export function BilliardsCanvas({
       unsubShot();
       unsubMikasaAction();
       unsubSettled();
+      unsubRudeusSelect();
       unsubSurrender();
       unsubSpecReq();
     };
@@ -1387,6 +1481,12 @@ export function BilliardsCanvas({
     lawrenceShockwaveRef.current = { armed: false };
     isYunShotRef.current = false;
     isRudeusShotRef.current = false;
+    rudeusSavedClonesRef.current = onlineSession?.initialRudeusSavedClones
+      ? {
+          1: (onlineSession.initialRudeusSavedClones[1] ?? []).map((p) => ({ ...p })),
+          2: (onlineSession.initialRudeusSavedClones[2] ?? []).map((p) => ({ ...p })),
+        }
+      : { 1: [], 2: [] };
     esdeathSelectedPocketRef.current = null;
     isLayingIceRef.current = false;
     frostDomainRef.current = onlineSession?.initialFrostDomain ?? null;
@@ -1446,7 +1546,12 @@ export function BilliardsCanvas({
         },
         canShoot: () => {
           if (matchRef.current.phase !== 'aiming' || !isLocalTurn()) return false;
-          const curSkill = skillsRef.current[matchRef.current.currentPlayer];
+          const cur = matchRef.current.currentPlayer;
+          // Block aiming/shooting while Rudeus is choosing which of the 3 cue balls becomes the main cue ball
+          if (rudeusSavedClonesRef.current[cur].length > 0) {
+            return false;
+          }
+          const curSkill = skillsRef.current[cur];
           // Block aiming/shooting while Esdeath is armed until a pocket to seal is chosen
           if (
             curSkill.characterId === 'esdeath' &&
@@ -1462,6 +1567,95 @@ export function BilliardsCanvas({
         onTableTap: (pt) => {
           if (matchRef.current.phase !== 'aiming' || !isLocalTurn()) return false;
           const cur = matchRef.current.currentPlayer;
+
+          // Rudeus Next-Turn Cue Ball Selection: tap any of the 3 cue balls (main + surviving clones)
+          const savedClones = rudeusSavedClonesRef.current[cur];
+          if (savedClones.length > 0) {
+            const cue = ballsRef.current.find((b) => b.id === 0);
+            const candidates: Array<{ x: number; y: number; isMain: boolean }> = [];
+            if (cue && !cue.pocketed) {
+              candidates.push({ x: cue.x, y: cue.y, isMain: true });
+            }
+            for (const c of savedClones) {
+              candidates.push({ x: c.x, y: c.y, isMain: false });
+            }
+
+            let chosen: { x: number; y: number; isMain: boolean } | null = null;
+            let bestDist = 48; // Generous ≥44px touch radius
+            for (const cand of candidates) {
+              const d = Math.hypot(pt.x - cand.x, pt.y - cand.y);
+              if (d <= bestDist) {
+                bestDist = d;
+                chosen = cand;
+              }
+            }
+
+            if (chosen && cue && !cue.pocketed) {
+              // Ensure chosen spot doesn't overlap any object ball moved during opponent's turn
+              const minD = GAME_CONFIG.physics.ballRadius * 2;
+              const overlaps =
+                !chosen.isMain &&
+                ballsRef.current.some(
+                  (other) =>
+                    other.id > 0 &&
+                    !other.pocketed &&
+                    Math.hypot(chosen!.x - other.x, chosen!.y - other.y) < minD - 0.1
+                );
+              const finalPos = overlaps
+                ? findNearestValidSpot({ x: chosen.x, y: chosen.y }, ballsRef.current, 0)
+                : { x: chosen.x, y: chosen.y };
+
+              // Vanish the other 1-2 cue balls with cyan bursts
+              for (const cand of candidates) {
+                if (cand !== chosen) {
+                  particlesRef.current.push(...spawnCloneBurst({ x: cand.x, y: cand.y }));
+                  impactRingsRef.current.push({
+                    x: cand.x,
+                    y: cand.y,
+                    life: 0.3,
+                    maxLife: 0.3,
+                    maxRadius: 34,
+                    color: '#2dd4bf',
+                  });
+                }
+              }
+
+              cue.x = finalPos.x;
+              cue.y = finalPos.y;
+              cue.vx = 0;
+              cue.vy = 0;
+              impactRingsRef.current.push({
+                x: finalPos.x,
+                y: finalPos.y,
+                life: 0.38,
+                maxLife: 0.38,
+                maxRadius: 44,
+                color: '#5eead4',
+              });
+              rudeusSavedClonesRef.current = {
+                ...rudeusSavedClonesRef.current,
+                [cur]: [],
+              };
+              const b = TRANSLATIONS[localeRef.current].banners;
+              matchRef.current = {
+                ...matchRef.current,
+                bannerText: b.rudeusCueSelected(matchRef.current.players[cur].name),
+                bannerTone: 'info',
+              };
+              soundEngine.playSkillToggle('rudeus', true);
+              if (onlineRef.current) {
+                void realtimeRoom.broadcast('rudeus_select_cue', {
+                  playerId: cur,
+                  x: finalPos.x,
+                  y: finalPos.y,
+                });
+              }
+              pushHudSnapshot();
+            }
+            // Consume tap while choosing so dragging/aiming never misfires
+            return true;
+          }
+
           const curSkill = skillsRef.current[cur];
           if (curSkill.characterId !== 'esdeath' || !curSkill.isArmed) return false;
 
@@ -1839,7 +2033,9 @@ export function BilliardsCanvas({
             fixedDt,
             telemetryRef.current,
             undefined,
-            frostDomainRef.current?.active ? frostDomainRef.current.sealedPocketId : null
+            frostDomainRef.current?.active && matchRef.current.currentPlayer !== frostOwnerPid
+              ? getFrostSealedPocketIds(frostDomainRef.current)
+              : []
           );
           if (gRes.latchedThisStep) {
             const ap = mikasaGrappleRef.current.anchorPoint;
@@ -2396,6 +2592,17 @@ export function BilliardsCanvas({
         yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
         ghostPassGroupRef.current = null;
         ghostPassEightRef.current = false;
+        // Preserve surviving unpocketed Rudeus clone cue balls until Rudeus's next turn, then remove them from physics balls[]
+        const rudeusShooterId = matchRef.current.currentPlayer;
+        if (wasRudeusShot) {
+          const survivingClones = ballsRef.current
+            .filter((b) => b.isClone && !b.pocketed)
+            .map((b) => ({ x: b.x, y: b.y }));
+          rudeusSavedClonesRef.current = {
+            ...rudeusSavedClonesRef.current,
+            [rudeusShooterId]: survivingClones,
+          };
+        }
         // Remove temporary Rudeus clone cue balls cleanly before rule evaluation & online snapshot sync
         removeCloneBalls(ballsRef.current);
 
@@ -2474,10 +2681,18 @@ export function BilliardsCanvas({
                 frostDomain: frostDomainRef.current
                   ? {
                       ...frostDomainRef.current,
+                      sealedPocketIds: frostDomainRef.current.sealedPocketIds
+                        ? [...frostDomainRef.current.sealedPocketIds]
+                        : undefined,
                       pathPoints: [...frostDomainRef.current.pathPoints],
+                      extraPaths: frostDomainRef.current.extraPaths?.map((ep) => [...ep]),
                     }
                   : null,
                 rezeBombs: rezeBombsRef.current.map((bm) => ({ ...bm })),
+                rudeusSavedClones: {
+                  1: rudeusSavedClonesRef.current[1].map((p) => ({ ...p })),
+                  2: rudeusSavedClonesRef.current[2].map((p) => ({ ...p })),
+                },
               });
             }
             pushHudSnapshot();
@@ -2596,9 +2811,9 @@ export function BilliardsCanvas({
           skillsRef.current = disarmAllSkills(skillsRef.current);
           let nextMatchState = evaluation.nextState;
 
-          // Lawrence / Rudeus Own-Ball Cooldown Refresh: pocketing an own target ball cleanly resets cooldown to 0
+          // Lawrence / Esdeath Own-Ball Cooldown Refresh: pocketing an own target ball cleanly resets cooldown to 0
           if (
-            (wasLawrenceShot || wasRudeusShot) &&
+            (wasLawrenceShot || wasLayingIce) &&
             !evaluation.isFoul &&
             evaluation.legallyPocketedOwnCount > 0 &&
             nextMatchState.phase !== 'game_over'
@@ -2608,21 +2823,54 @@ export function BilliardsCanvas({
               ...skillsRef.current,
               [shooterId]: wasLawrenceShot
                 ? refreshLawrenceCooldown(skillsRef.current[shooterId])
-                : refreshRudeusCooldown(skillsRef.current[shooterId]),
+                : refreshEsdeathCooldown(skillsRef.current[shooterId]),
             };
             const b = TRANSLATIONS[localeRef.current].banners;
             nextMatchState = {
               ...nextMatchState,
               bannerText: `${nextMatchState.bannerText} ${
-                wasLawrenceShot ? b.lawrenceCooldownRefreshed : b.rudeusCooldownRefreshed
+                wasLawrenceShot ? b.lawrenceCooldownRefreshed : b.esdeathCooldownRefreshed
               }`,
               bannerTone: wasLawrenceShot ? 'warning' : 'success',
-              eventToast: wasLawrenceShot ? 'cooldown_refresh' : 'rudeus_refresh',
+              eventToast: wasLawrenceShot ? 'cooldown_refresh' : 'esdeath_refresh',
               eventToastId: Date.now(),
             };
           }
 
           matchRef.current = nextMatchState;
+
+          // Rudeus Passive: legally pocketing own ball(s) reduces cooldown by 1 turn per ball
+          if (
+            skillsRef.current[prevShooterId].characterId === 'rudeus' &&
+            !evaluation.isFoul &&
+            evaluation.legallyPocketedOwnCount > 0 &&
+            nextMatchState.phase !== 'game_over'
+          ) {
+            const prevCd = skillsRef.current[prevShooterId].cooldownRemaining;
+            if (prevCd > 0) {
+              const updatedSkill = reduceRudeusCooldown(
+                skillsRef.current[prevShooterId],
+                evaluation.legallyPocketedOwnCount
+              );
+              const reducedBy = prevCd - updatedSkill.cooldownRemaining;
+              skillsRef.current = {
+                ...skillsRef.current,
+                [prevShooterId]: updatedSkill,
+              };
+              const b = TRANSLATIONS[localeRef.current].banners;
+              matchRef.current = {
+                ...matchRef.current,
+                bannerText: `${matchRef.current.bannerText} ${
+                  updatedSkill.cooldownRemaining === 0
+                    ? b.rudeusCooldownRefreshed
+                    : b.rudeusCooldownReduced(reducedBy)
+                }`,
+                ...(updatedSkill.cooldownRemaining === 0
+                  ? { eventToast: 'rudeus_refresh' as const, eventToastId: Date.now() }
+                  : {}),
+              };
+            }
+          }
 
           // Mikasa Passive: legally pocketing ANY own ball at ANY time immediately refreshes cooldown to 0!
           if (
@@ -2682,10 +2930,31 @@ export function BilliardsCanvas({
             const ownerPid: PlayerId = frostDomainRef.current.owner === 'p1' ? 1 : 2;
             const nextPlayer = matchRef.current.currentPlayer;
             if (nextPlayer !== ownerPid) {
+              const wasRaised = frostDomainRef.current.awaitingOpponentTurnEnd;
               frostDomainRef.current = {
                 ...frostDomainRef.current,
                 awaitingOpponentTurnEnd: true,
               };
+              if (!wasRaised) {
+                const raisedIds = getFrostSealedPocketIds(frostDomainRef.current);
+                for (const pid of raisedIds) {
+                  const pocket = TABLE_GEOMETRY.pockets[pid];
+                  if (pocket) {
+                    impactRingsRef.current.push({
+                      x: pocket.x,
+                      y: pocket.y,
+                      life: 0.36,
+                      maxLife: 0.36,
+                      maxRadius: 46,
+                      color: '#38bdf8',
+                    });
+                    particlesRef.current.push(...spawnIceSparks({ x: pocket.x, y: pocket.y }, 10));
+                  }
+                }
+                if (raisedIds.length > 0) {
+                  soundEngine.playIceCrack(620);
+                }
+              }
             } else if (
               frostDomainRef.current.awaitingOpponentTurnEnd ||
               matchRef.current.phase === 'game_over'
@@ -2694,7 +2963,11 @@ export function BilliardsCanvas({
               meltingFrostRef.current = {
                 domain: {
                   ...frostDomainRef.current,
+                  sealedPocketIds: frostDomainRef.current.sealedPocketIds
+                    ? [...frostDomainRef.current.sealedPocketIds]
+                    : undefined,
                   pathPoints: [...frostDomainRef.current.pathPoints],
+                  extraPaths: frostDomainRef.current.extraPaths?.map((ep) => [...ep]),
                 },
                 life: meltDur,
                 maxLife: meltDur,
@@ -2705,6 +2978,11 @@ export function BilliardsCanvas({
           }
 
           if (matchRef.current.phase === 'ball_in_hand') {
+            // Ball-in-Hand already lets the player place the cue ball anywhere, so clear any pending Rudeus clones for them
+            rudeusSavedClonesRef.current = {
+              ...rudeusSavedClonesRef.current,
+              [matchRef.current.currentPlayer]: [],
+            };
             const cue = ballsRef.current.find((b) => b.id === 0);
             const preferred =
               cue && !cue.pocketed
@@ -2732,10 +3010,18 @@ export function BilliardsCanvas({
               frostDomain: frostDomainRef.current
                 ? {
                     ...frostDomainRef.current,
+                    sealedPocketIds: frostDomainRef.current.sealedPocketIds
+                      ? [...frostDomainRef.current.sealedPocketIds]
+                      : undefined,
                     pathPoints: [...frostDomainRef.current.pathPoints],
+                    extraPaths: frostDomainRef.current.extraPaths?.map((ep) => [...ep]),
                   }
                 : null,
               rezeBombs: rezeBombsRef.current.map((bm) => ({ ...bm })),
+              rudeusSavedClones: {
+                1: rudeusSavedClonesRef.current[1].map((p) => ({ ...p })),
+                2: rudeusSavedClonesRef.current[2].map((p) => ({ ...p })),
+              },
             });
           }
 
@@ -2783,8 +3069,12 @@ export function BilliardsCanvas({
       const esdeathPreviewPocketId = isEsdeathArmed
         ? esdeathSelectedPocketRef.current
         : null;
+      const isRudeusChoosingCue =
+        showAimOverlay &&
+        rudeusSavedClonesRef.current[matchRef.current.currentPlayer].length > 0;
       const canShowAimGuide =
         showAimOverlay &&
+        !isRudeusChoosingCue &&
         !(isEsdeathArmed && esdeathSelectedPocketRef.current === null);
       const activePlayerGroup =
         matchRef.current.players[matchRef.current.currentPlayer].group;
@@ -2875,6 +3165,14 @@ export function BilliardsCanvas({
         : meltingFrostRef.current
           ? Math.max(0, meltingFrostRef.current.life / meltingFrostRef.current.maxLife)
           : 0;
+      const renderFrostOwnerPid: PlayerId | null = frostDomainRef.current?.active
+        ? frostDomainRef.current.owner === 'p1'
+          ? 1
+          : 2
+        : null;
+      const isFrostBarrierRaised = frostDomainRef.current?.active
+        ? matchRef.current.currentPlayer !== renderFrostOwnerPid
+        : Boolean(meltingFrostRef.current);
 
       const mikasaPreviewAnchor =
         isMikasaArmed && !mikasaAnchorRef.current && cueBall && !cueBall.pocketed && canShowAimGuide
@@ -2905,8 +3203,12 @@ export function BilliardsCanvas({
         ghostPassEight: renderGhostEight,
         ghostedTargetBallId: yunGhostConductionRef.current.ghostedTargetBallId,
         isRudeusArmed,
+        rudeusSavedClones: rudeusSavedClonesRef.current,
+        isRudeusChoosingCue,
+        rudeusChoosingPlayerId: isRudeusChoosingCue ? matchRef.current.currentPlayer : null,
         frostDomain: renderFrostDomain,
         frostDomainAlpha: renderFrostAlpha,
+        isFrostBarrierRaised,
         isEsdeathPickingPocket,
         esdeathPreviewPocketId,
         isRezeMissile: isRezeArmed || rezeMissileArmedRef.current,

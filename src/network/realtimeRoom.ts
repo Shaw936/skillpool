@@ -268,6 +268,7 @@ export class RealtimeRoomService {
         'return_to_room',
         'surrender',
         'mikasa_anchor_action',
+        'rudeus_select_cue',
         'presence_ping',
         'spectator_sync_request',
         'spectator_sync_state',

@@ -120,7 +120,11 @@ export interface FrostDomainState {
   active: boolean;
   owner: 'p1' | 'p2';
   sealedPocketId: number | null;
+  /** All sealed pocket IDs accumulated across multiple Frost Domain casts in the same Esdeath turn */
+  sealedPocketIds?: number[];
   pathPoints: Vec2[];
+  /** Additional completed ice paths laid by earlier casts within the same Esdeath turn */
+  extraPaths?: Vec2[][];
   awaitingOpponentTurnEnd: boolean;
   /** Deterministic seed generated once on shot release for identical online slip deflection */
   iceSeed: number;
@@ -311,7 +315,13 @@ export interface MatchState {
   bannerText: string;
   bannerTone: 'info' | 'success' | 'warning' | 'danger';
   /** Short-lived highlight toast synced across online peers */
-  eventToast?: 'dominant_streak' | 'cooldown_refresh' | 'rudeus_refresh' | 'mikasa_refresh' | null;
+  eventToast?:
+    | 'dominant_streak'
+    | 'cooldown_refresh'
+    | 'rudeus_refresh'
+    | 'esdeath_refresh'
+    | 'mikasa_refresh'
+    | null;
   eventToastId?: number;
 }
 

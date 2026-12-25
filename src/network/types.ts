@@ -149,6 +149,8 @@ export interface RealtimeBroadcastMap {
     frostDomain?: FrostDomainState | null;
     /** Synced active Reze passive table bombs */
     rezeBombs?: RezeBombState[];
+    /** Synced surviving Rudeus clone cue-ball positions waiting for Rudeus's next turn */
+    rudeusSavedClones?: Record<PlayerId, Vec2[]>;
   };
   rematch_ready: {
     playerId: PlayerId;
@@ -168,6 +170,12 @@ export interface RealtimeBroadcastMap {
     stopPoint: Vec2;
     dir: Vec2;
     cueBallPos: Vec2;
+  };
+  /** Rudeus selecting one of the 3 cue balls (main or clone) on his next turn */
+  rudeus_select_cue: {
+    playerId: PlayerId;
+    x: number;
+    y: number;
   };
   /** Lightweight heartbeat/heal ping to re-sync Presence after silent WebSocket reconnects */
   presence_ping: {
@@ -189,5 +197,6 @@ export interface RealtimeBroadcastMap {
     skills: Record<PlayerId, PlayerSkillState>;
     frostDomain?: FrostDomainState | null;
     rezeBombs?: RezeBombState[];
+    rudeusSavedClones?: Record<PlayerId, Vec2[]>;
   };
 }

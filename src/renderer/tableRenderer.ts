@@ -7,6 +7,7 @@ import {
 import {
   buildSealedPocketSegment,
   computeRudeusClonePositions,
+  getFrostSealedPocketIds,
 } from '../engine/physics';
 import type { CurvePreview, JumpPreview } from '../engine/trajectory';
 import {
@@ -61,10 +62,18 @@ export interface RenderOptions {
   ghostedTargetBallId?: number | null;
   /** Rudeus Triple Split armed while aiming (renders side clone previews) */
   isRudeusArmed?: boolean;
+  /** Surviving Rudeus clone cue balls preserved until Rudeus's next turn (per player) */
+  rudeusSavedClones?: Record<PlayerId, Vec2[]>;
+  /** True when Rudeus is actively choosing which of the 3 cue balls becomes the real cue ball */
+  isRudeusChoosingCue?: boolean;
+  /** Player ID currently choosing among Rudeus's cue balls */
+  rudeusChoosingPlayerId?: PlayerId | null;
   /** Active (or melting) Esdeath Frost Domain to render beneath balls */
   frostDomain?: FrostDomainState | null;
   /** Opacity multiplier 0..1 for Frost Domain (used for 300ms melt fade-out) */
   frostDomainAlpha?: number;
+  /** True only on the opponent's turn (or meltout) when Esdeath's sealed-pocket ice wall is physically raised */
+  isFrostBarrierRaised?: boolean;
   /** True when Esdeath is armed and highlighting all 6 pockets for sealing selection */
   isEsdeathPickingPocket?: boolean;
   /** Pocket currently preview-selected by Esdeath before releasing the shot */
@@ -128,8 +137,12 @@ export function renderBilliardsScene(
     ghostPassEight = false,
     ghostedTargetBallId = null,
     isRudeusArmed = false,
+    rudeusSavedClones,
+    isRudeusChoosingCue = false,
+    rudeusChoosingPlayerId = null,
     frostDomain = null,
     frostDomainAlpha = 1,
+    isFrostBarrierRaised = true,
     isEsdeathPickingPocket = false,
     esdeathPreviewPocketId = null,
     isRezeMissile = false,
@@ -181,7 +194,7 @@ export function renderBilliardsScene(
 
   // 4b. Esdeath Frost Domain (Ice Path & Sealed Pocket Barrier rendered on felt beneath balls)
   if (frostDomain && frostDomainAlpha > 0.01) {
-    drawFrostDomain(ctx, frostDomain, frostDomainAlpha);
+    drawFrostDomain(ctx, frostDomain, frostDomainAlpha, isFrostBarrierRaised);
   }
   if (isEsdeathPickingPocket || esdeathPreviewPocketId !== null) {
     drawEsdeathPocketPicker(
@@ -267,6 +280,18 @@ export function renderBilliardsScene(
     drawRezeMissileCueBall(ctx, cueBall, missileAngle, speed > 12);
   } else if ((isYunGhost || cueIsAirborne) && cueBall && !cueBall.pocketed && !ballInHandPreview) {
     drawBall(ctx, cueBall, isYunGhost, false);
+  }
+
+  // 7b. Rudeus saved phantom clone cue balls & interactive cue-ball selection rings
+  if (rudeusSavedClones) {
+    drawRudeusSavedClones(
+      ctx,
+      rudeusSavedClones,
+      cueBall && !cueBall.pocketed ? cueBall : null,
+      isRudeusChoosingCue,
+      rudeusChoosingPlayerId,
+      locale
+    );
   }
 
   // 7b. Mikasa ODM Grapple preview, planted rail anchor & live steel cable
@@ -694,19 +719,61 @@ function frostHash(seed: number, idx: number): number {
 function drawFrostDomain(
   ctx: CanvasRenderingContext2D,
   domain: FrostDomainState,
-  alpha: number
+  alpha: number,
+  isBarrierRaised = true
 ): void {
   const r = GAME_CONFIG.physics.ballRadius;
   const halfW = r * GAME_CONFIG.skills.esdeath.icePathWidthRatio * 0.5;
-  const pts = domain.pathPoints;
   const nowSec = performance.now() * 0.001;
   const seed = domain.iceSeed || 1337;
 
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
 
-  // 1. Organic Crystalline Frozen Ice Sheet (below balls, above felt)
-  if (pts.length >= 2) {
+  // 1. Organic Crystalline Frozen Ice Sheets (all accumulated ribbons + current ribbon)
+  if (domain.extraPaths) {
+    for (let idx = 0; idx < domain.extraPaths.length; idx++) {
+      drawSingleIceRibbon(ctx, domain.extraPaths[idx], halfW, seed + (idx + 1) * 997, alpha, nowSec);
+    }
+  }
+  drawSingleIceRibbon(ctx, domain.pathPoints, halfW, seed, alpha, nowSec);
+
+  // 2. Sealed Pocket Crystalline Ice Barriers (all accumulated pockets rise ONLY on opponent's turn; subtle dormant markers on Esdeath's own turn)
+  const sealedIds = getFrostSealedPocketIds(domain);
+  for (const pid of sealedIds) {
+    const seg = buildSealedPocketSegment(pid);
+    if (!seg) continue;
+    if (isBarrierRaised) {
+      drawIceBarrierSegment(ctx, seg.a, seg.b, false);
+    } else {
+      // Dormant frost rune along the pocket rim showing which pockets will freeze on opponent's turn
+      const pulse = 0.45 + 0.35 * Math.sin(nowSec * 4.5);
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = `rgba(125, 211, 252, ${(0.55 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(seg.a.x, seg.a.y);
+      ctx.lineTo(seg.b.x, seg.b.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawSingleIceRibbon(
+  ctx: CanvasRenderingContext2D,
+  pts: Vec2[],
+  halfW: number,
+  seed: number,
+  alpha: number,
+  nowSec: number
+): void {
+  if (pts.length < 2) return;
+  {
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, GAME_CONFIG.table.playWidth, GAME_CONFIG.table.playHeight);
@@ -923,16 +990,6 @@ function drawFrostDomain(
 
     ctx.restore();
   }
-
-  // 2. Sealed Pocket Crystalline Ice Barrier
-  if (domain.sealedPocketId !== null) {
-    const seg = buildSealedPocketSegment(domain.sealedPocketId);
-    if (seg) {
-      drawIceBarrierSegment(ctx, seg.a, seg.b, false);
-    }
-  }
-
-  ctx.restore();
 }
 
 function drawIceBarrierSegment(
@@ -2721,6 +2778,110 @@ function drawMikasaActiveGrapple(
   ctx.restore();
 
   ctx.restore();
+}
+
+/**
+ * Renders Rudeus's preserved phantom clone cue balls (saved until his next turn)
+ * and, when it is Rudeus's turn to choose among the 3 cue balls, highlights all candidates
+ * (the main cue ball + surviving clones) with pulsing teal tap rings and clear labels.
+ */
+function drawRudeusSavedClones(
+  ctx: CanvasRenderingContext2D,
+  savedClones: Record<PlayerId, Vec2[]>,
+  mainCueBall: Ball | null,
+  isChoosingCue: boolean,
+  choosingPlayerId: PlayerId | null,
+  locale: 'zh' | 'en'
+): void {
+  const r = GAME_CONFIG.physics.ballRadius;
+  const nowSec = performance.now() * 0.001;
+  const pulse = 0.5 + 0.5 * Math.sin(nowSec * 6.0);
+
+  const drawPhantomCueBall = (x: number, y: number, isInteractive: boolean) => {
+    ctx.save();
+    // Soft shadow on felt
+    ctx.beginPath();
+    ctx.arc(x + 2, y + 3, r * 0.96, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.fill();
+
+    // Translucent cyan-teal holographic aura
+    const auraR = r * (isInteractive ? 1.85 + pulse * 0.28 : 1.45 + pulse * 0.12);
+    const aura = ctx.createRadialGradient(x, y, r * 0.4, x, y, auraR);
+    aura.addColorStop(0, isInteractive ? 'rgba(45, 212, 191, 0.55)' : 'rgba(45, 212, 191, 0.30)');
+    aura.addColorStop(1, 'rgba(45, 212, 191, 0)');
+    ctx.beginPath();
+    ctx.arc(x, y, auraR, 0, Math.PI * 2);
+    ctx.fillStyle = aura;
+    ctx.fill();
+
+    // Translucent pearlescent phantom cue sphere
+    ctx.globalAlpha = isInteractive ? 0.88 : 0.58;
+    const grad = ctx.createRadialGradient(x - r * 0.32, y - r * 0.34, r * 0.1, x, y, r);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.55, '#ccfbf1');
+    grad.addColorStop(1, '#2dd4bf');
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(94, 234, 212, 0.9)';
+    ctx.lineWidth = isInteractive ? 2 : 1.4;
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const drawSelectionRing = (x: number, y: number, label: string) => {
+    ctx.save();
+    const ringR = r + 7 + pulse * 4;
+    ctx.beginPath();
+    ctx.arc(x, y, ringR, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(45, 212, 191, ${(0.65 + pulse * 0.35).toFixed(3)})`;
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([7, 4]);
+    ctx.lineDashOffset = -nowSec * 22;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Compact pill badge below the ball
+    ctx.font = '700 10px ui-sans-serif, system-ui, sans-serif';
+    const textW = ctx.measureText(label).width;
+    const padX = 6;
+    const pillW = textW + padX * 2;
+    const pillH = 16;
+    const px = x - pillW / 2;
+    const py = y + r + 10;
+    roundRectPath(ctx, px, py, pillW, pillH, 8);
+    ctx.fillStyle = 'rgba(6, 78, 59, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(94, 234, 212, 0.85)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#ccfbf1';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x, py + pillH / 2 + 0.5);
+    ctx.restore();
+  };
+
+  const mainLabel = locale === 'zh' ? '本体' : 'MAIN';
+  const cloneLabel = locale === 'zh' ? '分身' : 'CLONE';
+
+  for (const pid of [1, 2] as PlayerId[]) {
+    const clones = savedClones[pid];
+    if (!clones || clones.length === 0) continue;
+    const activeForThisPlayer = isChoosingCue && choosingPlayerId === pid;
+    for (const c of clones) {
+      drawPhantomCueBall(c.x, c.y, activeForThisPlayer);
+      if (activeForThisPlayer) {
+        drawSelectionRing(c.x, c.y, cloneLabel);
+      }
+    }
+    if (activeForThisPlayer && mainCueBall) {
+      drawSelectionRing(mainCueBall.x, mainCueBall.y, mainLabel);
+    }
+  }
 }
 
 function roundRectPath(

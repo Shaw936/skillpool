@@ -113,12 +113,14 @@ export interface Translations {
     rudeusActiveBtn: string;
     rudeusActivateBtn: string;
     toastRudeusRefreshed: string;
+    rudeusPickCuePrompt: string;
     esdeathSkillHeader: string;
     esdeathReady: (cd: number) => string;
     esdeathActiveBtn: string;
     esdeathActivateBtn: string;
     esdeathPickPocketPrompt: string;
     esdeathPocketSelectedHint: string;
+    toastEsdeathRefreshed: string;
     rezeSkillHeader: string;
     rezeReady: (cd: number) => string;
     rezeActiveBtn: string;
@@ -286,7 +288,10 @@ export interface Translations {
     yunFired: string;
     rudeusFired: string;
     rudeusCooldownRefreshed: string;
+    rudeusCooldownReduced: (n: number) => string;
+    rudeusCueSelected: (name: string) => string;
     esdeathFired: string;
+    esdeathCooldownRefreshed: string;
     rezeFired: string;
     mikasaFired: string;
     mikasaAnchorPlanted: (name: string) => string;
@@ -408,15 +413,15 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         ],
       },
       rudeus: {
-        roleTag: '分身型 · 三球齐发与清台连击',
-        shortTag: '三重分身',
+        roleTag: '分身型 · 三重分身与母球切换',
+        shortTag: '分身·切本体',
         skillName: '三重分身',
-        summary: '出杆瞬间在母球左右两侧各分出一颗等速分身母球，三球齐发扩大打击面并可刷新冷却。',
+        summary: '母球两侧分出等速双分身并保留至己方下回合，下回合可任选三颗母球之一作为本体！',
         bullets: [
           '开启后下一次击球，在母球左右两侧各分出 1 颗分身母球，与本体保持完全相同的速度与方向',
-          '分身母球可正常撞击目标球进袋，落袋不计洗袋犯规，全盘停球后分身自动消散',
-          `开局就绪，冷却 ${GAME_CONFIG.skills.rudeus.cooldownShots} 次己方正常出杆（未出杆可按 Q 免费取消）`,
-          '连击刷新：若通过本次分身击球合法打进己方目标球，立即刷新技能冷却！',
+          '未进袋的分身母球会保留至己方下一回合：下回合开始时可点击三颗母球中的任意一颗成为本体母球，其余两颗随即消失',
+          '分身母球与本体互不碰撞，落袋不计洗袋犯规',
+          `开局就绪，基础冷却 ${GAME_CONFIG.skills.rudeus.cooldownShots} 回合；每合法打进 1 颗己方目标球减少 1 回合冷却（未出杆可按 Q 免费取消）`,
         ],
         stats: [
           { label: '爆发力度', value: 86 },
@@ -428,12 +433,12 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         roleTag: '防守控场型 · 霜封袋口与寒冰路径',
         shortTag: '封袋·冰路',
         skillName: '冰霜领域',
-        summary: '霜封指定袋口形成弹性冰墙，并沿母球路线凝结低摩擦寒冰路径干扰对手走位。',
+        summary: '标记指定袋口在对手回合升起弹性冰墙，并沿母球路线凝结寒冰路径，释放后进球立刻刷新冷却。',
         bullets: [
-          '激活后在 6 个袋口中点选 1 个生成冰面挡板，任意球（含黑八、母球）撞上都会弹性反弹回台面（计为合法碰库）',
+          '激活后在 6 个袋口中点选 1 个标记：己方回合冰墙不会升起（正常进袋），轮到对手回合时冰墙立刻升起，任意球（含黑八、母球）撞上都会弹性反弹回台面（计为合法碰库）',
           '本杆母球走过的地方会凝结出寒冰路径，对手回合任意球滑入冰带时摩擦力大幅降低，并会产生明显的打滑偏移（艾斯德斯免疫己方寒冰路径）。',
           '冰封袋口与寒冰路径持续至对手下一回合结束（切回己方时融化清除）',
-          `开局就绪，冷却 ${GAME_CONFIG.skills.esdeath.cooldownShots} 回合（进球不刷新冷却，未出杆可免费取消）`,
+          `开局就绪，基础冷却 ${GAME_CONFIG.skills.esdeath.cooldownShots} 回合；释放技能本杆合法打进己方目标球立刻刷新冷却（未出杆可免费取消）`,
         ],
         stats: [
           { label: '爆发力度', value: 74 },
@@ -504,17 +509,19 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       yunOpenTableBtn: '需锁定花色',
       yunActiveBtn: '幽灵态 (Q取消)',
       yunActivateBtn: '激活幽灵球 (Q)',
-      rudeusSkillHeader: '三重分身 (左右双分身)',
-      rudeusReady: (cd) => `就绪 · 进己方球刷新 · 冷却 ${cd} 回合`,
+      rudeusSkillHeader: '三重分身 (保留分身 · 下回合切本体)',
+      rudeusReady: (cd) => `就绪 · 进球减1冷却 · 冷却 ${cd} 回合`,
       rudeusActiveBtn: '分身就绪 (Q取消)',
       rudeusActivateBtn: '激活分身 (Q)',
-      toastRudeusRefreshed: '分身刷新！',
-      esdeathSkillHeader: '冰霜领域 (封袋 + 寒冰路径)',
-      esdeathReady: (cd) => `就绪 · 冷却 ${cd} 回合`,
+      toastRudeusRefreshed: '分身就绪！',
+      rudeusPickCuePrompt: '点击任意一颗母球作为本体（其余两颗将消失）',
+      esdeathSkillHeader: '冰霜领域 (对手回合封袋 + 冰路)',
+      esdeathReady: (cd) => `就绪 · 进己方球刷新 · 冷却 ${cd} 回合`,
       esdeathActiveBtn: '取消冰霜 (Q)',
       esdeathActivateBtn: '冰霜领域 (Q)',
       esdeathPickPocketPrompt: '请点击要封锁的袋口',
-      esdeathPocketSelectedHint: '已锁定封锁袋口（可点击其他袋口切换，瞄准后正常出杆）',
+      esdeathPocketSelectedHint: '已标记冰墙袋口（仅对手回合升起；可点其他袋口切换）',
+      toastEsdeathRefreshed: '冰霜刷新！',
       rezeSkillHeader: '炸弹导弹 (烧毁首球 + 巨型冲击波)',
       rezeReady: (cd) => `就绪 · 被动埋雷 · 冷却 ${cd} 回合`,
       rezeActiveBtn: '导弹就绪 (Q取消)',
@@ -689,9 +696,12 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       lawrenceCooldownRefreshed: '重击刷新！【狂暴重击】冷却已立即归零！',
       jebsonFired: '杰布森发动【轨迹洞察】！本杆碰库零偏差精准出杆！',
       yunFired: '云发动【幽灵母球 · 穿库折跃】！白球穿透阻碍并在首次撞库时折跃穿出！',
-      rudeusFired: '鲁迪乌斯发动【三重分身】！左右双分身母球与本体等速齐发！',
-      rudeusCooldownRefreshed: '分身刷新！【三重分身】冷却已立即归零！',
-      esdeathFired: '艾斯德斯展开【冰霜领域】！袋口已霜封，母球轨迹正凝结寒冰路径！',
+      rudeusFired: '鲁迪乌斯发动【三重分身】！左右双分身母球与本体等速齐发，存活分身将保留至下回合！',
+      rudeusCooldownRefreshed: '分身就绪！【三重分身】冷却已归零！',
+      rudeusCooldownReduced: (n) => `【三重分身】冷却 -${n}！`,
+      rudeusCueSelected: (name) => `${name} 已选定本体母球，其余分身消散！请瞄准出杆。`,
+      esdeathFired: '艾斯德斯展开【冰霜领域】！寒冰路径凝结中，选定袋口将在对手回合升起冰墙！',
+      esdeathCooldownRefreshed: '冰霜刷新！【冰霜领域】冷却已立即归零！',
       rezeFired: '蕾塞发动【炸弹导弹】！母球化身爆裂导弹，首撞将直接烧毁目标并引爆巨型冲击波！',
       mikasaFired: '三笠发动【立体机动钩索】！钢索钉入库边，母球凌空飞跃落至库边！',
       mikasaAnchorPlanted: (name) =>
@@ -826,15 +836,15 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         ],
       },
       rudeus: {
-        roleTag: 'Clone · Triple Cue Volley',
-        shortTag: '3× Split',
+        roleTag: 'Clone · Triple Split & Cue Swap',
+        shortTag: 'Split · Swap',
         skillName: 'Triple Split',
-        summary: 'Spawn two matching-speed clone cue balls on both sides of the cue ball and reset cooldown on own-ball pots.',
+        summary: 'Spawn two matching-speed clone cue balls that persist to your next turn — pick any of the 3 cue balls as the real cue ball!',
         bullets: [
           'Next shot spawns 2 phantom clone cue balls to the left and right, firing at the exact same speed & direction',
-          'Clones strike & pocket object balls normally, never cause scratches if pocketed, and vanish once balls settle',
-          `Ready at start · ${GAME_CONFIG.skills.rudeus.cooldownShots}-shot cooldown (free to toggle with Q before shooting)`,
-          'Own-Ball Reset: legally pocketing your own target ball with Triple Split immediately refreshes cooldown!',
+          'Surviving clones remain until your next turn: tap any of the 3 cue balls to become the real cue ball while the other 2 vanish',
+          'Main & clone cue balls never collide with each other; clone scratches never foul',
+          `Ready at start · ${GAME_CONFIG.skills.rudeus.cooldownShots}-shot cooldown; each legally pocketed own ball reduces cooldown by 1 turn`,
         ],
         stats: [
           { label: 'Power', value: 86 },
@@ -846,12 +856,12 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         roleTag: 'Control · Sealed Pocket & Ice Path',
         shortTag: 'Seal · Ice',
         skillName: 'Frost Domain',
-        summary: 'Seal a chosen pocket with an elastic ice barrier and freeze the cue ball path into a slick ice lane.',
+        summary: 'Mark a pocket to raise an elastic ice wall on the opponent’s turn and freeze an ice lane; pocketing an own ball refreshes cooldown.',
         bullets: [
-          'Pick 1 of the 6 pockets before shooting to seal it with an ice barrier — any ball (including 8-ball & cue) rebounds cleanly (counts as rail)',
+          'Pick 1 of the 6 pockets before shooting: the pocket stays open on your turn, and rises into an elastic ice barrier on the opponent’s turn (blocks all balls incl. 8-ball & cue, counts as rail)',
           'Cue ball freezes an ice trail behind it; on the opponent’s turn, balls entering the ice path experience drastically lower friction and a slip deflection (Esdeath is immune to her own ice path).',
           'Both the sealed pocket and ice path persist until the opponent’s next turn ends (melting when play returns to you)',
-          `Ready at start · ${GAME_CONFIG.skills.esdeath.cooldownShots}-shot cooldown (no pot refresh; free to cancel before shooting)`,
+          `Ready at start · ${GAME_CONFIG.skills.esdeath.cooldownShots}-shot cooldown; legally pocketing an own ball on this shot immediately refreshes cooldown (free to cancel before shooting)`,
         ],
         stats: [
           { label: 'Power', value: 74 },
@@ -922,17 +932,19 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       yunOpenTableBtn: 'Open Table',
       yunActiveBtn: 'Ghost On (Q)',
       yunActivateBtn: 'Ghost Cue (Q)',
-      rudeusSkillHeader: 'Triple Split (2 Side Clones)',
-      rudeusReady: (cd) => `Ready · Resets on Pot · ${cd}-Shot CD`,
+      rudeusSkillHeader: 'Triple Split (Keep Clones · Cue Swap)',
+      rudeusReady: (cd) => `Ready · -1 CD/Pot · ${cd}-Shot CD`,
       rudeusActiveBtn: 'Split On (Q)',
       rudeusActivateBtn: 'Triple Split (Q)',
-      toastRudeusRefreshed: 'SPLIT REFRESHED!',
-      esdeathSkillHeader: 'Frost Domain (Seal + Ice Path)',
-      esdeathReady: (cd) => `Ready · ${cd}-Shot Cooldown`,
+      toastRudeusRefreshed: 'SPLIT READY!',
+      rudeusPickCuePrompt: 'Tap any cue ball to make it the real cue ball (others vanish)',
+      esdeathSkillHeader: 'Frost Domain (Opp-Turn Wall + Ice)',
+      esdeathReady: (cd) => `Ready · Resets on Pot · ${cd}-Shot CD`,
       esdeathActiveBtn: 'Cancel Frost (Q)',
       esdeathActivateBtn: 'Frost Domain (Q)',
       esdeathPickPocketPrompt: 'Tap a pocket to seal',
-      esdeathPocketSelectedHint: 'Pocket sealed! Tap another pocket to switch, or aim & shoot.',
+      esdeathPocketSelectedHint: 'Pocket marked (wall rises on opponent’s turn; tap another to switch).',
+      toastEsdeathRefreshed: 'FROST REFRESHED!',
       rezeSkillHeader: 'Bomb Missile (Incinerate + Mega Blast)',
       rezeReady: (cd) => `Ready · Passive Bomb · ${cd}-Shot CD`,
       rezeActiveBtn: 'Missile Armed (Q)',
@@ -1107,9 +1119,12 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       lawrenceCooldownRefreshed: 'Smash Refreshed! Power Smash cooldown reset to 0!',
       jebsonFired: 'Jebson activated [Trajectory Insight]! Zero cushion drift on this shot.',
       yunFired: 'Yun activated [Ghost Cue · Rail Warp]! Phasing blockers & warping on first rail hit.',
-      rudeusFired: 'Rudeus unleashed [Triple Split]! Twin clone cue balls launch alongside the cue ball!',
-      rudeusCooldownRefreshed: 'Split Refreshed! Triple Split cooldown reset to 0!',
-      esdeathFired: 'Esdeath unleashed [Frost Domain]! Pocket sealed & ice path freezing across the felt!',
+      rudeusFired: 'Rudeus unleashed [Triple Split]! Twin clones launch alongside — surviving clones stay for your next turn!',
+      rudeusCooldownRefreshed: 'Split Ready! Triple Split cooldown is now 0!',
+      rudeusCooldownReduced: (n) => `Triple Split cooldown -${n}!`,
+      rudeusCueSelected: (name) => `${name} chose the real cue ball — other clones vanished! Aim and shoot.`,
+      esdeathFired: 'Esdeath unleashed [Frost Domain]! Ice path freezing — sealed pocket wall will rise on opponent’s turn!',
+      esdeathCooldownRefreshed: 'Frost Refreshed! Frost Domain cooldown reset to 0!',
       rezeFired: 'Reze launched [Bomb Missile]! First ball hit will be incinerated in a massive explosion!',
       mikasaFired: 'Mikasa fired [ODM Grapple]! Launching airborne over the table to land cleanly at the rail!',
       mikasaAnchorPlanted: (name) =>
