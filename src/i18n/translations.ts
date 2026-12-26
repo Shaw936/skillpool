@@ -214,6 +214,9 @@ export interface Translations {
     soundOn: string;
     soundOff: string;
     languageLabel: string;
+    switchUiTitle: string;
+    switchToDesktop: string;
+    switchToMobile: string;
     resetDefault: string;
     done: string;
   };
@@ -682,6 +685,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       soundOn: '已开启',
       soundOff: '已静音',
       languageLabel: '界面语言',
+      switchUiTitle: '切换界面版本',
+      switchToDesktop: '电脑版',
+      switchToMobile: '手机版',
       resetDefault: '恢复默认',
       done: '完成',
     },
@@ -1177,6 +1183,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       soundOn: 'On',
       soundOff: 'Muted',
       languageLabel: 'Language',
+      switchUiTitle: 'Switch interface mode',
+      switchToDesktop: 'Desktop',
+      switchToMobile: 'Mobile',
       resetDefault: 'Reset Default',
       done: 'Done',
     },

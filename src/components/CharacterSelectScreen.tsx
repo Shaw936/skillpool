@@ -37,6 +37,7 @@ interface CharacterSelectScreenProps {
   onChangeRuleMode: (next: RuleMode) => void;
   onChangeLocale: (next: Locale) => void;
   onOpenSettings: () => void;
+  onToggleUiMode: () => void;
   characters: Record<PlayerId, CharacterId>;
   playerNames: Record<PlayerId, string>;
   onSelectCharacter: (player: PlayerId, character: CharacterId) => void;
@@ -55,6 +56,7 @@ export function CharacterSelectScreen({
   onChangeRuleMode,
   onChangeLocale,
   onOpenSettings,
+  onToggleUiMode,
   characters,
   playerNames,
   onSelectCharacter,
@@ -291,6 +293,19 @@ export function CharacterSelectScreen({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onToggleUiMode}
+              title={ts.switchUiTitle}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-900/80 border border-white/10 hover:border-sky-400/50 text-slate-200 hover:text-white text-xs font-bold backdrop-blur-md shadow-md transition cursor-pointer"
+            >
+              {isMobileUi ? (
+                <Monitor className="w-3.5 h-3.5 text-sky-400" />
+              ) : (
+                <Smartphone className="w-3.5 h-3.5 text-sky-400" />
+              )}
+              {isMobileUi ? ts.switchToDesktop : ts.switchToMobile}
+            </button>
             <button
               type="button"
               onClick={onOpenSettings}

@@ -16,6 +16,7 @@ import {
   Layers,
   Loader2,
   LogOut,
+  Monitor,
   RotateCcw,
   Settings,
   Smartphone,
@@ -49,6 +50,12 @@ import {
   TOTAL_CANVAS_HEIGHT,
   TOTAL_CANVAS_WIDTH,
 } from './config/gameConfig';
+import {
+  UI_MODE_STORAGE_KEY,
+  detectUiMode,
+  parseUiModePreference,
+  type UiModePreference,
+} from './config/uiMode';
 import { createStandardRack } from './engine/rack';
 import {
   DEFAULT_PLAYER_NAMES,
@@ -86,40 +93,98 @@ import type {
 const LOCALE_STORAGE_KEY = 'skill-billiards-locale';
 const SENSITIVITY_STORAGE_KEY = 'skill-billiards-sensitivity';
 
+function readInitialUiModePreference(): UiModePreference {
+  try {
+    const url = new URL(window.location.href);
+    const fromUrl = parseUiModePreference(url.searchParams.get('ui'));
+    if (fromUrl) {
+      if (fromUrl === 'auto') {
+        window.localStorage.removeItem(UI_MODE_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(UI_MODE_STORAGE_KEY, fromUrl);
+      }
+      url.searchParams.delete('ui');
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${url.pathname}${url.search}${url.hash}`
+      );
+      return fromUrl;
+    }
+    return (
+      parseUiModePreference(window.localStorage.getItem(UI_MODE_STORAGE_KEY)) ??
+      'auto'
+    );
+  } catch {
+    return 'auto';
+  }
+}
+
 function useMobileViewport() {
   const readState = () => {
     if (typeof window === 'undefined') {
-      return { isMobileUi: false, isPortrait: false, width: 1280, height: 720 };
+      return {
+        autoUiMode: 'desktop' as const,
+        width: 1280,
+        height: 720,
+      };
     }
-    // Only activate Mobile Touch UI on real touch/mobile devices (never on desktop split-screen windows)
-    const primaryCoarse = window.matchMedia('(pointer: coarse)').matches;
-    const hasFineHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-    const isMobileUa = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|MicroMessenger/i.test(
-      navigator.userAgent
-    );
-    const isMobileUi = (primaryCoarse && !hasFineHover) || isMobileUa;
-    const isPortrait = isMobileUi && window.innerHeight > window.innerWidth;
     return {
-      isMobileUi,
-      isPortrait,
+      autoUiMode: detectUiMode({
+        userAgent: navigator.userAgent,
+        coarsePointer: window.matchMedia('(pointer: coarse)').matches,
+        fineHoverPointer: window.matchMedia('(hover: hover) and (pointer: fine)').matches,
+        maxTouchPoints: navigator.maxTouchPoints || 0,
+      }),
       width: window.innerWidth,
       height: window.innerHeight,
     };
   };
 
   const [vp, setVp] = useState(readState);
+  const [preference, setPreference] = useState<UiModePreference>(
+    readInitialUiModePreference
+  );
+  const isMobileUi =
+    (preference === 'auto' ? vp.autoUiMode : preference) === 'mobile';
+  const isPortrait = isMobileUi && vp.height > vp.width;
 
   useEffect(() => {
     const update = () => setVp(readState());
+    const coarse = window.matchMedia('(pointer: coarse)');
+    const fineHover = window.matchMedia('(hover: hover) and (pointer: fine)');
     window.addEventListener('resize', update);
     window.addEventListener('orientationchange', update);
+    coarse.addEventListener('change', update);
+    fineHover.addEventListener('change', update);
     return () => {
       window.removeEventListener('resize', update);
       window.removeEventListener('orientationchange', update);
+      coarse.removeEventListener('change', update);
+      fineHover.removeEventListener('change', update);
     };
   }, []);
 
-  return vp;
+  const changePreference = useCallback((next: UiModePreference) => {
+    setPreference(next);
+    try {
+      if (next === 'auto') {
+        window.localStorage.removeItem(UI_MODE_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(UI_MODE_STORAGE_KEY, next);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  return {
+    isMobileUi,
+    isPortrait,
+    width: vp.width,
+    height: vp.height,
+    onChangeUiModePreference: changePreference,
+  };
 }
 
 function readInitialLocale(): Locale {
@@ -765,6 +830,7 @@ export default function App() {
     isPortrait,
     width: viewportWidth,
     height: viewportHeight,
+    onChangeUiModePreference,
   } = useMobileViewport();
   const mobileCompactRails = isMobileUi && viewportHeight < 300;
   // Center the floating control block in the letterbox bands when the screen is wider than the table.
@@ -1087,6 +1153,11 @@ export default function App() {
     setMode(nextMode);
   };
 
+  const handleToggleUiMode = () => {
+    setMobileNavOpen(false);
+    onChangeUiModePreference(isMobileUi ? 'desktop' : 'mobile');
+  };
+
   if (screen === 'select') {
     return (
       <>
@@ -1100,6 +1171,7 @@ export default function App() {
           onChangeRuleMode={setRuleMode}
           onChangeLocale={handleChangeLocale}
           onOpenSettings={() => setSettingsOpen(true)}
+          onToggleUiMode={handleToggleUiMode}
           characters={characters}
           playerNames={playerNames}
           onSelectCharacter={(pid, charId) =>
@@ -1130,6 +1202,7 @@ export default function App() {
   const tm = TRANSLATIONS[locale].modal;
   const to = TRANSLATIONS[locale].online;
   const tmob = TRANSLATIONS[locale].mobile;
+  const ts = TRANSLATIONS[locale].settings;
   const { match, skills } = hud;
   const p1 = match.players[1];
   const p2 = match.players[2];
@@ -1431,6 +1504,16 @@ export default function App() {
 
                       {/* Center Utility Controls (44x44px touch targets) */}
                       <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleToggleUiMode}
+                          aria-label={ts.switchToDesktop}
+                          title={ts.switchUiTitle}
+                          className="min-w-[44px] min-h-[44px] px-2 rounded-xl bg-slate-900/85 border border-white/15 text-slate-200 active:bg-slate-700 flex items-center justify-center gap-1 text-[10px] font-bold cursor-pointer"
+                        >
+                          <Monitor className="w-3.5 h-3.5 text-sky-300" />
+                          {ts.switchToDesktop}
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -1838,6 +1921,15 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleToggleUiMode}
+                title={ts.switchToMobile}
+                aria-label={ts.switchToMobile}
+                className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-800/80 border border-white/10 text-slate-300 hover:bg-slate-700/80 hover:text-white transition cursor-pointer"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-sky-400" />
+              </button>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
