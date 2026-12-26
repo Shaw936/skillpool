@@ -84,8 +84,8 @@ function check(name: string, fn: () => void): void {
 }
 
 check('identity and initial state', () => {
-  assert.equal(formatCharacterName('celeste', 'zh'), '蔚蓝');
-  assert.equal(formatCharacterName('celeste', 'en'), 'Celeste');
+  assert.equal(formatCharacterName('celeste', 'zh'), '玛德琳');
+  assert.equal(formatCharacterName('celeste', 'en'), 'Madeline');
   const initial = createInitialSkillState('celeste');
   assert.equal(initial.characterId, 'celeste');
   assert.equal(initial.isArmed, false);

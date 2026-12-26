@@ -256,8 +256,8 @@ export const GAME_CONFIG = {
     },
     celeste: {
       id: 'celeste' as const,
-      name: 'Celeste',
-      title: '蔚蓝',
+      name: 'Madeline',
+      title: '玛德琳',
       /** Cooldown in own shots/turns after placing a conveyor belt */
       cooldownShots: 2,
       /** Ready at match start */
