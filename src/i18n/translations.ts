@@ -1,5 +1,5 @@
 import { GAME_CONFIG } from '../config/gameConfig';
-import type { AssignedGroup, FoulReason } from '../types/game';
+import type { AssignedGroup, CharacterId, FoulReason } from '../types/game';
 
 export type Locale = 'zh' | 'en';
 
@@ -20,6 +20,15 @@ export interface Translations {
     controlsPower: string;
     controlsSkill: string;
     controlsFine: string;
+    touchControlsAim: string;
+    touchControlsSkill: string;
+    touchControlsMenu: string;
+    touchCharacterText?: Partial<
+      Record<
+        CharacterId,
+        { summary?: string; bulletOverrides?: Partial<Record<number, string>> }
+      >
+    >;
     startMatch: (p1Char: string, p2Char: string) => string;
     ruleEightBall: string;
     ruleSnooker: string;
@@ -292,6 +301,15 @@ export interface Translations {
     fineAimBtn: string;
     touchAimHint: string;
     touchBihHint: string;
+    closeMenu: string;
+    turnLabel: string;
+    settingsSensitivityDesc: string;
+    initialBreakHint: (p1Name: string) => string;
+    mikasaAnchorHint: (name: string) => string;
+    celestePickPositionPrompt: string;
+    celestePickDirectionPrompt: string;
+    celesteCancelShort: string;
+    celesteDeployedShort: string;
   };
   banners: {
     initialBreak: (p1Name: string) => string;
@@ -377,6 +395,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       controlsPower: '左键拖拽 / 按住 Space 蓄力',
       controlsSkill: '按 Q 开关专属技能',
       controlsFine: 'Shift 微调 · 右键 / Esc 取消',
+      touchControlsAim: '台面滑动瞄准 · 右侧蓄力杆下拉后松手击球',
+      touchControlsSkill: '左侧悬浮按钮：技能、微调与杆法',
+      touchControlsMenu: '轻点台面显示菜单 · 点空白处收起',
       startMatch: (p1Char, p2Char) => `开始双人对战（${p1Char} VS ${p2Char}）`,
       ruleEightBall: '美式八球',
       ruleSnooker: '斯诺克',
@@ -515,6 +536,31 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: '控球精度', value: 96 },
           { label: '战术推演', value: 96 },
         ],
+      },
+      touchCharacterText: {
+        rudeus: {
+          bulletOverrides: {
+            3: `开局就绪，基础冷却 ${GAME_CONFIG.skills.rudeus.cooldownShots} 回合；每合法打进 1 颗己方目标球减少 1 回合冷却（未出杆可再次点按技能按钮免费取消）`,
+          },
+        },
+        reze: {
+          bulletOverrides: {
+            3: `开局就绪，主动技能冷却 ${GAME_CONFIG.skills.reze.cooldownShots} 次己方出杆（未出杆可再次点按技能按钮免费取消）`,
+          },
+        },
+        mikasa: {
+          summary:
+            '发射钢索在库边钉下锚点：再次点按技能按钮凌空拉回（免出杆），或直接正常击球在首撞后沿平面拉向锚点撞开路径球！',
+          bulletOverrides: {
+            0: '一段【钉入锚点】：点按技能按钮朝瞄准方向的库边发射钢索标记锚点',
+            1: '二段分支 A【空中拉回】：再次点按技能按钮将母球从空中飞越全桌落在库边（不碰球、不计出杆，落地后可立即出杆）',
+          },
+        },
+        celeste: {
+          bulletOverrides: {
+            0: '点按技能按钮分两步布置：先拖动触屏选落点，再滑动调整箭头方向（落点可越过台边，超出部分自动裁掉；确认前再次点按技能按钮可免费取消）',
+          },
+        },
       },
     },
     hud: {
@@ -730,6 +776,19 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       fineAimBtn: '微调',
       touchAimHint: '单指在球台任意处滑动瞄准 · 右侧下拉蓄力出杆',
       touchBihHint: '在球台上拖动母球预览绿圈 · 松手放置',
+      closeMenu: '收起导航栏',
+      turnLabel: '回合',
+      settingsSensitivityDesc: '调节触屏瞄准、微调按钮和蓄力拉杆的响应速度。',
+      initialBreakHint: (p1) =>
+        `${p1} 开球！单指在台面滑动瞄准，下拉右侧蓄力杆后松手击球。`,
+      mikasaAnchorHint: (name) =>
+        `${name} 已在库边钉入钩索锚点！再次点按技能按钮可空中免费拉回，或直接正常击球（首撞后平面拉向锚点）。`,
+      celestePickPositionPrompt:
+        '第 1 步 / 选落点：拖动触屏选择位置（落点可越过台边），松手锁定；点技能按钮可取消',
+      celestePickDirectionPrompt:
+        '第 2 步 / 选方向：围绕落点滑动调整箭头，松手释放；点技能按钮可取消',
+      celesteCancelShort: '取消布置',
+      celesteDeployedShort: '已布置',
     },
     banners: {
       initialBreak: (p1) => `${p1} 开球！按住左键向后拖拽或按住 Space 蓄力击球。`,
@@ -831,6 +890,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       controlsPower: 'Drag Back / Hold Space to Charge',
       controlsSkill: 'Press Q to Toggle Skill',
       controlsFine: 'Shift Fine Aim · Right-Click / Esc Cancel',
+      touchControlsAim: 'Drag on the table to aim · Pull down the right power bar to shoot',
+      touchControlsSkill: 'Left-side buttons: Skill, Fine Aim & shot modes',
+      touchControlsMenu: 'Tap the table for the menu · Tap outside to close',
       startMatch: (p1Char, p2Char) => `Start Match (${p1Char} VS ${p2Char})`,
       ruleEightBall: '8-Ball Pool',
       ruleSnooker: 'Snooker',
@@ -969,6 +1031,31 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: 'Accuracy', value: 96 },
           { label: 'Tactics', value: 96 },
         ],
+      },
+      touchCharacterText: {
+        rudeus: {
+          bulletOverrides: {
+            3: `Ready at start · ${GAME_CONFIG.skills.rudeus.cooldownShots}-shot cooldown; each legally pocketed own ball reduces cooldown by 1 turn (tap the Skill button again to cancel for free before shooting)`,
+          },
+        },
+        reze: {
+          bulletOverrides: {
+            3: `Ready at start · ${GAME_CONFIG.skills.reze.cooldownShots}-shot active cooldown (tap the Skill button again to cancel for free before shooting)`,
+          },
+        },
+        mikasa: {
+          summary:
+            'Plant a steel anchor on the rail: tap the Skill button again to fly airborne there (free maneuver), or shoot normally to zip across the felt to the anchor after first hit!',
+          bulletOverrides: {
+            0: 'Stage 1 [Plant Anchor]: tap the Skill button to fire a steel rope and mark an anchor on the aimed cushion',
+            1: 'Option A [Airborne Pull]: tap the Skill button again to soar airborne over all balls and land cleanly at the anchor (free maneuver — shoot immediately after)',
+          },
+        },
+        celeste: {
+          bulletOverrides: {
+            0: 'Tap the Skill button for two-step placement: drag on touch to pick a spot, then slide to aim the arrow (the belt may overhang any table edge; the overflow is clipped; tap the Skill button again to cancel for free before deploying)',
+          },
+        },
       },
     },
     hud: {
@@ -1184,6 +1271,20 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       fineAimBtn: 'Fine',
       touchAimHint: 'Swipe anywhere on table to aim · Pull right slider to shoot',
       touchBihHint: 'Drag cue ball on table to preview · Release to place',
+      closeMenu: 'Hide menu',
+      turnLabel: 'TURN',
+      settingsSensitivityDesc:
+        'Adjusts touch aiming, Fine Aim button speed, and power-bar pull response.',
+      initialBreakHint: (p1) =>
+        `${p1} to break! Swipe on the table to aim, then pull down the right power bar and release to shoot.`,
+      mikasaAnchorHint: (name) =>
+        `${name} planted an ODM rail anchor! Tap the Skill button again to fly airborne there, or shoot normally (cue zips across felt to anchor after first hit).`,
+      celestePickPositionPrompt:
+        'Step 1 / Position: drag on the table to place the belt (it may overhang any edge), then release to lock it; tap the Skill button to cancel',
+      celestePickDirectionPrompt:
+        'Step 2 / Direction: drag around the pivot to aim the arrow, then release to deploy; tap the Skill button to cancel',
+      celesteCancelShort: 'Cancel',
+      celesteDeployedShort: 'Placed',
     },
     banners: {
       initialBreak: (p1) => `${p1} to break! Drag back with left-click or hold Space to shoot.`,

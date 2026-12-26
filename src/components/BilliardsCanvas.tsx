@@ -182,6 +182,8 @@ interface BilliardsCanvasProps {
   cueSensitivity: number;
   /** When true, canvas uses touch-separated aim rotation & external vertical Power Slider */
   touchSeparatedMode?: boolean;
+  /** Fired after a short touch tap that was not consumed by aiming, placing, or a skill action */
+  onSurfaceTap?: () => void;
   /** Selected characters for Player 1 and Player 2 */
   characters: Record<PlayerId, CharacterId>;
   /** Custom player display names */
@@ -368,6 +370,7 @@ export function BilliardsCanvas({
   locale,
   cueSensitivity,
   touchSeparatedMode = false,
+  onSurfaceTap,
   characters,
   playerNames,
   onlineSession,
@@ -392,6 +395,8 @@ export function BilliardsCanvas({
   touchModeRef.current = touchSeparatedMode;
   const onlineRef = useRef<OnlineCanvasSession | null>(onlineSession);
   onlineRef.current = onlineSession;
+  const onSurfaceTapRef = useRef(onSurfaceTap);
+  onSurfaceTapRef.current = onSurfaceTap;
 
   const ballsRef = useRef<Ball[]>(
     onlineSession
@@ -645,7 +650,9 @@ export function BilliardsCanvas({
       celestePreviewRef.current = { ...preview, x: center.x, y: center.y, stage: 'direction' };
       matchRef.current = {
         ...matchRef.current,
-        bannerText: TRANSLATIONS[localeRef.current].hud.celestePickDirectionPrompt,
+        bannerText: touchModeRef.current
+          ? TRANSLATIONS[localeRef.current].mobile.celestePickDirectionPrompt
+          : TRANSLATIONS[localeRef.current].hud.celestePickDirectionPrompt,
         bannerTone: 'info',
       };
       broadcastAimNow();
@@ -1141,7 +1148,11 @@ export function BilliardsCanvas({
           const b = TRANSLATIONS[localeRef.current].banners;
           matchRef.current = {
             ...matchRef.current,
-            bannerText: b.mikasaAnchorPlanted(matchRef.current.players[cur].name),
+            bannerText: touchModeRef.current
+              ? TRANSLATIONS[localeRef.current].mobile.mikasaAnchorHint(
+                  matchRef.current.players[cur].name
+                )
+              : b.mikasaAnchorPlanted(matchRef.current.players[cur].name),
             bannerTone: 'info',
           };
           if (onlineRef.current) {
@@ -1202,7 +1213,9 @@ export function BilliardsCanvas({
         soundEngine.playSkillToggle('celeste', true);
         matchRef.current = {
           ...matchRef.current,
-          bannerText: TRANSLATIONS[localeRef.current].hud.celestePickPositionPrompt,
+          bannerText: touchModeRef.current
+            ? TRANSLATIONS[localeRef.current].mobile.celestePickPositionPrompt
+            : TRANSLATIONS[localeRef.current].hud.celestePickPositionPrompt,
           bannerTone: 'info',
         };
         broadcastAimNow();
@@ -1932,6 +1945,7 @@ export function BilliardsCanvas({
           // While no pocket has been picked yet, consume stray taps so aiming/shooting stays locked
           return esdeathSelectedPocketRef.current === null;
         },
+        onSurfaceTap: () => onSurfaceTapRef.current?.(),
         isPlacingConveyor: () => celestePlacingRef.current,
         onConveyorHover: updateCelestePreview,
         onConveyorConfirm: confirmCelesteAt,

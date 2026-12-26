@@ -67,6 +67,7 @@ export interface OnlineMatchStartConfig {
 
 interface OnlineLobbyPanelProps {
   locale: Locale;
+  isMobileUi: boolean;
   ruleMode: RuleMode;
   initialRoomCode: string | null;
   defaultNickname: string;
@@ -76,6 +77,7 @@ interface OnlineLobbyPanelProps {
 
 export function OnlineLobbyPanel({
   locale,
+  isMobileUi,
   ruleMode,
   initialRoomCode,
   defaultNickname,
@@ -318,6 +320,12 @@ export function OnlineLobbyPanel({
     const isSpectator = snapshot.myRole === 'spectator';
     const me = snapshot.myPlayerId ? snapshot.peers[snapshot.myPlayerId] : undefined;
     const bothReady = Boolean(p1 && p2 && p1.ready && p2.ready);
+    const getCharacterBullets = (id: CharacterId) => {
+      const base = ts[id].bullets;
+      if (!isMobileUi) return base;
+      const overrides = ts.touchCharacterText?.[id]?.bulletOverrides;
+      return overrides ? base.map((line, index) => overrides[index] ?? line) : base;
+    };
 
     const profiles: Array<{
       id: CharacterId;
@@ -333,7 +341,7 @@ export function OnlineLobbyPanel({
         skillName: ts.lawrence.skillName,
         shortTag: ts.lawrence.shortTag,
         roleTag: ts.lawrence.roleTag,
-        bullets: ts.lawrence.bullets,
+        bullets: getCharacterBullets('lawrence'),
       },
       {
         id: 'jebson',
@@ -341,7 +349,7 @@ export function OnlineLobbyPanel({
         skillName: ts.jebson.skillName,
         shortTag: ts.jebson.shortTag,
         roleTag: ts.jebson.roleTag,
-        bullets: ts.jebson.bullets,
+        bullets: getCharacterBullets('jebson'),
       },
       {
         id: 'yun',
@@ -349,7 +357,7 @@ export function OnlineLobbyPanel({
         skillName: ts.yun.skillName,
         shortTag: ts.yun.shortTag,
         roleTag: ts.yun.roleTag,
-        bullets: ts.yun.bullets,
+        bullets: getCharacterBullets('yun'),
       },
       {
         id: 'rudeus',
@@ -357,7 +365,7 @@ export function OnlineLobbyPanel({
         skillName: ts.rudeus.skillName,
         shortTag: ts.rudeus.shortTag,
         roleTag: ts.rudeus.roleTag,
-        bullets: ts.rudeus.bullets,
+        bullets: getCharacterBullets('rudeus'),
       },
       {
         id: 'esdeath',
@@ -365,7 +373,7 @@ export function OnlineLobbyPanel({
         skillName: ts.esdeath.skillName,
         shortTag: ts.esdeath.shortTag,
         roleTag: ts.esdeath.roleTag,
-        bullets: ts.esdeath.bullets,
+        bullets: getCharacterBullets('esdeath'),
       },
       {
         id: 'reze',
@@ -373,7 +381,7 @@ export function OnlineLobbyPanel({
         skillName: ts.reze.skillName,
         shortTag: ts.reze.shortTag,
         roleTag: ts.reze.roleTag,
-        bullets: ts.reze.bullets,
+        bullets: getCharacterBullets('reze'),
       },
       {
         id: 'mikasa',
@@ -381,7 +389,7 @@ export function OnlineLobbyPanel({
         skillName: ts.mikasa.skillName,
         shortTag: ts.mikasa.shortTag,
         roleTag: ts.mikasa.roleTag,
-        bullets: ts.mikasa.bullets,
+        bullets: getCharacterBullets('mikasa'),
       },
       {
         id: 'celeste',
@@ -389,7 +397,7 @@ export function OnlineLobbyPanel({
         skillName: ts.celeste.skillName,
         shortTag: ts.celeste.shortTag,
         roleTag: ts.celeste.roleTag,
-        bullets: ts.celeste.bullets,
+        bullets: getCharacterBullets('celeste'),
       },
     ];
 

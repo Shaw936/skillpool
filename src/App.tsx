@@ -44,7 +44,11 @@ import {
 import { MobilePowerSlider } from './components/MobilePowerSlider';
 import type { OnlineMatchStartConfig } from './components/OnlineLobbyPanel';
 import { SettingsModal } from './components/SettingsModal';
-import { GAME_CONFIG } from './config/gameConfig';
+import {
+  GAME_CONFIG,
+  TOTAL_CANVAS_HEIGHT,
+  TOTAL_CANVAS_WIDTH,
+} from './config/gameConfig';
 import { createStandardRack } from './engine/rack';
 import {
   DEFAULT_PLAYER_NAMES,
@@ -85,7 +89,7 @@ const SENSITIVITY_STORAGE_KEY = 'skill-billiards-sensitivity';
 function useMobileViewport() {
   const readState = () => {
     if (typeof window === 'undefined') {
-      return { isMobileUi: false, isPortrait: false };
+      return { isMobileUi: false, isPortrait: false, width: 1280, height: 720 };
     }
     // Only activate Mobile Touch UI on real touch/mobile devices (never on desktop split-screen windows)
     const primaryCoarse = window.matchMedia('(pointer: coarse)').matches;
@@ -98,6 +102,8 @@ function useMobileViewport() {
     return {
       isMobileUi,
       isPortrait,
+      width: window.innerWidth,
+      height: window.innerHeight,
     };
   };
 
@@ -753,7 +759,24 @@ export default function App() {
   const [disconnectDismissed, setDisconnectDismissed] = useState(false);
   const [retryingPresence, setRetryingPresence] = useState(false);
   const [dismissedPortrait, setDismissedPortrait] = useState(false);
-  const { isMobileUi, isPortrait } = useMobileViewport();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const {
+    isMobileUi,
+    isPortrait,
+    width: viewportWidth,
+    height: viewportHeight,
+  } = useMobileViewport();
+  const mobileCompactRails = isMobileUi && viewportHeight < 300;
+  // Center the floating control block in the letterbox bands when the screen is wider than the table.
+  const mobileRailOffset = Math.max(
+    mobileCompactRails ? 2 : 6,
+    Math.max(
+      0,
+      viewportWidth - viewportHeight * (TOTAL_CANVAS_WIDTH / TOTAL_CANVAS_HEIGHT)
+    ) /
+      4 -
+      (mobileCompactRails ? 50 : 28)
+  );
 
   const toggleSkillRef = useRef<(() => void) | null>(null);
   const resetShotModeRef = useRef<(() => void) | null>(null);
@@ -771,6 +794,18 @@ export default function App() {
       // Ignore storage errors
     }
   }, [locale]);
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [screen, matchVersion, isMobileUi]);
+
+  // A long roster page can leave the browser scrolled when the match mounts (notably Firefox Android).
+  // Keep the full-screen match layer viewport-fixed and reset document scroll on every screen change.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    const frame = window.requestAnimationFrame(() => window.scrollTo(0, 0));
+    return () => window.cancelAnimationFrame(frame);
+  }, [screen, matchVersion]);
 
   useEffect(() => {
     try {
@@ -979,6 +1014,7 @@ export default function App() {
   }, []);
 
   const handleRestartLocal = () => {
+    setMobileNavOpen(false);
     setMatchVersion((v) => v + 1);
   };
 
@@ -1056,6 +1092,7 @@ export default function App() {
       <>
         <CharacterSelectScreen
           locale={locale}
+          isMobileUi={isMobileUi}
           mode={mode}
           ruleMode={ruleMode}
           initialRoomCode={initialRoomCode}
@@ -1077,6 +1114,7 @@ export default function App() {
         <SettingsModal
           open={settingsOpen}
           locale={locale}
+          isMobileUi={isMobileUi}
           cueSensitivity={cueSensitivity}
           muted={muted}
           onChangeSensitivity={handleChangeSensitivity}
@@ -1178,8 +1216,12 @@ export default function App() {
           <ChevronsRight className="w-4 h-4 text-fuchsia-200 animate-pulse shrink-0" />
           <span>
             {celesteStage === 'position'
-              ? th.celestePickPositionPrompt
-              : th.celestePickDirectionPrompt}
+              ? isMobileUi
+                ? tmob.celestePickPositionPrompt
+                : th.celestePickPositionPrompt
+              : isMobileUi
+                ? tmob.celestePickDirectionPrompt
+                : th.celestePickDirectionPrompt}
           </span>
         </div>
       </div>
@@ -1220,348 +1262,465 @@ export default function App() {
       </div>
     ) : null;
 
+  const initialBreakMessage = TRANSLATIONS[locale].banners.initialBreak(p1.name);
+  const mobileStatusText =
+    !isSnooker && match.phase === 'aiming' && match.bannerText === initialBreakMessage
+      ? tmob.initialBreakHint(p1.name)
+      : match.phase === 'ball_in_hand' && isMyTurn
+        ? tmob.touchBihHint
+        : isCelestePlacing && isMyTurn
+          ? celesteStage === 'position'
+            ? tmob.celestePickPositionPrompt
+            : tmob.celestePickDirectionPrompt
+          : match.bannerText;
+  const mobileSkillLabel =
+    activeSkill.characterId === 'celeste' && activeSkill.isArmed
+      ? isCelestePlacing
+        ? tmob.celesteCancelShort
+        : tmob.celesteDeployedShort
+      : activeSkill.isArmed
+        ? activeSkill.characterId === 'jebson'
+          ? th.insightActive
+          : formatCharacterName(activeSkill.characterId, locale)
+        : activeSkillReady
+          ? formatCharacterName(activeSkill.characterId, locale)
+          : th.cdShort(activeSkill.cooldownRemaining);
+  const mobileShotDisabled = match.phase !== 'aiming' || !isMyTurn;
+  const mobileShotBaseClass = `pointer-events-auto ${
+    mobileCompactRails ? 'w-12' : 'w-14'
+  } h-11 rounded-xl px-1 text-[10px] font-bold border backdrop-blur-md flex items-center justify-center transition shrink-0`;
+  const mobileShotDisabledClass =
+    'bg-slate-900/40 border-white/10 text-slate-500 cursor-not-allowed';
+  const mobileShotEnabledClass =
+    'bg-slate-900/65 border-white/20 text-slate-100 active:bg-slate-700/80 cursor-pointer';
+  const mobileCurveLabel =
+    hud.shotMode === 'curve_left'
+      ? th.shotCurveLeft
+      : hud.shotMode === 'curve_right'
+        ? th.shotCurveRight
+        : th.keyCurve;
+  const mobileRailLeft = {
+    left: `${mobileRailOffset}px`,
+  };
+  const mobileRailRight = {
+    right: `${mobileRailOffset}px`,
+  };
+
   return (
     <div
       className={
         isMobileUi
-          ? 'h-[100dvh] w-full overflow-hidden touch-none overscroll-none bg-[radial-gradient(ellipse_at_top,_#0f2922_0%,_#060d14_65%,_#02060a_100%)] text-slate-100 flex flex-col px-2 py-1.5 gap-1.5'
+          ? 'fixed inset-0 h-[100dvh] w-full overflow-hidden touch-none overscroll-none bg-[radial-gradient(ellipse_at_top,_#0f2922_0%,_#060d14_65%,_#02060a_100%)] text-slate-100'
           : 'min-h-[100dvh] bg-[radial-gradient(ellipse_at_top,_#0f2922_0%,_#060d14_65%,_#02060a_100%)] text-slate-100 flex flex-col items-center justify-center px-3 py-2.5 gap-2'
       }
     >
       {isMobileUi ? (
         <>
-          {/* Compact Mobile Top Bar: P1 | Turn & ≥44px Controls | P2 */}
-          <header className="w-full flex items-center justify-between gap-1.5 shrink-0">
-            {/* P1 Compact Pill */}
-            <div
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl border min-w-0 flex-1 ${
-                match.currentPlayer === 1 && match.phase !== 'game_over'
-                  ? 'bg-emerald-950/70 border-emerald-400/75 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
-                  : 'bg-slate-900/75 border-white/10 opacity-70'
-              }`}
-            >
-              <span className="w-6 h-6 rounded-full bg-emerald-500 text-slate-950 font-black text-[11px] flex items-center justify-center shrink-0">
-                P1
-              </span>
-              <div className="min-w-0 flex-1 leading-tight">
-                <div className="text-[11px] font-bold text-white truncate flex items-center gap-1">
-                  <span className="truncate">{p1.name}</span>
-                  <span className="text-[9px] text-slate-300 opacity-80">
-                    ({formatCharacterName(skills[1].characterId, locale)})
-                  </span>
-                </div>
-                <div className="text-[10px] text-slate-400 truncate">
-                  {isSnooker && snookerState
-                    ? th.snookerScore(snookerState.scores[1])
-                    : p1.group === null
-                      ? th.openTable
-                      : p1Remaining.length === 0
-                        ? '8-Ball'
-                        : `${formatGroupName(p1.group, locale)} · ${p1Remaining.length}`}
-                </div>
-              </div>
-              {p1.streakCount >= 2 && (
-                <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-orange-500/25 text-orange-300 border border-orange-400/40 shrink-0">
-                  🔥{p1.streakCount}
-                </span>
-              )}
-            </div>
-
-            {/* Center Utility Controls (44x44px touch targets) */}
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(true)}
-                aria-label={TRANSLATIONS[locale].settings.buttonLabel}
-                className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900/85 border border-white/15 text-slate-200 active:bg-slate-700 flex items-center justify-center cursor-pointer"
-              >
-                <Settings className="w-4 h-4 text-emerald-400" />
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                aria-label={muted ? th.unmuteTitle : th.muteTitle}
-                className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900/85 border border-white/15 text-slate-200 active:bg-slate-700 flex items-center justify-center cursor-pointer"
-              >
-                {muted ? (
-                  <VolumeX className="w-4 h-4 text-rose-400" />
-                ) : (
-                  <Volume2 className="w-4 h-4 text-emerald-400" />
-                )}
-              </button>
-              {isOnline ? (
-                <>
-                  {!isSpectator && match.phase !== 'game_over' && (
-                    <button
-                      type="button"
-                      onClick={() => setSurrenderConfirmOpen(true)}
-                      aria-label={to.surrenderBtn}
-                      className="min-w-[44px] min-h-[44px] px-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 active:bg-amber-500/35 flex items-center justify-center cursor-pointer"
-                    >
-                      <Flag className="w-4 h-4" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleLeaveOnlineMatch}
-                    aria-label={to.leaveRoom}
-                    className="min-w-[44px] min-h-[44px] px-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 active:bg-rose-500/35 flex items-center justify-center cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4" />
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setScreen('select')}
-                    aria-label={th.rosterBtn}
-                    className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900/85 border border-white/15 text-slate-200 active:bg-slate-700 flex items-center justify-center cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRestartLocal}
-                    aria-label={th.restartBtn}
-                    className="min-w-[44px] min-h-[44px] rounded-xl bg-emerald-600 active:bg-emerald-500 text-white flex items-center justify-center cursor-pointer"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                  </button>
-                </>
-              )}
-            </div>
-
-            {/* P2 Compact Pill */}
-            <div
-              className={`flex items-center flex-row-reverse gap-1.5 px-2.5 py-1 rounded-xl border min-w-0 flex-1 text-right ${
-                match.currentPlayer === 2 && match.phase !== 'game_over'
-                  ? 'bg-sky-950/70 border-sky-400/75 shadow-[0_0_12px_rgba(56,189,248,0.25)]'
-                  : 'bg-slate-900/75 border-white/10 opacity-70'
-              }`}
-            >
-              <span className="w-6 h-6 rounded-full bg-sky-400 text-slate-950 font-black text-[11px] flex items-center justify-center shrink-0">
-                P2
-              </span>
-              <div className="min-w-0 flex-1 leading-tight">
-                <div className="text-[11px] font-bold text-white truncate flex items-center justify-end gap-1">
-                  <span className="text-[9px] text-slate-300 opacity-80">
-                    ({formatCharacterName(skills[2].characterId, locale)})
-                  </span>
-                  <span className="truncate">{p2.name}</span>
-                </div>
-                <div className="text-[10px] text-slate-400 truncate">
-                  {isSnooker && snookerState
-                    ? th.snookerScore(snookerState.scores[2])
-                    : p2.group === null
-                      ? th.openTable
-                      : p2Remaining.length === 0
-                        ? '8-Ball'
-                        : `${formatGroupName(p2.group, locale)} · ${p2Remaining.length}`}
-                </div>
-              </div>
-              {p2.streakCount >= 2 && (
-                <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-orange-500/25 text-orange-300 border border-orange-400/40 shrink-0">
-                  🔥{p2.streakCount}
-                </span>
-              )}
-            </div>
-          </header>
-
-          {/* Compact Single-Line Status Strip */}
-          <div
-            className={`w-full rounded-lg px-2.5 py-1 border text-[11px] font-medium flex items-center justify-between gap-2 shrink-0 ${bannerStyles}`}
-          >
-            <span className="truncate">
-              {match.phase === 'ball_in_hand' && isMyTurn
-                ? tmob.touchBihHint
-                : match.bannerText}
-            </span>
-            {onlineSession && (
-              <span className="text-[10px] font-mono font-bold text-sky-300 shrink-0">
-                {onlineSession.roomCode}
-              </span>
-            )}
-          </div>
-
-          {/* Maximized Pool Table + Right-Side Vertical Power Slider */}
-          <div className="flex-1 min-h-0 overflow-hidden w-full flex items-center justify-center gap-2 touch-none">
-            <div className="relative flex-1 min-w-0 h-full min-h-0 overflow-hidden flex items-center justify-center">
-              {renderToastBadge()}
-              <BilliardsCanvas
-                matchVersion={matchVersion}
-                ruleMode={ruleMode}
-                locale={locale}
-                cueSensitivity={cueSensitivity}
-                touchSeparatedMode={true}
-                characters={characters}
-                playerNames={playerNames}
-                onlineSession={onlineSession}
-                showPhysicsDebug={false}
-                toggleSkillRef={toggleSkillRef}
-                resetShotModeRef={resetShotModeRef}
-                toggleJumpRef={toggleJumpRef}
-                cycleCurveRef={cycleCurveRef}
-                surrenderRef={surrenderRef}
-                powerSliderApiRef={powerSliderApiRef}
-                onHudUpdate={handleHudUpdate}
-              />
-            </div>
-
-            <MobilePowerSlider
-              disabled={
-                match.phase !== 'aiming' ||
-                !isMyTurn ||
-                hud.esdeathNeedsPocket ||
-                hud.rudeusNeedsCueChoice ||
-                isCelestePlacing
-              }
-              power={hud.aimPower}
-              isBoosted={isLawrencePower}
-              pullLabel={tmob.pullLabel}
-              cancelLabel={tmob.cancelLabel}
-              onChangePower={(p, charging) =>
-                powerSliderApiRef.current?.setPower(p, charging)
-              }
-              onRelease={() => powerSliderApiRef.current?.release()}
-              onCancel={() => powerSliderApiRef.current?.cancel()}
+          {/* Fullscreen table layer: HUD and controls float above without shrinking the canvas */}
+          <div className="absolute inset-0 z-0 touch-none">
+            <BilliardsCanvas
+              matchVersion={matchVersion}
+              ruleMode={ruleMode}
+              locale={locale}
+              cueSensitivity={cueSensitivity}
+              touchSeparatedMode={true}
+              onSurfaceTap={() => setMobileNavOpen(true)}
+              characters={characters}
+              playerNames={playerNames}
+              onlineSession={onlineSession}
+              showPhysicsDebug={false}
+              toggleSkillRef={toggleSkillRef}
+              resetShotModeRef={resetShotModeRef}
+              toggleJumpRef={toggleJumpRef}
+              cycleCurveRef={cycleCurveRef}
+              surrenderRef={surrenderRef}
+              powerSliderApiRef={powerSliderApiRef}
+              onHudUpdate={handleHudUpdate}
             />
           </div>
 
-          {/* Mobile Touch Action Bar: All Buttons >= 44x44px */}
-          <footer className="w-full flex items-center justify-between gap-1.5 shrink-0 pt-0.5">
-            {/* Character Skill Touch Button (>= 44px height) */}
-            <button
-              type="button"
-              disabled={!canUseActiveSkill}
-              onClick={handleToggleSkill}
-              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-black border flex items-center gap-1.5 transition shrink-0 ${
-                activeSkill.isArmed
-                  ? activeSkill.characterId === 'lawrence'
-                    ? 'bg-rose-600 border-rose-300 text-white shadow-[0_0_16px_rgba(244,63,94,0.5)]'
-                    : activeSkill.characterId === 'yun'
-                      ? 'bg-violet-500 border-violet-200 text-slate-950 shadow-[0_0_16px_rgba(167,139,250,0.55)]'
-                      : activeSkill.characterId === 'rudeus'
-                        ? 'bg-teal-400 border-teal-100 text-slate-950 shadow-[0_0_16px_rgba(45,212,191,0.55)]'
-                        : activeSkill.characterId === 'esdeath'
-                          ? 'bg-[#38bdf8] border-[#e0f2fe] text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.6)]'
-                          : activeSkill.characterId === 'reze'
-                            ? 'bg-rose-500 border-rose-200 text-white shadow-[0_0_18px_rgba(244,63,94,0.65)]'
-                            : activeSkill.characterId === 'mikasa'
-                              ? 'bg-emerald-400 border-emerald-100 text-slate-950 shadow-[0_0_18px_rgba(34,197,94,0.6)]'
-                              : activeSkill.characterId === 'celeste'
-                                ? isCelestePlacing
-                                  ? 'bg-fuchsia-400 border-fuchsia-100 text-slate-950 shadow-[0_0_18px_rgba(232,121,249,0.6)]'
-                                  : 'bg-fuchsia-500/55 border-fuchsia-300/70 text-white shadow-[0_0_18px_rgba(232,121,249,0.45)]'
-                                : 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
-                  : canUseActiveSkill
-                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 active:bg-emerald-500/35 cursor-pointer'
-                    : 'bg-slate-900/75 border-white/10 text-slate-500 cursor-not-allowed'
-              }`}
-            >
-              {activeSkill.characterId === 'lawrence' ? (
-                <Flame className="w-4 h-4 shrink-0" />
-              ) : activeSkill.characterId === 'yun' ? (
-                <Ghost className="w-4 h-4 shrink-0" />
-              ) : activeSkill.characterId === 'rudeus' ? (
-                <Layers className="w-4 h-4 shrink-0" />
-              ) : activeSkill.characterId === 'esdeath' ? (
-                <Snowflake className="w-4 h-4 shrink-0" />
-              ) : activeSkill.characterId === 'reze' ? (
-                <Bomb className="w-4 h-4 shrink-0" />
-              ) : activeSkill.characterId === 'mikasa' ? (
-                <Anchor className="w-4 h-4 shrink-0" />
-              ) : activeSkill.characterId === 'celeste' ? (
-                <ChevronsRight className="w-4 h-4 shrink-0" />
-              ) : (
-                <Eye className="w-4 h-4 shrink-0" />
+          {/* A tiny turn chip lives in the side band by default; full banners stay in the menu overlay. */}
+          {!mobileNavOpen && (
+            <>
+                  <div
+                    role="status"
+                    aria-label={`P${match.currentPlayer} ${tmob.turnLabel}`}
+                    className={`pointer-events-none absolute top-0.5 z-10 flex ${
+                      mobileCompactRails ? 'w-12' : 'w-14'
+                    } items-center justify-center gap-1 rounded-lg border border-white/10 bg-slate-950/65 py-1 text-[9px] font-black leading-none text-slate-100 shadow backdrop-blur-md`}
+                    style={mobileRailLeft}
+                  >
+                    <span
+                      className={
+                        match.currentPlayer === 1
+                          ? 'text-emerald-300'
+                          : 'text-sky-300'
+                      }
+                    >
+                      P{match.currentPlayer}
+                    </span>
+                    <span className="font-bold text-slate-300">{tmob.turnLabel}</span>
+                  </div>
+                  {match.phase === 'ball_in_hand' && isMyTurn && (
+                    <div
+                      className="pointer-events-none absolute left-1/2 top-1.5 z-10 flex max-w-[min(68vw,36rem)] -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/10 bg-slate-950/70 px-3 py-1 text-[10px] font-bold text-slate-100 shadow-lg backdrop-blur-md"
+                    >
+                      <Hand className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                      <span className="truncate">{tmob.touchBihHint}</span>
+                    </div>
+                  )}
+                </>
               )}
-              <span>
-                {activeSkill.characterId === 'celeste' && activeSkill.isArmed
-                  ? isCelestePlacing
-                    ? th.celesteCancelBtn
-                    : th.celesteCommittedBtn
-                  : activeSkill.isArmed
-                  ? activeSkill.characterId === 'jebson'
-                    ? th.insightActive
-                    : formatCharacterName(activeSkill.characterId, locale)
-                  : activeSkillReady
-                    ? formatCharacterName(activeSkill.characterId, locale)
-                    : th.cdShort(activeSkill.cooldownRemaining)}
-              </span>
-            </button>
 
-            {/* Fine Aim Toggle (>= 44x44px, replaces Shift key) */}
-            <button
-              type="button"
-              disabled={match.phase !== 'aiming' || !isMyTurn}
-              onClick={() => powerSliderApiRef.current?.toggleFineAim()}
-              className={`min-h-[44px] min-w-[44px] px-3 rounded-xl text-xs font-bold border flex items-center gap-1 transition shrink-0 ${
-                hud.isPrecisionMode
-                  ? 'bg-sky-500/30 border-sky-400 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
-                  : match.phase === 'aiming' && isMyTurn
-                    ? 'bg-slate-900/85 border-white/15 text-slate-200 active:bg-slate-700 cursor-pointer'
-                    : 'bg-slate-900/50 border-white/5 text-slate-600 cursor-not-allowed'
-              }`}
-            >
-              <Crosshair className="w-3.5 h-3.5" />
-              <span>{tmob.fineAimBtn}</span>
-            </button>
+              {!mobileNavOpen && (
+                <div className="pointer-events-none absolute inset-x-0 top-1 z-20">
+                  {renderToastBadge()}
+                </div>
+              )}
 
-            {/* Shot Mode Switcher: Normal / Jump / Curve (all >= 44px height) */}
-            <div className="flex items-center gap-1 flex-1 justify-end">
-              <button
-                type="button"
-                disabled={match.phase !== 'aiming' || !isMyTurn}
-                onClick={() => resetShotModeRef.current?.()}
-                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl text-xs font-bold border transition ${
-                  hud.shotMode === 'normal'
-                    ? 'bg-emerald-500/25 border-emerald-400/70 text-emerald-200'
-                    : match.phase === 'aiming' && isMyTurn
-                      ? 'bg-slate-900/85 border-white/15 text-slate-300 active:bg-slate-700 cursor-pointer'
-                      : 'bg-slate-900/50 border-white/5 text-slate-600 cursor-not-allowed'
+              {/* Hidden-by-default top navigation overlay */}
+              {mobileNavOpen && (
+                <>
+                  <button
+                    type="button"
+                    aria-label={tmob.closeMenu}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      setMobileNavOpen(false);
+                    }}
+                    className="absolute inset-0 z-30 cursor-default bg-slate-950/20"
+                  />
+                  <header
+                    className="absolute inset-x-0 top-0 z-40 border-b border-white/10 bg-slate-950/80 px-2 pb-2 pt-2 shadow-[0_12px_36px_rgba(0,0,0,0.35)] backdrop-blur-md"
+                  >
+                    <div className="flex w-full items-center justify-between gap-1.5">
+                      {/* P1 Compact Pill */}
+                      <div
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl border min-w-0 flex-1 ${
+                          match.currentPlayer === 1 && match.phase !== 'game_over'
+                            ? 'bg-emerald-950/70 border-emerald-400/75 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
+                            : 'bg-slate-900/75 border-white/10 opacity-70'
+                        }`}
+                      >
+                        <span className="w-6 h-6 rounded-full bg-emerald-500 text-slate-950 font-black text-[11px] flex items-center justify-center shrink-0">
+                          P1
+                        </span>
+                        <div className="min-w-0 flex-1 leading-tight">
+                          <div className="text-[11px] font-bold text-white truncate flex items-center gap-1">
+                            <span className="truncate">{p1.name}</span>
+                            <span className="text-[9px] text-slate-300 opacity-80">
+                              ({formatCharacterName(skills[1].characterId, locale)})
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {isSnooker && snookerState
+                              ? th.snookerScore(snookerState.scores[1])
+                              : p1.group === null
+                                ? th.openTable
+                                : p1Remaining.length === 0
+                                  ? '8-Ball'
+                                  : `${formatGroupName(p1.group, locale)} · ${p1Remaining.length}`}
+                          </div>
+                        </div>
+                        {p1.streakCount >= 2 && (
+                          <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-orange-500/25 text-orange-300 border border-orange-400/40 shrink-0">
+                            🔥{p1.streakCount}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Center Utility Controls (44x44px touch targets) */}
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileNavOpen(false);
+                            setSettingsOpen(true);
+                          }}
+                          aria-label={TRANSLATIONS[locale].settings.buttonLabel}
+                          className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900/85 border border-white/15 text-slate-200 active:bg-slate-700 flex items-center justify-center cursor-pointer"
+                        >
+                          <Settings className="w-4 h-4 text-emerald-400" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleToggleMute}
+                          aria-label={muted ? th.unmuteTitle : th.muteTitle}
+                          className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900/85 border border-white/15 text-slate-200 active:bg-slate-700 flex items-center justify-center cursor-pointer"
+                        >
+                          {muted ? (
+                            <VolumeX className="w-4 h-4 text-rose-400" />
+                          ) : (
+                            <Volume2 className="w-4 h-4 text-emerald-400" />
+                          )}
+                        </button>
+                        {isOnline ? (
+                          <>
+                            {!isSpectator && match.phase !== 'game_over' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMobileNavOpen(false);
+                                  setSurrenderConfirmOpen(true);
+                                }}
+                                aria-label={to.surrenderBtn}
+                                className="min-w-[44px] min-h-[44px] px-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 active:bg-amber-500/35 flex items-center justify-center cursor-pointer"
+                              >
+                                <Flag className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMobileNavOpen(false);
+                                void handleLeaveOnlineMatch();
+                              }}
+                              aria-label={to.leaveRoom}
+                              className="min-w-[44px] min-h-[44px] px-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 active:bg-rose-500/35 flex items-center justify-center cursor-pointer"
+                            >
+                              <LogOut className="w-4 h-4" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMobileNavOpen(false);
+                                setScreen('select');
+                              }}
+                              aria-label={th.rosterBtn}
+                              className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900/85 border border-white/15 text-slate-200 active:bg-slate-700 flex items-center justify-center cursor-pointer"
+                            >
+                              <ArrowLeft className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleRestartLocal}
+                              aria-label={th.restartBtn}
+                              className="min-w-[44px] min-h-[44px] rounded-xl bg-emerald-600 active:bg-emerald-500 text-white flex items-center justify-center cursor-pointer"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      {/* P2 Compact Pill */}
+                      <div
+                        className={`flex items-center flex-row-reverse gap-1.5 px-2.5 py-1 rounded-xl border min-w-0 flex-1 text-right ${
+                          match.currentPlayer === 2 && match.phase !== 'game_over'
+                            ? 'bg-sky-950/70 border-sky-400/75 shadow-[0_0_12px_rgba(56,189,248,0.25)]'
+                            : 'bg-slate-900/75 border-white/10 opacity-70'
+                        }`}
+                      >
+                        <span className="w-6 h-6 rounded-full bg-sky-400 text-slate-950 font-black text-[11px] flex items-center justify-center shrink-0">
+                          P2
+                        </span>
+                        <div className="min-w-0 flex-1 leading-tight">
+                          <div className="text-[11px] font-bold text-white truncate flex items-center justify-end gap-1">
+                            <span className="text-[9px] text-slate-300 opacity-80">
+                              ({formatCharacterName(skills[2].characterId, locale)})
+                            </span>
+                            <span className="truncate">{p2.name}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {isSnooker && snookerState
+                              ? th.snookerScore(snookerState.scores[2])
+                              : p2.group === null
+                                ? th.openTable
+                                : p2Remaining.length === 0
+                                  ? '8-Ball'
+                                  : `${formatGroupName(p2.group, locale)} · ${p2Remaining.length}`}
+                          </div>
+                        </div>
+                        {p2.streakCount >= 2 && (
+                          <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-orange-500/25 text-orange-300 border border-orange-400/40 shrink-0">
+                            🔥{p2.streakCount}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      className={`mt-1.5 flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${bannerStyles}`}
+                    >
+                      <span className="truncate">{mobileStatusText}</span>
+                      {onlineSession && (
+                        <span className="shrink-0 font-mono text-[10px] font-bold text-sky-200">
+                          {onlineSession.roomCode}
+                        </span>
+                      )}
+                    </div>
+                  </header>
+                </>
+              )}
+
+              {/* Floating touch controls: centered in the side bands when available */}
+              {!mobileNavOpen && (
+                <>
+              <div
+                className={`pointer-events-none absolute inset-y-0 z-20 ${
+                  mobileCompactRails
+                    ? 'grid auto-cols-max grid-flow-col grid-rows-[auto_auto_auto] place-content-center gap-1'
+                    : 'flex flex-col items-center justify-center gap-1.5'
                 }`}
+                style={mobileRailLeft}
               >
-                {th.shotNormalLabel}
-              </button>
-              <button
-                type="button"
-                disabled={match.phase !== 'aiming' || !isMyTurn}
-                onClick={() => toggleJumpRef.current?.()}
-                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl text-xs font-bold border transition ${
-                  hud.shotMode === 'jump'
-                    ? 'bg-amber-500/25 border-amber-400 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.35)]'
-                    : match.phase === 'aiming' && isMyTurn
-                      ? 'bg-slate-900/85 border-white/15 text-slate-300 active:bg-slate-700 cursor-pointer'
-                      : 'bg-slate-900/50 border-white/5 text-slate-600 cursor-not-allowed'
-                }`}
+                <button
+                  type="button"
+                  disabled={!canUseActiveSkill}
+                  onClick={handleToggleSkill}
+                  title={mobileSkillLabel}
+                  className={`pointer-events-auto flex ${
+                    mobileCompactRails ? 'h-12 w-12' : 'h-14 w-14'
+                  } shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border p-1 text-[9px] font-black leading-none backdrop-blur-md transition ${
+                    activeSkill.isArmed
+                      ? activeSkill.characterId === 'lawrence'
+                        ? 'bg-rose-600/80 border-rose-300 text-white shadow-[0_0_16px_rgba(244,63,94,0.45)]'
+                        : activeSkill.characterId === 'yun'
+                          ? 'bg-violet-500/80 border-violet-200 text-slate-950 shadow-[0_0_16px_rgba(167,139,250,0.5)]'
+                          : activeSkill.characterId === 'rudeus'
+                            ? 'bg-teal-400/80 border-teal-100 text-slate-950 shadow-[0_0_16px_rgba(45,212,191,0.5)]'
+                            : activeSkill.characterId === 'esdeath'
+                              ? 'bg-[#38bdf8]/80 border-[#e0f2fe] text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
+                              : activeSkill.characterId === 'reze'
+                                ? 'bg-rose-500/80 border-rose-200 text-white shadow-[0_0_18px_rgba(244,63,94,0.55)]'
+                                : activeSkill.characterId === 'mikasa'
+                                  ? 'bg-emerald-400/80 border-emerald-100 text-slate-950 shadow-[0_0_18px_rgba(34,197,94,0.55)]'
+                                  : activeSkill.characterId === 'celeste'
+                                    ? isCelestePlacing
+                                      ? 'bg-fuchsia-400/80 border-fuchsia-100 text-slate-950 shadow-[0_0_18px_rgba(232,121,249,0.55)]'
+                                      : 'bg-fuchsia-500/60 border-fuchsia-300/70 text-white shadow-[0_0_18px_rgba(232,121,249,0.4)]'
+                                    : 'bg-sky-500/80 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.5)]'
+                      : canUseActiveSkill
+                        ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-100 active:bg-emerald-500/35 cursor-pointer shadow-lg'
+                        : 'bg-slate-900/55 border-white/10 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
+                  {activeSkill.characterId === 'lawrence' ? (
+                    <Flame className="w-4 h-4 shrink-0" />
+                  ) : activeSkill.characterId === 'yun' ? (
+                    <Ghost className="w-4 h-4 shrink-0" />
+                  ) : activeSkill.characterId === 'rudeus' ? (
+                    <Layers className="w-4 h-4 shrink-0" />
+                  ) : activeSkill.characterId === 'esdeath' ? (
+                    <Snowflake className="w-4 h-4 shrink-0" />
+                  ) : activeSkill.characterId === 'reze' ? (
+                    <Bomb className="w-4 h-4 shrink-0" />
+                  ) : activeSkill.characterId === 'mikasa' ? (
+                    <Anchor className="w-4 h-4 shrink-0" />
+                  ) : activeSkill.characterId === 'celeste' ? (
+                    <ChevronsRight className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Eye className="w-4 h-4 shrink-0" />
+                  )}
+                  <span className="max-w-full truncate">{mobileSkillLabel}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={match.phase !== 'aiming' || !isMyTurn}
+                  aria-pressed={hud.isPrecisionMode}
+                  title={tmob.fineAimBtn}
+                  onClick={() => powerSliderApiRef.current?.toggleFineAim()}
+                  className={`pointer-events-auto flex h-11 ${
+                    mobileCompactRails ? 'w-12' : 'w-14'
+                  } shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border p-1 text-[10px] font-bold backdrop-blur-md transition ${
+                    hud.isPrecisionMode
+                      ? 'bg-sky-500/45 border-sky-400 text-sky-50 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
+                      : match.phase === 'aiming' && isMyTurn
+                        ? 'bg-slate-900/65 border-white/20 text-slate-100 active:bg-slate-700/80 cursor-pointer'
+                        : 'bg-slate-900/40 border-white/10 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <Crosshair className="w-4 h-4" />
+                  <span>{tmob.fineAimBtn}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={mobileShotDisabled}
+                  title={th.shotNormalLabel}
+                  onClick={() => resetShotModeRef.current?.()}
+                  className={`${mobileShotBaseClass} ${
+                    hud.shotMode === 'normal'
+                      ? 'bg-emerald-500/30 border-emerald-400/70 text-emerald-100'
+                      : mobileShotDisabled
+                        ? mobileShotDisabledClass
+                        : mobileShotEnabledClass
+                  }`}
+                >
+                  {th.shotNormalLabel}
+                </button>
+                <button
+                  type="button"
+                  disabled={mobileShotDisabled}
+                  title={th.keyJump}
+                  onClick={() => toggleJumpRef.current?.()}
+                  className={`${mobileShotBaseClass} ${
+                    hud.shotMode === 'jump'
+                      ? 'bg-amber-500/30 border-amber-400 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.3)]'
+                      : mobileShotDisabled
+                        ? mobileShotDisabledClass
+                        : mobileShotEnabledClass
+                  }`}
+                >
+                  {th.keyJump}
+                </button>
+                <button
+                  type="button"
+                  disabled={mobileShotDisabled}
+                  title={mobileCurveLabel}
+                  aria-label={mobileCurveLabel}
+                  onClick={() => cycleCurveRef.current?.()}
+                  className={`${mobileShotBaseClass} ${
+                    hud.shotMode === 'curve_left' || hud.shotMode === 'curve_right'
+                      ? 'bg-pink-500/35 border-pink-400 text-pink-100 shadow-[0_0_12px_rgba(244,114,182,0.35)]'
+                      : mobileShotDisabled
+                        ? mobileShotDisabledClass
+                        : mobileShotEnabledClass
+                  }`}
+                >
+                  {hud.shotMode === 'curve_left'
+                    ? '↺'
+                    : hud.shotMode === 'curve_right'
+                      ? '↻'
+                      : th.keyCurve}
+                </button>
+              </div>
+
+              <div
+                className="pointer-events-none absolute top-1/2 z-20 h-[min(calc(100dvh-1rem),360px)] -translate-y-1/2"
+                style={mobileRailRight}
               >
-                {th.keyJump}
-              </button>
-              <button
-                type="button"
-                disabled={match.phase !== 'aiming' || !isMyTurn}
-                onClick={() => cycleCurveRef.current?.()}
-                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl text-xs font-bold border transition ${
-                  hud.shotMode === 'curve_left' || hud.shotMode === 'curve_right'
-                    ? 'bg-pink-500/25 border-pink-400 text-pink-200 shadow-[0_0_12px_rgba(244,114,182,0.35)]'
-                    : match.phase === 'aiming' && isMyTurn
-                      ? 'bg-slate-900/85 border-white/15 text-slate-300 active:bg-slate-700 cursor-pointer'
-                      : 'bg-slate-900/50 border-white/5 text-slate-600 cursor-not-allowed'
-                }`}
-              >
-                {hud.shotMode === 'curve_left'
-                  ? '↺'
-                  : hud.shotMode === 'curve_right'
-                    ? '↻'
-                    : th.keyCurve}
-              </button>
-            </div>
-          </footer>
+                <div className="pointer-events-auto h-full">
+                  <MobilePowerSlider
+                    disabled={
+                      match.phase !== 'aiming' ||
+                      !isMyTurn ||
+                      hud.esdeathNeedsPocket ||
+                      hud.rudeusNeedsCueChoice ||
+                      isCelestePlacing
+                    }
+                    power={hud.aimPower}
+                    isBoosted={isLawrencePower}
+                    pullLabel={tmob.pullLabel}
+                    cancelLabel={tmob.cancelLabel}
+                    onChangePower={(p, charging) =>
+                      powerSliderApiRef.current?.setPower(p, charging)
+                    }
+                    onRelease={() => powerSliderApiRef.current?.release()}
+                    onCancel={() => powerSliderApiRef.current?.cancel()}
+                  />
+                </div>
+              </div>
+            </>
+          )}
 
           {/* Portrait Orientation Guidance Overlay (dismissible) */}
           {isPortrait && !dismissedPortrait && (
-            <div className="fixed inset-0 z-40 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-6">
+            <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-6">
               <div className="w-full max-w-xs bg-slate-900 border border-emerald-400/40 rounded-3xl p-6 text-center flex flex-col items-center gap-4 shadow-2xl">
                 <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-emerald-300">
                   <Smartphone className="w-7 h-7 rotate-90" />
@@ -2016,6 +2175,7 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         locale={locale}
+        isMobileUi={isMobileUi}
         cueSensitivity={cueSensitivity}
         muted={muted}
         onChangeSensitivity={handleChangeSensitivity}
