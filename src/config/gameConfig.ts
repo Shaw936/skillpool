@@ -100,13 +100,6 @@ export const GAME_CONFIG = {
       targetGuideMaxLength: 0,
       cueDeflectionMaxLength: 28,
     } satisfies TrajectoryPreviewOptions,
-    /** Mobile touch aiming: add a short Jebson-style target-ball direction cue */
-    mobileNormalPreview: {
-      maxCueBounces: 0,
-      maxTargetBounces: 0,
-      targetGuideMaxLength: 120,
-      cueDeflectionMaxLength: 28,
-    } satisfies TrajectoryPreviewOptions,
     /** Jebson skill preview: multi-cushion full trajectory */
     jebsonPreview: {
       maxCueBounces: 2,
