@@ -32,6 +32,7 @@ export function MobilePowerSlider({
   const trackRef = useRef<HTMLDivElement | null>(null);
   const activePointerRef = useRef<number | null>(null);
   const startYRef = useRef<number>(0);
+  const lastPowerRef = useRef<number>(0);
   const [dragging, setDragging] = useState(false);
 
   const computePowerFromClientY = (clientY: number): number => {
@@ -54,6 +55,7 @@ export function MobilePowerSlider({
     e.preventDefault();
     activePointerRef.current = e.pointerId;
     startYRef.current = e.clientY;
+    lastPowerRef.current = 0;
     setDragging(true);
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -67,6 +69,7 @@ export function MobilePowerSlider({
     if (activePointerRef.current !== e.pointerId) return;
     e.preventDefault();
     const nextPower = computePowerFromClientY(e.clientY);
+    lastPowerRef.current = nextPower;
     onChangePower(nextPower, true);
   };
 
@@ -75,7 +78,9 @@ export function MobilePowerSlider({
     e.preventDefault();
     activePointerRef.current = null;
     setDragging(false);
-    if (power < GAME_CONFIG.physics.minReleasePower) {
+    const releasePower = lastPowerRef.current;
+    lastPowerRef.current = 0;
+    if (releasePower < GAME_CONFIG.physics.minReleasePower) {
       onCancel();
     } else {
       onRelease();
@@ -85,6 +90,7 @@ export function MobilePowerSlider({
   const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     if (activePointerRef.current !== e.pointerId) return;
     activePointerRef.current = null;
+    lastPowerRef.current = 0;
     setDragging(false);
     onCancel();
   };
@@ -104,7 +110,7 @@ export function MobilePowerSlider({
               ? 'bg-orange-500/25 border-orange-400 text-orange-200'
               : dragging
                 ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
-                : 'bg-slate-900/80 border-white/10 text-slate-400'
+                : 'bg-slate-950/65 border-white/10 text-slate-300'
         }`}
       >
         {isCancelZone ? cancelLabel : `${pct}%${isBoosted ? '×2' : ''}`}
@@ -122,18 +128,18 @@ export function MobilePowerSlider({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
-        className={`relative w-14 flex-1 min-h-[160px] max-h-[320px] rounded-2xl border-2 overflow-hidden touch-none flex flex-col items-center transition-all ${
+        className={`relative w-14 flex-1 min-h-[140px] max-h-[320px] rounded-2xl border-2 overflow-hidden touch-none flex flex-col items-center transition-all ${
           disabled
-            ? 'bg-slate-950/50 border-white/10 opacity-45 cursor-not-allowed'
+            ? 'bg-slate-950/45 border-white/10 opacity-45 cursor-not-allowed'
             : isFull
-              ? 'bg-slate-950/90 border-orange-400 shadow-[0_0_24px_rgba(249,115,22,0.6)]'
+              ? 'bg-slate-950/80 border-orange-400 shadow-[0_0_24px_rgba(249,115,22,0.6)]'
               : dragging
-                ? 'bg-slate-950/90 border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.4)]'
-                : 'bg-slate-900/85 border-white/20 active:border-emerald-400'
+                ? 'bg-slate-950/80 border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.4)]'
+                : 'bg-slate-900/70 border-white/20 active:border-emerald-400'
         }`}
       >
         {/* Top Cancel Zone Indicator */}
-        <div className="w-full py-1 text-center text-[9px] font-bold uppercase tracking-wider text-slate-400 border-b border-white/10 bg-slate-900/70 z-10">
+        <div className="w-full py-1 text-center text-[9px] font-bold uppercase tracking-wider text-slate-300 border-b border-white/10 bg-slate-900/55 z-10">
           {dragging ? cancelLabel : pullLabel}
         </div>
 

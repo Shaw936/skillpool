@@ -12,6 +12,7 @@ import {
   Play,
   Settings,
   Shield,
+  Smartphone,
   Snowflake,
   Sparkles,
   Wifi,
@@ -28,6 +29,7 @@ import {
 
 interface CharacterSelectScreenProps {
   locale: Locale;
+  isMobileUi: boolean;
   mode: GameMode;
   ruleMode: RuleMode;
   initialRoomCode: string | null;
@@ -45,6 +47,7 @@ interface CharacterSelectScreenProps {
 
 export function CharacterSelectScreen({
   locale,
+  isMobileUi,
   mode,
   ruleMode,
   initialRoomCode,
@@ -72,16 +75,19 @@ export function CharacterSelectScreen({
     summary: string;
     bullets: string[];
     stats: Array<{ label: string; value: number }>;
-  }> = [
-    { id: 'lawrence', name: formatCharacterName('lawrence', locale), ...t.lawrence },
-    { id: 'jebson', name: formatCharacterName('jebson', locale), ...t.jebson },
-    { id: 'yun', name: formatCharacterName('yun', locale), ...t.yun },
-    { id: 'rudeus', name: formatCharacterName('rudeus', locale), ...t.rudeus },
-    { id: 'esdeath', name: formatCharacterName('esdeath', locale), ...t.esdeath },
-    { id: 'reze', name: formatCharacterName('reze', locale), ...t.reze },
-    { id: 'mikasa', name: formatCharacterName('mikasa', locale), ...t.mikasa },
-    { id: 'celeste', name: formatCharacterName('celeste', locale), ...t.celeste },
-  ];
+  }> = (
+    ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste'] as CharacterId[]
+  ).map((id) => {
+    const copy = t[id];
+    const touchCopy = isMobileUi ? t.touchCharacterText?.[id] : undefined;
+    return {
+      id,
+      name: formatCharacterName(id, locale),
+      ...copy,
+      summary: touchCopy?.summary ?? copy.summary,
+      bullets: copy.bullets.map((line, index) => touchCopy?.bulletOverrides?.[index] ?? line),
+    };
+  });
 
   const getCharTheme = (id: CharacterId) => {
     switch (id) {
@@ -345,6 +351,7 @@ export function CharacterSelectScreen({
         {mode === 'online' ? (
           <OnlineLobbyPanel
             locale={locale}
+            isMobileUi={isMobileUi}
             ruleMode={ruleMode}
             initialRoomCode={initialRoomCode}
             defaultNickname={DEFAULT_PLAYER_NAMES[locale][1]}
@@ -509,18 +516,37 @@ export function CharacterSelectScreen({
             {/* Bottom Start Bar & Quick Controls Legend */}
             <div className="bg-slate-900/75 border border-white/10 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 shadow-lg">
               <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <Zap className="w-3.5 h-3.5 text-emerald-400" />
-                  {t.controlsPower}
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                  {t.controlsSkill}
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Shield className="w-3.5 h-3.5 text-sky-400" />
-                  {t.controlsFine}
-                </span>
+                {isMobileUi ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      {t.touchControlsAim}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      {t.touchControlsSkill}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Smartphone className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      {t.touchControlsMenu}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5 text-emerald-400" />
+                      {t.controlsPower}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                      {t.controlsSkill}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Shield className="w-3.5 h-3.5 text-sky-400" />
+                      {t.controlsFine}
+                    </span>
+                  </>
+                )}
               </div>
 
               <button

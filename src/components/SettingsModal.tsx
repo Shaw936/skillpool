@@ -4,6 +4,7 @@ import { TRANSLATIONS, type Locale } from '../i18n/translations';
 interface SettingsModalProps {
   open: boolean;
   locale: Locale;
+  isMobileUi: boolean;
   cueSensitivity: number;
   muted: boolean;
   onChangeSensitivity: (val: number) => void;
@@ -15,6 +16,7 @@ interface SettingsModalProps {
 export function SettingsModal({
   open,
   locale,
+  isMobileUi,
   cueSensitivity,
   muted,
   onChangeSensitivity,
@@ -107,7 +109,7 @@ export function SettingsModal({
           </div>
 
           <p className="text-xs text-slate-400 leading-relaxed">
-            {ts.sensitivityDesc}
+            {isMobileUi ? TRANSLATIONS[locale].mobile.settingsSensitivityDesc : ts.sensitivityDesc}
           </p>
         </div>
 

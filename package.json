@@ -7,10 +7,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "check": "node scripts/run-check.mjs check-rules.ts && node scripts/run-check.mjs check-celeste.ts && node scripts/run-check.mjs check-online.ts",
+    "check": "node scripts/run-check.mjs check-rules.ts && node scripts/run-check.mjs check-celeste.ts && node scripts/run-check.mjs check-online.ts && node scripts/run-check.mjs check-mobile-tap.ts",
     "check:rules": "node scripts/run-check.mjs check-rules.ts",
     "check:celeste": "node scripts/run-check.mjs check-celeste.ts",
-    "check:online": "node scripts/run-check.mjs check-online.ts"
+    "check:online": "node scripts/run-check.mjs check-online.ts",
+    "check:mobile-tap": "node scripts/run-check.mjs check-mobile-tap.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",

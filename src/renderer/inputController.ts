@@ -21,7 +21,12 @@ export interface InputCallbacks {
   onConveyorRotate?: (deltaRad: number) => void;
   onAimChange: (aim: AimState) => void;
   onShoot: (angleRad: number, normalizedPower: number) => void;
+  /** A short single-finger touch tap that did not start aiming, charging, or a skill action. */
+  onSurfaceTap?: () => void;
 }
+
+const TOUCH_TAP_MAX_DISTANCE = 10;
+const TOUCH_TAP_MAX_DURATION_MS = 450;
 
 /**
  * Decoupled Canvas pointer & keyboard input controller for aiming,
@@ -51,6 +56,12 @@ export class BilliardsInputController {
   private sensitivity = 1.0;
   private isTouchBeltDragging = false;
   private lastPointerTable: Vec2 | null = null;
+  private tapCandidate: {
+    pointerId: number;
+    clientX: number;
+    clientY: number;
+    startedAt: number;
+  } | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -146,7 +157,8 @@ export class BilliardsInputController {
       !this.isSpaceCharging &&
       !this.isTouchAiming &&
       !this.isTouchBihDragging &&
-      !this.isTouchBeltDragging
+      !this.isTouchBeltDragging &&
+      this.tapCandidate === null
     ) {
       return;
     }
@@ -160,10 +172,12 @@ export class BilliardsInputController {
     this.isTouchBeltDragging = false;
     this.lastTouchClient = null;
     this.isSpaceCharging = false;
+    this.tapCandidate = null;
     this.callbacks.onAimChange(this.getAimState());
   }
 
   public destroy(): void {
+    window.removeEventListener('pointerdown', this.handleWindowPointerDown, true);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
@@ -175,6 +189,7 @@ export class BilliardsInputController {
   }
 
   private attach(): void {
+    window.addEventListener('pointerdown', this.handleWindowPointerDown, true);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
@@ -214,6 +229,13 @@ export class BilliardsInputController {
     }
   };
 
+  private handleWindowPointerDown = (e: PointerEvent): void => {
+    // A second finger anywhere (e.g. on the power slider or a button) cancels a pending tap.
+    if (this.tapCandidate && e.pointerId !== this.tapCandidate.pointerId) {
+      this.tapCandidate = null;
+    }
+  };
+
   private handleWheel = (e: WheelEvent): void => {
     if (!this.callbacks.isPlacingConveyor?.()) return;
     e.preventDefault();
@@ -223,6 +245,16 @@ export class BilliardsInputController {
       (e.shiftKey ? 0.34 : 1);
     this.callbacks.onConveyorRotate?.(Math.sign(e.deltaY) * step);
   };
+
+  private beginTapCandidate(e: PointerEvent): void {
+    this.activePointerId = e.pointerId;
+    this.tapCandidate = {
+      pointerId: e.pointerId,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      startedAt: performance.now(),
+    };
+  }
 
   private handlePointerDown = (e: PointerEvent): void => {
     if (e.button === 2) {
@@ -241,8 +273,10 @@ export class BilliardsInputController {
 
     // Ignore secondary fingers while an active pointer gesture is already in progress
     if (this.activePointerId !== null && e.pointerId !== this.activePointerId) {
+      this.tapCandidate = null;
       return;
     }
+    this.tapCandidate = null;
 
     const pt = this.clientToTable(e.clientX, e.clientY);
     this.lastPointerTable = pt;
@@ -285,15 +319,21 @@ export class BilliardsInputController {
       return;
     }
 
-    if (!this.callbacks.canShoot()) return;
+    if (!this.callbacks.canShoot()) {
+      if (isTouchGesture) this.beginTapCandidate(e);
+      return;
+    }
 
     const cuePos = this.callbacks.getCueBallPosition();
-    if (!cuePos) return;
+    if (!cuePos) {
+      if (isTouchGesture) this.beginTapCandidate(e);
+      return;
+    }
 
     // Mobile / Touch-Separated Mode: dragging anywhere on the table rotates aim smoothly;
     // releasing locks the aim angle without firing (power is controlled by the side Power Slider).
     if (isTouchGesture) {
-      this.activePointerId = e.pointerId;
+      this.beginTapCandidate(e);
       this.isTouchAiming = true;
       this.lastTouchClient = { x: e.clientX, y: e.clientY };
       const dx = pt.x - cuePos.x;
@@ -331,6 +371,16 @@ export class BilliardsInputController {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
+    if (this.tapCandidate && this.tapCandidate.pointerId === e.pointerId) {
+      const moved = Math.hypot(
+        e.clientX - this.tapCandidate.clientX,
+        e.clientY - this.tapCandidate.clientY
+      );
+      if (moved > TOUCH_TAP_MAX_DISTANCE) {
+        this.tapCandidate = null;
+      }
+    }
+
     // Strictly ignore unrelated pointers during an active touch/drag gesture
     if (this.activePointerId !== null && e.pointerId !== this.activePointerId) {
       return;
@@ -450,10 +500,17 @@ export class BilliardsInputController {
       this.activePointerId = null;
       this.lastPointerAngle = null;
       this.lastTouchClient = null;
+      this.finishSurfaceTap(e);
       return;
     }
 
-    if (!this.aim.isCharging) return;
+    if (!this.aim.isCharging) {
+      const wasTap = this.tapCandidate?.pointerId === e.pointerId;
+      this.activePointerId = null;
+      if (wasTap) this.finishSurfaceTap(e);
+      else this.tapCandidate = null;
+      return;
+    }
 
     const power = this.aim.power;
     const angle = this.lockedAngle;
@@ -467,6 +524,20 @@ export class BilliardsInputController {
   private handlePointerCancel = (): void => {
     this.resetCharge();
   };
+
+  private finishSurfaceTap(e: PointerEvent): void {
+    const candidate = this.tapCandidate;
+    this.tapCandidate = null;
+    if (!candidate || candidate.pointerId !== e.pointerId) return;
+    if (performance.now() - candidate.startedAt > TOUCH_TAP_MAX_DURATION_MS) return;
+    if (
+      Math.hypot(e.clientX - candidate.clientX, e.clientY - candidate.clientY) >
+      TOUCH_TAP_MAX_DISTANCE
+    ) {
+      return;
+    }
+    this.callbacks.onSurfaceTap?.();
+  }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     if (e.key === 'Shift') {
