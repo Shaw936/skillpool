@@ -4,9 +4,11 @@ import {
   ICE_DEFLECT_MIN_DEG,
   TABLE_GEOMETRY,
 } from '../config/gameConfig';
+import { isPointOnConveyor } from '../skills/celeste';
 import type {
   Ball,
   BallCollisionEvent,
+  ConveyorBeltState,
   CushionCollisionEvent,
   CushionSegment,
   FrostDomainState,
@@ -506,6 +508,15 @@ export interface FrostPhysicsContext {
   ballIceStates: Map<number, BallIceTrackState>;
 }
 
+export interface ConveyorPhysicsContext {
+  /** Active Celeste guide belts; every grounded ball inside is attracted toward its centerline */
+  belts: ConveyorBeltState[];
+  /** Per-ball entry impulse already granted this shot (px/s); cleared at the start of each shot */
+  entryImpulseGranted: Map<number, number>;
+  /** Positive ball IDs struck by the real cue ball this shot; they get the stronger cueHit drive */
+  cueHitBallIds: Set<number>;
+}
+
 /**
  * Returns all deduplicated sealed pocket IDs stored in a FrostDomainState
  * (supports both legacy single `sealedPocketId` and multi-cast `sealedPocketIds`).
@@ -887,7 +898,8 @@ export function stepPhysics(
   ghostConductionState?: GhostConductionState,
   frostCtx?: FrostPhysicsContext,
   rezeCtx?: RezePhysicsContext,
-  pocketScale = 1
+  pocketScale = 1,
+  conveyorCtx?: ConveyorPhysicsContext
 ): PhysicsStepEvents {
   const {
     ballRadius,
@@ -929,7 +941,16 @@ export function stepPhysics(
     if ((b.z ?? 0) > 0 || (b.vz ?? 0) !== 0) anyAirborne = true;
   }
 
-  if (maxSpeed === 0 && !anyAirborne) {
+  const activeConveyors = conveyorCtx?.belts ?? [];
+  const isDrivenByConveyor = (b: Ball): boolean =>
+    activeConveyors.length > 0 &&
+    !b.pocketed &&
+    (b.z ?? 0) <= 0 &&
+    activeConveyors.some((belt) => isPointOnConveyor(b.x, b.y, belt));
+  // A stationary ball resting on a belt must wake up even though every velocity is zero.
+  const hasDrivenBall = activeConveyors.length > 0 && balls.some(isDrivenByConveyor);
+
+  if (maxSpeed === 0 && !anyAirborne && !hasDrivenBall) {
     return {
       ballCollisions: stepBallCollisions,
       cushionCollisions: stepCushionCollisions,
@@ -963,6 +984,8 @@ export function stepPhysics(
   const iceLinearDecel = rollingFriction * iceFrictionMultiplier * subDt;
   const iceHalfWidthSq = (ballRadius * icePathWidthRatio * 0.5) ** 2;
   const iceSampleDistSq = icePathSampleDist * icePathSampleDist;
+  const { drive: celesteDrive, beltWidth } = GAME_CONFIG.skills.celeste;
+  const celesteHalfWidth = beltWidth / 2;
   const activeFrostDomain = frostCtx?.domain.active ? frostCtx.domain : null;
   // Esdeath's sealed-pocket ice walls ONLY rise during the opponent's turn (never block her own shots/streaks)
   const isFrostBarrierRaised = frostCtx ? frostCtx.applyIcePhysics !== false : false;
@@ -1002,6 +1025,58 @@ export function stepPhysics(
         }
         b.z = z;
         b.vz = vz;
+      }
+
+      // Celeste guide belt: every grounded ball on it gets a centering pull toward its axis.
+      // Only the real cue ball and object balls struck by it this shot also get along-arrow
+      // drive (and its one-time entry kick); untouched balls coast on ordinary friction.
+      // Sideways speed is steered (centerAccel-limited) toward a target that points at the
+      // centerline and grows with distance from it, so off-center balls settle onto the axis.
+      if (conveyorCtx && activeConveyors.length > 0) {
+        const drivenNow = isDrivenByConveyor(b);
+        if (drivenNow) {
+          const params =
+            b.id === 0
+              ? celesteDrive.cue
+              : conveyorCtx.cueHitBallIds.has(b.id)
+                ? celesteDrive.cueHit
+                : celesteDrive.other;
+          // Entry impulse is granted once per shot. If an untouched ball is upgraded by a
+          // cue hit while already riding a belt, it receives the missing kick on the next step.
+          const boosted = conveyorCtx.entryImpulseGranted.get(b.id) ?? 0;
+          const boostDelta = params.entryBoost > boosted ? params.entryBoost - boosted : 0;
+          if (boostDelta > 0) {
+            conveyorCtx.entryImpulseGranted.set(b.id, params.entryBoost);
+          }
+          const maxAlongDelta = params.alongAccel * subDt;
+          const maxCenterDelta = params.centerAccel * subDt;
+          for (const belt of activeConveyors) {
+            if (!isPointOnConveyor(b.x, b.y, belt)) continue;
+            if (boostDelta > 0) {
+              b.vx += belt.dirX * boostDelta;
+              b.vy += belt.dirY * boostDelta;
+            }
+            const alongSpeed = b.vx * belt.dirX + b.vy * belt.dirY;
+            if (params.alongAccel > 0 && alongSpeed < params.maxSpeed) {
+              const dv = Math.min(maxAlongDelta, params.maxSpeed - alongSpeed);
+              b.vx += belt.dirX * dv;
+              b.vy += belt.dirY * dv;
+            }
+            // Lateral axis uses the right-hand normal n = (-dirY, dirX):
+            // acrossOffset > 0 means the ball sits on the n side of the centerline.
+            const acrossOffset = -(b.x - belt.x) * belt.dirY + (b.y - belt.y) * belt.dirX;
+            const acrossSpeed = -b.vx * belt.dirY + b.vy * belt.dirX;
+            const centerFactor = Math.max(-1, Math.min(1, acrossOffset / celesteHalfWidth));
+            const targetAcrossSpeed = -centerFactor * params.centerSpeed;
+            const acrossDelta = targetAcrossSpeed - acrossSpeed;
+            if (acrossDelta !== 0) {
+              const dv = Math.sign(acrossDelta) * Math.min(Math.abs(acrossDelta), maxCenterDelta);
+              // Change the n-component of velocity by dv (no effect on along-arrow speed).
+              b.vx -= belt.dirY * dv;
+              b.vy += belt.dirX * dv;
+            }
+          }
+        }
       }
 
       if (b.vx === 0 && b.vy === 0) continue;
@@ -1134,6 +1209,12 @@ export function stepPhysics(
 
           const col = resolveBallBall(a, b, ballRadius, subDt);
           if (col) {
+            // Celeste: remember which object balls the REAL cue ball struck this shot.
+            // Mutates shared shot state so later belt contact uses the stronger cueHit tier.
+            if (conveyorCtx && activeConveyors.length > 0) {
+              if (col.ballAId === 0 && col.ballBId > 0) conveyorCtx.cueHitBallIds.add(col.ballBId);
+              else if (col.ballBId === 0 && col.ballAId > 0) conveyorCtx.cueHitBallIds.add(col.ballAId);
+            }
             // Curve spin dissipates upon solid ball contact
             a.curveAccel = 0;
             b.curveAccel = 0;
@@ -1544,12 +1625,15 @@ export function stepPhysics(
 
       const activeDrag = ballOnIce ? iceDragFactor : dragFactor;
       const activeDecel = ballOnIce ? iceLinearDecel : linearDecel;
+      const drivenByConveyor = isDrivenByConveyor(b);
 
       b.vx *= activeDrag;
       b.vy *= activeDrag;
 
       const speed = Math.hypot(b.vx, b.vy);
-      if (speed <= stopSpeedThreshold || speed <= activeDecel) {
+      // A driven ball starts each substep from rest, so its tiny first-step speed must
+      // survive the normal stop threshold; it still gets ordinary felt drag each step.
+      if ((!drivenByConveyor && speed <= stopSpeedThreshold) || speed <= activeDecel) {
         b.vx = 0;
         b.vy = 0;
         b.curveAccel = 0;

@@ -1,5 +1,6 @@
 import type {
   CharacterId,
+  ConveyorBeltState,
   FrostDomainState,
   MatchState,
   PlayerId,
@@ -9,6 +10,7 @@ import type {
   ShotMode,
   Vec2,
 } from '../types/game';
+import type { ConveyorPreviewState } from '../skills/celeste';
 
 export type GameMode = 'local' | 'online';
 
@@ -108,6 +110,9 @@ export interface RealtimeBroadcastMap {
     curveDirection?: CurveDirection;
     /** Esdeath's currently selected pocket to seal while aiming */
     sealedPocketId?: number | null;
+    /** Celeste: committed guide belts and live two-stage placement preview */
+    conveyorBelts?: ConveyorBeltState[];
+    conveyorPreview?: ConveyorPreviewState | null;
   };
   ball_in_hand_update: {
     playerId: PlayerId;
@@ -140,6 +145,8 @@ export interface RealtimeBroadcastMap {
       anchorPoint: Vec2;
       stopPoint: Vec2;
     } | null;
+    /** Celeste: authoritative belts for this stroke (also covers a lost/missing preview update) */
+    conveyorBelts?: ConveyorBeltState[];
   };
   turn_settled: {
     balls: SerializedBallState[];
@@ -151,6 +158,8 @@ export interface RealtimeBroadcastMap {
     rezeBombs?: RezeBombState[];
     /** Synced surviving Rudeus clone cue-ball positions waiting for Rudeus's next turn */
     rudeusSavedClones?: Record<PlayerId, Vec2[]>;
+    /** Synced Celeste guide belts after the authoritative turn settlement */
+    conveyorBelts?: ConveyorBeltState[];
   };
   rematch_ready: {
     playerId: PlayerId;
@@ -198,5 +207,8 @@ export interface RealtimeBroadcastMap {
     frostDomain?: FrostDomainState | null;
     rezeBombs?: RezeBombState[];
     rudeusSavedClones?: Record<PlayerId, Vec2[]>;
+    conveyorBelts?: ConveyorBeltState[];
+    /** Host's in-progress Celeste placement preview, if a spectator joins mid-aim */
+    conveyorPreview?: ConveyorPreviewState | null;
   };
 }

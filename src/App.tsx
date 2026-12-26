@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Bomb,
   CheckCircle2,
+  ChevronsRight,
   Crosshair,
   Eye,
   Flag,
@@ -182,6 +183,8 @@ interface PlayerHudCardProps {
   snookerScore?: number;
   /** Optional active Snooker break score */
   snookerBreak?: number;
+  /** True while this player is choosing a Celeste conveyor position/direction */
+  celestePlacing: boolean;
   align: 'left' | 'right';
   onToggleSkill: () => void;
 }
@@ -204,6 +207,7 @@ function PlayerHudCard({
   streakCount,
   snookerScore,
   snookerBreak,
+  celestePlacing,
   align,
   onToggleSkill,
 }: PlayerHudCardProps) {
@@ -217,6 +221,8 @@ function PlayerHudCard({
   const isEsdeath = skill.characterId === 'esdeath';
   const isReze = skill.characterId === 'reze';
   const isMikasa = skill.characterId === 'mikasa';
+  const isCeleste = skill.characterId === 'celeste';
+  const isCelesteCommitted = isCeleste && skill.isArmed && !celestePlacing;
   const isReady = canActivateSkill(skill, tableState);
   const isOnFire = streakCount >= 2;
 
@@ -234,7 +240,9 @@ function PlayerHudCard({
               ? 'bg-rose-950/45 border-rose-400/80 shadow-[0_0_28px_rgba(244,63,94,0.3)]'
               : isMikasa
                 ? 'bg-emerald-950/45 border-emerald-400/80 shadow-[0_0_28px_rgba(34,197,94,0.3)]'
-                : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
+                : isCeleste
+                  ? 'bg-fuchsia-950/45 border-fuchsia-400/80 shadow-[0_0_28px_rgba(232,121,249,0.3)]'
+                  : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
 
   return (
     <div
@@ -266,7 +274,9 @@ function PlayerHudCard({
                           ? 'bg-rose-500 text-white border-rose-200'
                           : isMikasa
                             ? 'bg-emerald-500 text-slate-950 border-emerald-200'
-                            : 'bg-sky-400 text-slate-950 border-sky-200'
+                            : isCeleste
+                              ? 'bg-fuchsia-400 text-slate-950 border-fuchsia-100'
+                              : 'bg-sky-400 text-slate-950 border-sky-200'
                 : 'bg-slate-800 text-slate-300 border-white/15'
             }`}
           >
@@ -294,7 +304,9 @@ function PlayerHudCard({
                             ? 'bg-rose-500/20 text-rose-200 border-rose-400/45'
                             : isMikasa
                               ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45'
-                              : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
+                              : isCeleste
+                                ? 'bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/45'
+                                : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
                 }`}
               >
                 {isLawrence ? (
@@ -309,6 +321,8 @@ function PlayerHudCard({
                   <Bomb className="w-2.5 h-2.5" />
                 ) : isMikasa ? (
                   <Anchor className="w-2.5 h-2.5" />
+                ) : isCeleste ? (
+                  <ChevronsRight className="w-2.5 h-2.5" />
                 ) : (
                   <Eye className="w-2.5 h-2.5" />
                 )}
@@ -612,6 +626,51 @@ function PlayerHudCard({
                   : th.cdShort(skill.cooldownRemaining)}
             </button>
           </>
+        ) : isCeleste ? (
+          <>
+            <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
+              <div className="font-semibold text-fuchsia-200">
+                {th.celesteSkillHeader}
+              </div>
+              <div className="text-slate-400">
+                {skill.cooldownRemaining === 0 ? (
+                  <span className="text-emerald-300">
+                    {th.celesteReady(GAME_CONFIG.skills.celeste.cooldownShots)}
+                  </span>
+                ) : (
+                  <span className="text-amber-300">
+                    {th.cooldownLeft(skill.cooldownRemaining)}
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={
+                !canToggleSkill ||
+                (!isReady && !skill.isArmed) ||
+                isCelesteCommitted
+              }
+              onClick={onToggleSkill}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition shrink-0 ${
+                skill.isArmed
+                  ? isCelesteCommitted
+                    ? 'bg-fuchsia-500/55 border-fuchsia-300/70 text-white shadow-[0_0_18px_rgba(232,121,249,0.5)] cursor-default'
+                    : 'bg-fuchsia-400 border-fuchsia-100 text-slate-950 shadow-[0_0_20px_rgba(232,121,249,0.6)] cursor-pointer'
+                  : canToggleSkill && isReady
+                    ? 'bg-fuchsia-500/20 border-fuchsia-400/65 text-fuchsia-200 hover:bg-fuchsia-500/35 cursor-pointer'
+                    : 'bg-slate-800/60 border-white/5 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              {skill.isArmed
+                ? isCelesteCommitted
+                  ? th.celesteCommittedBtn
+                  : th.celesteCancelBtn
+                : isReady
+                  ? th.celesteActivateBtn
+                  : th.cdShort(skill.cooldownRemaining)}
+            </button>
+          </>
         ) : (
           <>
             <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
@@ -745,7 +804,15 @@ export default function App() {
       setCharacters(payload.characters);
       setPlayerNames(payload.names);
       setOnlineSession((prev) =>
-        prev ? { ...prev, ruleMode: nextRule, initialBalls: nextBalls } : prev
+        prev
+          ? {
+              ...prev,
+              ruleMode: nextRule,
+              initialBalls: nextBalls,
+              initialConveyorBelts: [],
+              initialConveyorPreview: null,
+            }
+          : prev
       );
       setRematchReady({ 1: false, 2: false });
       setSurrenderConfirmOpen(false);
@@ -801,7 +868,14 @@ export default function App() {
     });
 
     setOnlineSession((prev) =>
-      prev ? { ...prev, initialBalls: nextBalls } : prev
+      prev
+        ? {
+            ...prev,
+            initialBalls: nextBalls,
+            initialConveyorBelts: [],
+            initialConveyorPreview: null,
+          }
+        : prev
     );
     setRematchReady({ 1: false, 2: false });
     setMatchVersion((v) => v + 1);
@@ -847,6 +921,7 @@ export default function App() {
     esdeathNeedsPocket: false,
     esdeathSelectedPocketId: null,
     rudeusNeedsCueChoice: false,
+    celestePlacementStage: null,
   }));
 
   const [activeToast, setActiveToast] = useState<
@@ -895,6 +970,8 @@ export default function App() {
       initialSkills: config.initialSkills,
       initialFrostDomain: config.initialFrostDomain,
       initialRezeBombs: config.initialRezeBombs,
+      initialConveyorBelts: config.initialConveyorBelts,
+      initialConveyorPreview: config.initialConveyorPreview,
     });
     setRematchReady({ 1: false, 2: false });
     setMatchVersion((v) => v + 1);
@@ -1047,6 +1124,8 @@ export default function App() {
     : '';
   const isMyTurn = !onlineSession || match.currentPlayer === onlineSession.myPlayerId;
   const activeSkill = skills[match.currentPlayer];
+  const celesteStage = hud.celestePlacementStage;
+  const isCelestePlacing = celesteStage !== null;
   const isLawrencePower =
     match.phase === 'aiming' &&
     activeSkill.characterId === 'lawrence' &&
@@ -1074,7 +1153,8 @@ export default function App() {
     match.phase === 'aiming' &&
     isMyTurn &&
     (activeSkill.isArmed
-      ? activeSkill.characterId !== 'jebson'
+      ? activeSkill.characterId !== 'jebson' &&
+        (activeSkill.characterId !== 'celeste' || isCelestePlacing)
       : activeSkillReady);
 
   const renderToastBadge = () =>
@@ -1090,6 +1170,17 @@ export default function App() {
         <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-black text-xs sm:text-sm tracking-wide border bg-[#0c4a6e]/95 text-[#e0f2fe] border-[#38bdf8] shadow-[0_0_24px_rgba(56,189,248,0.65)]">
           <Snowflake className="w-4 h-4 text-[#7dd3fc] animate-spin" style={{ animationDuration: '4s' }} />
           <span>{th.esdeathPickPocketPrompt}</span>
+        </div>
+      </div>
+    ) : isCelestePlacing && isMyTurn ? (
+      <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30 w-max max-w-[94%]">
+        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl font-bold text-[10px] sm:text-xs tracking-wide border bg-fuchsia-950/95 text-fuchsia-100 border-fuchsia-400 shadow-[0_0_24px_rgba(232,121,249,0.55)]">
+          <ChevronsRight className="w-4 h-4 text-fuchsia-200 animate-pulse shrink-0" />
+          <span>
+            {celesteStage === 'position'
+              ? th.celestePickPositionPrompt
+              : th.celestePickDirectionPrompt}
+          </span>
         </div>
       </div>
     ) : activeToast ? (
@@ -1322,7 +1413,8 @@ export default function App() {
                 match.phase !== 'aiming' ||
                 !isMyTurn ||
                 hud.esdeathNeedsPocket ||
-                hud.rudeusNeedsCueChoice
+                hud.rudeusNeedsCueChoice ||
+                isCelestePlacing
               }
               power={hud.aimPower}
               isBoosted={isLawrencePower}
@@ -1357,7 +1449,11 @@ export default function App() {
                             ? 'bg-rose-500 border-rose-200 text-white shadow-[0_0_18px_rgba(244,63,94,0.65)]'
                             : activeSkill.characterId === 'mikasa'
                               ? 'bg-emerald-400 border-emerald-100 text-slate-950 shadow-[0_0_18px_rgba(34,197,94,0.6)]'
-                              : 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
+                              : activeSkill.characterId === 'celeste'
+                                ? isCelestePlacing
+                                  ? 'bg-fuchsia-400 border-fuchsia-100 text-slate-950 shadow-[0_0_18px_rgba(232,121,249,0.6)]'
+                                  : 'bg-fuchsia-500/55 border-fuchsia-300/70 text-white shadow-[0_0_18px_rgba(232,121,249,0.45)]'
+                                : 'bg-sky-500 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
                   : canUseActiveSkill
                     ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 active:bg-emerald-500/35 cursor-pointer'
                     : 'bg-slate-900/75 border-white/10 text-slate-500 cursor-not-allowed'
@@ -1375,11 +1471,17 @@ export default function App() {
                 <Bomb className="w-4 h-4 shrink-0" />
               ) : activeSkill.characterId === 'mikasa' ? (
                 <Anchor className="w-4 h-4 shrink-0" />
+              ) : activeSkill.characterId === 'celeste' ? (
+                <ChevronsRight className="w-4 h-4 shrink-0" />
               ) : (
                 <Eye className="w-4 h-4 shrink-0" />
               )}
               <span>
-                {activeSkill.isArmed
+                {activeSkill.characterId === 'celeste' && activeSkill.isArmed
+                  ? isCelestePlacing
+                    ? th.celesteCancelBtn
+                    : th.celesteCommittedBtn
+                  : activeSkill.isArmed
                   ? activeSkill.characterId === 'jebson'
                     ? th.insightActive
                     : formatCharacterName(activeSkill.characterId, locale)
@@ -1508,6 +1610,7 @@ export default function App() {
             streakCount={p1.streakCount}
             snookerScore={isSnooker ? (snookerState?.scores[1] ?? 0) : undefined}
             snookerBreak={isSnooker ? (snookerState?.currentBreak ?? 0) : undefined}
+            celestePlacing={isCelestePlacing && match.currentPlayer === 1}
             align="left"
             onToggleSkill={handleToggleSkill}
           />
@@ -1671,6 +1774,7 @@ export default function App() {
             streakCount={p2.streakCount}
             snookerScore={isSnooker ? (snookerState?.scores[2] ?? 0) : undefined}
             snookerBreak={isSnooker ? (snookerState?.currentBreak ?? 0) : undefined}
+            celestePlacing={isCelestePlacing && match.currentPlayer === 2}
             align="right"
             onToggleSkill={handleToggleSkill}
           />
@@ -1857,7 +1961,15 @@ export default function App() {
                 ? match.phase === 'ball_in_hand'
                   ? to.waitingOpponentBallInHand
                   : to.waitingOpponentShot
-                : match.phase === 'aiming' &&
+                : celesteStage !== null
+                  ? (
+                      <span className="text-fuchsia-200 font-semibold">
+                        {celesteStage === 'position'
+                          ? th.celestePickPositionPrompt
+                          : th.celestePickDirectionPrompt}
+                      </span>
+                    )
+                  : match.phase === 'aiming' &&
                     hud.shotMode === 'jump' &&
                     hud.isCharging &&
                     hud.aimPower < GAME_CONFIG.physics.jumpMinEffectivePower

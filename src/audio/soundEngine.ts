@@ -433,6 +433,12 @@ class BilliardsSoundEngine {
         osc.frequency.exponentialRampToValueAtTime(armed ? 1680 : 720, now + 0.11);
         gain.gain.setValueAtTime(0.22, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+      } else if (characterId === 'celeste') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(armed ? 210 : 330, now);
+        osc.frequency.exponentialRampToValueAtTime(armed ? 560 : 140, now + 0.17);
+        gain.gain.setValueAtTime(0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
       } else {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(armed ? 580 : 720, now);

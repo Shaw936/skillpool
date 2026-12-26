@@ -10,6 +10,7 @@ import {
   getFrostSealedPocketIds,
 } from '../engine/physics';
 import type { CurvePreview, JumpPreview } from '../engine/trajectory';
+import type { ConveyorPreviewState } from '../skills/celeste';
 import {
   SNOOKER_BAULK_X,
   SNOOKER_COLOR_ORDER,
@@ -21,6 +22,7 @@ import type {
   Ball,
   BallInHandPreview,
   BurstParticle,
+  ConveyorBeltState,
   FrostDomainState,
   GhostPassGroup,
   ImpactFlashRing,
@@ -62,6 +64,10 @@ export interface RenderOptions {
   ghostedTargetBallId?: number | null;
   /** Rudeus Triple Split armed while aiming (renders side clone previews) */
   isRudeusArmed?: boolean;
+  /** Active Celeste conveyor belts on the felt */
+  conveyorBelts?: ConveyorBeltState[];
+  /** Celeste placement-mode belt preview */
+  conveyorPreview?: ConveyorPreviewState | null;
   /** Surviving Rudeus clone cue balls preserved until Rudeus's next turn (per player) */
   rudeusSavedClones?: Record<PlayerId, Vec2[]>;
   /** True when Rudeus is actively choosing which of the 3 cue balls becomes the real cue ball */
@@ -137,6 +143,8 @@ export function renderBilliardsScene(
     ghostPassEight = false,
     ghostedTargetBallId = null,
     isRudeusArmed = false,
+    conveyorBelts = [],
+    conveyorPreview = null,
     rudeusSavedClones,
     isRudeusChoosingCue = false,
     rudeusChoosingPlayerId = null,
@@ -203,6 +211,23 @@ export function renderBilliardsScene(
       isEsdeathPickingPocket,
       esdeathPreviewPocketId
     );
+  }
+
+  // 4c. Celeste directional conveyor belts (rendered on the felt beneath balls)
+  if (conveyorBelts.length > 0 || conveyorPreview) {
+    const beltTime = performance.now() / 1000;
+    // Belts may overhang any table edge; clip them to the felt so only the on-table part shows.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, playWidth, playHeight);
+    ctx.clip();
+    for (const belt of conveyorBelts) {
+      drawConveyorBelt(ctx, belt, beltTime, 1);
+    }
+    if (conveyorPreview) {
+      drawConveyorPreview(ctx, conveyorPreview, beltTime);
+    }
+    ctx.restore();
   }
 
   // 5. Optional physics debug overlay (exact collision segments & capture radii)
@@ -282,6 +307,11 @@ export function renderBilliardsScene(
     drawBall(ctx, cueBall, isYunGhost, false);
   }
 
+  // 7a. Celeste: white forward centerline while aiming, kept above balls.
+  if (conveyorPreview?.stage === 'direction') {
+    drawConveyorAimGuide(ctx, conveyorPreview, performance.now() / 1000, playWidth, playHeight);
+  }
+
   // 7b. Rudeus saved phantom clone cue balls & interactive cue-ball selection rings
   if (rudeusSavedClones) {
     drawRudeusSavedClones(
@@ -355,6 +385,242 @@ export function renderBilliardsScene(
   }
 
   ctx.restore();
+  ctx.restore();
+}
+
+interface ConveyorPalette {
+  glow: string;
+  rim: string;
+  fillStart: string;
+  fillEnd: string;
+  chevron: string;
+  tip: string;
+}
+
+function getConveyorPalette(owner: PlayerId): ConveyorPalette {
+  return owner === 1
+    ? {
+        glow: 'rgba(34, 211, 238, 0.7)',
+        rim: '#67e8f9',
+        fillStart: '#083344',
+        fillEnd: '#0e7490',
+        chevron: 'rgba(207, 250, 254, 0.86)',
+        tip: '#a5f3fc',
+      }
+    : {
+        glow: 'rgba(232, 121, 249, 0.7)',
+        rim: '#f0abfc',
+        fillStart: '#4a044e',
+        fillEnd: '#a21caf',
+        chevron: 'rgba(250, 232, 255, 0.88)',
+        tip: '#f5d0fe',
+      };
+}
+
+function drawConveyorBelt(
+  ctx: CanvasRenderingContext2D,
+  belt: ConveyorBeltState,
+  timeSeconds: number,
+  alpha: number
+): void {
+  const { beltLength, beltWidth } = GAME_CONFIG.skills.celeste;
+  const halfLength = beltLength / 2;
+  const halfWidth = beltWidth / 2;
+  const palette = getConveyorPalette(belt.owner);
+  const radius = 16;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(belt.x, belt.y);
+  ctx.rotate(Math.atan2(belt.dirY, belt.dirX));
+
+  // Belt housing with a soft owner-colored glow
+  ctx.shadowColor = palette.glow;
+  ctx.shadowBlur = 16;
+  const housing = ctx.createLinearGradient(-halfLength, 0, halfLength, 0);
+  housing.addColorStop(0, palette.fillStart);
+  housing.addColorStop(0.5, '#0f172a');
+  housing.addColorStop(1, palette.fillEnd);
+  roundRectPath(ctx, -halfLength, -halfWidth, beltLength, beltWidth, radius);
+  ctx.fillStyle = housing;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = palette.rim;
+  ctx.stroke();
+
+  // Moving tread chevrons clipped to the belt surface
+  ctx.save();
+  roundRectPath(ctx, -halfLength + 2, -halfWidth + 2, beltLength - 4, beltWidth - 4, radius - 2);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.46)';
+  ctx.fillRect(-halfLength, -halfWidth, beltLength, 5);
+  ctx.fillRect(-halfLength, halfWidth - 5, beltLength, 5);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const spacing = 48;
+  const travel = (timeSeconds * 112) % spacing;
+  for (let x = -halfLength - spacing + travel; x < halfLength + spacing; x += spacing) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.fillRect(x - 18, -halfWidth + 6, 3, beltWidth - 12);
+    ctx.strokeStyle = palette.chevron;
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(x - 8, -halfWidth + 17);
+    ctx.lineTo(x + 5, 0);
+    ctx.lineTo(x - 8, halfWidth - 17);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Prominent arrowhead at the discharge end makes travel direction unambiguous
+  ctx.fillStyle = palette.tip;
+  ctx.shadowColor = palette.glow;
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.moveTo(halfLength - 25, -18);
+  ctx.lineTo(halfLength - 6, 0);
+  ctx.lineTo(halfLength - 25, 18);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawConveyorPreview(
+  ctx: CanvasRenderingContext2D,
+  preview: ConveyorPreviewState,
+  timeSeconds: number
+): void {
+  const { beltLength, beltWidth } = GAME_CONFIG.skills.celeste;
+  const halfLength = beltLength / 2;
+  const halfWidth = beltWidth / 2;
+  const palette = getConveyorPalette(1);
+  const radius = 16;
+
+  ctx.save();
+  ctx.translate(preview.x, preview.y);
+  ctx.rotate(preview.angleRad);
+
+  // Stage 1: outline + pivot reticle only. No filled footprint, so the dashed area
+  // never hides the felt, balls or aiming line while picking a position.
+  if (preview.stage === 'position') {
+    ctx.setLineDash([10, 7]);
+    ctx.lineDashOffset = -(timeSeconds * 24) % 17;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = palette.rim;
+    roundRectPath(ctx, -halfLength, -halfWidth, beltLength, beltWidth, radius);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = '#ecfeff';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-20, 0);
+    ctx.lineTo(-8, 0);
+    ctx.moveTo(8, 0);
+    ctx.lineTo(20, 0);
+    ctx.moveTo(0, -20);
+    ctx.lineTo(0, -8);
+    ctx.moveTo(0, 8);
+    ctx.lineTo(0, 20);
+    ctx.stroke();
+    ctx.fillStyle = '#ecfeff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  // Stage 2: live direction belt — moving chevrons and a bright discharge arrowhead.
+  const housing = ctx.createLinearGradient(-halfLength, 0, halfLength, 0);
+  housing.addColorStop(0, 'rgba(8, 51, 68, 0.55)');
+  housing.addColorStop(1, 'rgba(14, 116, 144, 0.38)');
+  roundRectPath(ctx, -halfLength, -halfWidth, beltLength, beltWidth, radius);
+  ctx.fillStyle = housing;
+  ctx.fill();
+  ctx.save();
+  roundRectPath(ctx, -halfLength + 2, -halfWidth + 2, beltLength - 4, beltWidth - 4, radius - 2);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(165, 243, 252, 0.82)';
+  ctx.lineWidth = 4.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const spacing = 52;
+  const travel = (timeSeconds * 82) % spacing;
+  for (let x = -halfLength - spacing + travel; x < halfLength + spacing; x += spacing) {
+    ctx.beginPath();
+    ctx.moveTo(x - 8, -halfWidth + 18);
+    ctx.lineTo(x + 5, 0);
+    ctx.lineTo(x - 8, halfWidth - 18);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.setLineDash([12, 7]);
+  ctx.lineDashOffset = -(timeSeconds * 26) % 19;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = palette.rim;
+  roundRectPath(ctx, -halfLength, -halfWidth, beltLength, beltWidth, radius);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Discharge arrowhead
+  ctx.fillStyle = '#ecfeff';
+  ctx.shadowColor = palette.glow;
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.moveTo(halfLength - 26, -19);
+  ctx.lineTo(halfLength - 5, 0);
+  ctx.lineTo(halfLength - 26, 19);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = 'rgba(236, 254, 255, 0.9)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, 7, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawConveyorAimGuide(
+  ctx: CanvasRenderingContext2D,
+  preview: ConveyorPreviewState,
+  timeSeconds: number,
+  playWidth: number,
+  playHeight: number
+): void {
+  const { beltLength } = GAME_CONFIG.skills.celeste;
+  const startX = beltLength / 2;
+  const rayLength =
+    Math.hypot(playWidth, playHeight) + GAME_CONFIG.table.railWidth * 2 + beltLength;
+  const dashLength = 10;
+  const dashGap = 9;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, playWidth, playHeight);
+  ctx.clip();
+  ctx.translate(preview.x, preview.y);
+  ctx.rotate(preview.angleRad);
+  ctx.lineCap = 'round';
+  ctx.setLineDash([dashLength, dashGap]);
+  ctx.lineDashOffset = -(timeSeconds * 42) % (dashLength + dashGap);
+
+  ctx.beginPath();
+  ctx.moveTo(startX, 0);
+  ctx.lineTo(startX + rayLength, 0);
+  ctx.strokeStyle = GAME_CONFIG.visuals.ballColors[0];
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
   ctx.restore();
 }
 

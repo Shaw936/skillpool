@@ -1,0 +1,185 @@
+import { GAME_CONFIG } from '../config/gameConfig';
+import type { ConveyorBeltState, PlayerId, Vec2 } from '../types/game';
+
+export type ConveyorPlacementStage = 'position' | 'direction';
+
+export interface ConveyorPreviewState {
+  x: number;
+  y: number;
+  angleRad: number;
+  /** Stage 1 places the footprint; stage 2 aims the belt with pointer/finger movement */
+  stage: ConveyorPlacementStage;
+}
+
+export function normalizeConveyorAngle(angleRad: number): number {
+  const tau = Math.PI * 2;
+  let a = angleRad % tau;
+  if (a > Math.PI) a -= tau;
+  if (a <= -Math.PI) a += tau;
+  return a;
+}
+
+/**
+ * Keeps the belt anchor inside the drawn table (felt + wooden rail) so it can always be
+ * picked up again. The footprint itself is NOT fitted to the felt: it may overhang any
+ * edge, and the renderer clips the overflowing part. Physics already ignores points
+ * outside the playing surface, so the off-table part has no effect.
+ */
+export function clampConveyorCenter(pos: Vec2): Vec2 {
+  const { playWidth: W, playHeight: H, railWidth } = GAME_CONFIG.table;
+  return {
+    x: Math.max(-railWidth, Math.min(W + railWidth, pos.x)),
+    y: Math.max(-railWidth, Math.min(H + railWidth, pos.y)),
+  };
+}
+
+/**
+ * Stage 2 direction picking: the belt points from its chosen center toward the pointer.
+ * Tiny movements near the pivot keep the previous angle to avoid jitter when clicking
+ * or placing a finger on the pivot.
+ */
+export function aimConveyorToward(
+  preview: ConveyorPreviewState,
+  pointer: Vec2
+): ConveyorPreviewState {
+  if (preview.stage !== 'direction') return preview;
+  const dx = pointer.x - preview.x;
+  const dy = pointer.y - preview.y;
+  if (Math.hypot(dx, dy) < GAME_CONFIG.skills.celeste.directionMinRadius) {
+    return preview;
+  }
+  const angleRad = normalizeConveyorAngle(Math.atan2(dy, dx));
+  return { ...preview, angleRad };
+}
+
+export function createConveyorBelt(
+  id: number,
+  owner: PlayerId,
+  pos: Vec2,
+  angleRad: number
+): ConveyorBeltState {
+  const angle = normalizeConveyorAngle(angleRad);
+  const center = clampConveyorCenter(pos);
+  return {
+    id,
+    owner,
+    x: center.x,
+    y: center.y,
+    dirX: Math.cos(angle),
+    dirY: Math.sin(angle),
+    awaitingOwnerNextTurn: false,
+  };
+}
+
+/** Copies belts for broadcast/local snapshots so later mutations never alias sent state. */
+export function cloneConveyorBelts(belts: ConveyorBeltState[]): ConveyorBeltState[] {
+  return belts.map((belt) => ({ ...belt }));
+}
+
+/**
+ * Validates synced belt state from another client (or a spectator snapshot).
+ * Returns null for a missing/malformed payload (old client) so callers can keep
+ * their existing valid state; otherwise returns at most one normalized belt per owner.
+ */
+export function parseSharedConveyorBelts(raw: unknown): ConveyorBeltState[] | null {
+  if (!Array.isArray(raw)) return null;
+  const byOwner = new Map<PlayerId, ConveyorBeltState>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const b = item as Partial<ConveyorBeltState>;
+    if (b.owner !== 1 && b.owner !== 2) continue;
+    if (typeof b.id !== 'number' || !Number.isInteger(b.id)) continue;
+    if (
+      typeof b.x !== 'number' ||
+      typeof b.y !== 'number' ||
+      typeof b.dirX !== 'number' ||
+      typeof b.dirY !== 'number' ||
+      !Number.isFinite(b.x) ||
+      !Number.isFinite(b.y) ||
+      !Number.isFinite(b.dirX) ||
+      !Number.isFinite(b.dirY)
+    ) {
+      continue;
+    }
+    const length = Math.hypot(b.dirX, b.dirY);
+    if (length < 1e-6) continue;
+    const center = clampConveyorCenter({ x: b.x, y: b.y });
+    byOwner.set(b.owner, {
+      id: b.id,
+      owner: b.owner,
+      x: center.x,
+      y: center.y,
+      dirX: b.dirX / length,
+      dirY: b.dirY / length,
+      awaitingOwnerNextTurn: b.awaitingOwnerNextTurn === true,
+    });
+  }
+  return [...byOwner.values()];
+}
+
+/** Validates a synced placement preview; null means no active preview. */
+export function parseSharedConveyorPreview(raw: unknown): ConveyorPreviewState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Partial<ConveyorPreviewState>;
+  if (p.stage !== 'position' && p.stage !== 'direction') return null;
+  if (
+    typeof p.x !== 'number' ||
+    typeof p.y !== 'number' ||
+    typeof p.angleRad !== 'number' ||
+    !Number.isFinite(p.x) ||
+    !Number.isFinite(p.y) ||
+    !Number.isFinite(p.angleRad)
+  ) {
+    return null;
+  }
+  const center = clampConveyorCenter({ x: p.x, y: p.y });
+  return {
+    x: center.x,
+    y: center.y,
+    angleRad: normalizeConveyorAngle(p.angleRad),
+    stage: p.stage,
+  };
+}
+
+/**
+ * A grounded ball is driven when its center is inside the belt rectangle.
+ * Shared by physics so visuals and forces describe the exact same surface.
+ */
+export function isPointOnConveyor(
+  x: number,
+  y: number,
+  belt: ConveyorBeltState
+): boolean {
+  const { beltLength, beltWidth } = GAME_CONFIG.skills.celeste;
+  const dx = x - belt.x;
+  const dy = y - belt.y;
+  const along = dx * belt.dirX + dy * belt.dirY;
+  if (Math.abs(along) > beltLength / 2) return false;
+  const across = -dx * belt.dirY + dy * belt.dirX;
+  return Math.abs(across) <= beltWidth / 2;
+}
+
+/**
+ * Advances belt ownership after an authoritative turn settles.
+ * A belt survives its owner's whole streak and the opponent's whole turn, then expires
+ * when control returns to its owner. A new turn must first pass to the opponent.
+ */
+export function advanceConveyorBeltsAfterTurn(
+  belts: ConveyorBeltState[],
+  shooterId: PlayerId,
+  nextPlayerId: PlayerId,
+  gameOver = false
+): ConveyorBeltState[] {
+  if (gameOver) return [];
+  const surviving: ConveyorBeltState[] = [];
+  for (const belt of belts) {
+    if (belt.owner === nextPlayerId) {
+      if (!belt.awaitingOwnerNextTurn) surviving.push(belt);
+    } else if (belt.owner === shooterId) {
+      surviving.push({ ...belt, awaitingOwnerNextTurn: true });
+    } else {
+      surviving.push(belt);
+    }
+  }
+  return surviving;
+}

@@ -6,7 +6,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check": "node scripts/run-check.mjs check-rules.ts && node scripts/run-check.mjs check-celeste.ts && node scripts/run-check.mjs check-online.ts",
+    "check:rules": "node scripts/run-check.mjs check-rules.ts",
+    "check:celeste": "node scripts/run-check.mjs check-celeste.ts",
+    "check:online": "node scripts/run-check.mjs check-online.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",

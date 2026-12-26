@@ -4,6 +4,7 @@ import {
   Anchor,
   Bomb,
   Check,
+  ChevronsRight,
   Copy,
   Eye,
   Flame,
@@ -34,8 +35,10 @@ import {
   type SerializedBallState,
 } from '../network/types';
 import { formatCharacterName } from '../skills/skillManager';
+import type { ConveyorPreviewState } from '../skills/celeste';
 import type {
   CharacterId,
+  ConveyorBeltState,
   FrostDomainState,
   MatchState,
   PlayerId,
@@ -58,6 +61,8 @@ export interface OnlineMatchStartConfig {
   initialSkills?: Record<PlayerId, PlayerSkillState>;
   initialFrostDomain?: FrostDomainState | null;
   initialRezeBombs?: RezeBombState[];
+  initialConveyorBelts?: ConveyorBeltState[];
+  initialConveyorPreview?: ConveyorPreviewState | null;
 }
 
 interface OnlineLobbyPanelProps {
@@ -138,6 +143,8 @@ export function OnlineLobbyPanel({
         initialSkills: payload.skills,
         initialFrostDomain: payload.frostDomain ?? null,
         initialRezeBombs: payload.rezeBombs ?? [],
+        initialConveyorBelts: payload.conveyorBelts ?? [],
+        initialConveyorPreview: payload.conveyorPreview ?? null,
       });
     });
     return () => {
@@ -375,6 +382,14 @@ export function OnlineLobbyPanel({
         shortTag: ts.mikasa.shortTag,
         roleTag: ts.mikasa.roleTag,
         bullets: ts.mikasa.bullets,
+      },
+      {
+        id: 'celeste',
+        name: formatCharacterName('celeste', locale),
+        skillName: ts.celeste.skillName,
+        shortTag: ts.celeste.shortTag,
+        roleTag: ts.celeste.roleTag,
+        bullets: ts.celeste.bullets,
       },
     ];
 
@@ -636,6 +651,17 @@ export function OnlineLobbyPanel({
                           check: 'bg-emerald-400 border-emerald-200 text-slate-950',
                           dot: 'bg-emerald-400',
                         };
+                      case 'celeste':
+                        return {
+                          picked: 'border-fuchsia-400 shadow-[0_0_24px_rgba(232,121,249,0.5)]',
+                          flowBg: 'linear-gradient(125deg, rgba(74,4,78,0.92), rgba(162,28,175,0.56), rgba(232,121,249,0.4), rgba(112,26,117,0.92))',
+                          shimmer: 'linear-gradient(90deg, transparent, rgba(250,232,255,0.55), transparent)',
+                          card: 'bg-fuchsia-950/40 border-fuchsia-400/55',
+                          iconBox: 'bg-fuchsia-500/20 border-fuchsia-400/55 text-fuchsia-200',
+                          tag: 'bg-fuchsia-500/20 text-fuchsia-100 border-fuchsia-400/40',
+                          check: 'bg-fuchsia-400 border-fuchsia-100 text-slate-950',
+                          dot: 'bg-fuchsia-300',
+                        };
                       default:
                         return {
                           picked: 'border-sky-400 shadow-[0_0_22px_rgba(56,189,248,0.38)]',
@@ -662,6 +688,8 @@ export function OnlineLobbyPanel({
                       <Bomb className={cls} />
                     ) : id === 'mikasa' ? (
                       <Anchor className={cls} />
+                    ) : id === 'celeste' ? (
+                      <ChevronsRight className={cls} />
                     ) : (
                       <Eye className={cls} />
                     );
@@ -671,8 +699,8 @@ export function OnlineLobbyPanel({
 
                   return (
                     <div className="flex flex-col gap-3">
-                      {/* 7-Character Compact Strip (all 7 visible at once) */}
-                      <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                      {/* All 8 characters visible at once on desktop, 4x2 on narrow screens */}
+                      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
                         {profiles.map((char) => {
                           const isPicked = peer.character === char.id;
                           const theme = getTheme(char.id);

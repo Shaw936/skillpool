@@ -36,6 +36,8 @@ export function formatCharacterName(id: CharacterId, locale: Locale = 'en'): str
         return '蕾塞';
       case 'mikasa':
         return '三笠';
+      case 'celeste':
+        return '玛德琳';
     }
   }
   switch (id) {
@@ -53,6 +55,8 @@ export function formatCharacterName(id: CharacterId, locale: Locale = 'en'): str
       return 'Reze';
     case 'mikasa':
       return 'Mikasa';
+    case 'celeste':
+      return 'Madeline';
   }
 }
 
@@ -71,20 +75,7 @@ export function getOpponentGroup(myGroup: AssignedGroup): 'solid' | 'stripe' | n
  * Lawrence (2-shot CD), Jebson (3-shot CD), and Yun (3-shot CD) all start at 0 cooldown.
  */
 export function createInitialSkillState(characterId: CharacterId): PlayerSkillState {
-  const initialCooldown =
-    characterId === 'lawrence'
-      ? GAME_CONFIG.skills.lawrence.initialCooldown
-      : characterId === 'jebson'
-        ? GAME_CONFIG.skills.jebson.initialCooldown
-        : characterId === 'yun'
-          ? GAME_CONFIG.skills.yun.initialCooldown
-          : characterId === 'rudeus'
-            ? GAME_CONFIG.skills.rudeus.initialCooldown
-            : characterId === 'esdeath'
-              ? GAME_CONFIG.skills.esdeath.initialCooldown
-              : characterId === 'reze'
-                ? GAME_CONFIG.skills.reze.initialCooldown
-                : GAME_CONFIG.skills.mikasa.initialCooldown;
+  const initialCooldown = GAME_CONFIG.skills[characterId].initialCooldown;
 
   return {
     characterId,
@@ -140,74 +131,22 @@ export function computeShotExecutionParams(
   baseAngleRad: number,
   _normalizedPower: number
 ): ShotExecutionParams {
-  if (skill.characterId === 'lawrence' && skill.isArmed) {
-    return {
-      angleRad: baseAngleRad,
-      powerMultiplier: GAME_CONFIG.skills.lawrence.powerMultiplier,
-      appliedDeviationDeg: 0,
-      triggeredSkill: 'lawrence',
-    };
-  }
-
-  if (skill.characterId === 'jebson' && skill.isArmed) {
+  if (!skill.isArmed) {
     return {
       angleRad: baseAngleRad,
       powerMultiplier: 1,
       appliedDeviationDeg: 0,
-      triggeredSkill: 'jebson',
+      triggeredSkill: null,
     };
   }
-
-  if (skill.characterId === 'yun' && skill.isArmed) {
-    return {
-      angleRad: baseAngleRad,
-      powerMultiplier: 1,
-      appliedDeviationDeg: 0,
-      triggeredSkill: 'yun',
-    };
-  }
-
-  if (skill.characterId === 'rudeus' && skill.isArmed) {
-    return {
-      angleRad: baseAngleRad,
-      powerMultiplier: 1,
-      appliedDeviationDeg: 0,
-      triggeredSkill: 'rudeus',
-    };
-  }
-
-  if (skill.characterId === 'esdeath' && skill.isArmed) {
-    return {
-      angleRad: baseAngleRad,
-      powerMultiplier: 1,
-      appliedDeviationDeg: 0,
-      triggeredSkill: 'esdeath',
-    };
-  }
-
-  if (skill.characterId === 'reze' && skill.isArmed) {
-    return {
-      angleRad: baseAngleRad,
-      powerMultiplier: 1,
-      appliedDeviationDeg: 0,
-      triggeredSkill: 'reze',
-    };
-  }
-
-  if (skill.characterId === 'mikasa' && skill.isArmed) {
-    return {
-      angleRad: baseAngleRad,
-      powerMultiplier: 1,
-      appliedDeviationDeg: 0,
-      triggeredSkill: 'mikasa',
-    };
-  }
-
   return {
     angleRad: baseAngleRad,
-    powerMultiplier: 1,
+    powerMultiplier:
+      skill.characterId === 'lawrence'
+        ? GAME_CONFIG.skills.lawrence.powerMultiplier
+        : 1,
     appliedDeviationDeg: 0,
-    triggeredSkill: null,
+    triggeredSkill: skill.characterId,
   };
 }
 
@@ -268,21 +207,9 @@ export function onShotFiredSkillUpdate(
   ruleMode: RuleMode = 'eight_ball'
 ): PlayerSkillState {
   const maxCooldown =
-    skill.characterId === 'lawrence'
-      ? GAME_CONFIG.skills.lawrence.cooldownShots
-      : skill.characterId === 'jebson'
-        ? ruleMode === 'snooker'
-          ? GAME_CONFIG.skills.jebson.snookerCooldownShots
-          : GAME_CONFIG.skills.jebson.cooldownShots
-        : skill.characterId === 'yun'
-          ? GAME_CONFIG.skills.yun.cooldownShots
-          : skill.characterId === 'rudeus'
-            ? GAME_CONFIG.skills.rudeus.cooldownShots
-            : skill.characterId === 'esdeath'
-              ? GAME_CONFIG.skills.esdeath.cooldownShots
-              : skill.characterId === 'reze'
-                ? GAME_CONFIG.skills.reze.cooldownShots
-                : GAME_CONFIG.skills.mikasa.cooldownShots;
+    skill.characterId === 'jebson' && ruleMode === 'snooker'
+      ? GAME_CONFIG.skills.jebson.snookerCooldownShots
+      : GAME_CONFIG.skills[skill.characterId].cooldownShots;
 
   if (skill.isArmed) {
     return {

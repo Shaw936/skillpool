@@ -47,6 +47,7 @@ import { realtimeRoom } from '../network/realtimeRoom';
 import {
   fromWireShotMode,
   toWireShotMode,
+  type RealtimeBroadcastMap,
   type SerializedBallState,
 } from '../network/types';
 import { BilliardsInputController } from '../renderer/inputController';
@@ -80,12 +81,25 @@ import {
   refreshMikasaCooldown,
   toggleSkillArmed,
 } from '../skills/skillManager';
+import {
+  aimConveyorToward,
+  advanceConveyorBeltsAfterTurn,
+  clampConveyorCenter,
+  cloneConveyorBelts,
+  createConveyorBelt,
+  normalizeConveyorAngle,
+  parseSharedConveyorBelts,
+  parseSharedConveyorPreview,
+  type ConveyorPlacementStage,
+  type ConveyorPreviewState,
+} from '../skills/celeste';
 import type {
   AimState,
   Ball,
   BallInHandPreview,
   BurstParticle,
   CharacterId,
+  ConveyorBeltState,
   FrostDomainState,
   GhostPassGroup,
   ImpactFlashRing,
@@ -120,6 +134,10 @@ export interface OnlineCanvasSession {
   initialFrostDomain?: FrostDomainState | null;
   initialRezeBombs?: RezeBombState[];
   initialRudeusSavedClones?: Record<PlayerId, Vec2[]>;
+  /** Present when a spectator joins mid-match while Celeste guide belts are active */
+  initialConveyorBelts?: ConveyorBeltState[];
+  /** Present when a spectator joins while the shooter is mid-placement */
+  initialConveyorPreview?: ConveyorPreviewState | null;
 }
 
 export interface GameHudSnapshot {
@@ -142,6 +160,8 @@ export interface GameHudSnapshot {
   esdeathSelectedPocketId: number | null;
   /** True when Rudeus has surviving clones and must tap one of the 3 cue balls to become the real cue ball */
   rudeusNeedsCueChoice: boolean;
+  /** Celeste's current placement step, or null when not placing */
+  celestePlacementStage: ConveyorPlacementStage | null;
 }
 
 export interface MobilePowerSliderApi {
@@ -439,6 +459,16 @@ export function BilliardsCanvas({
   const mikasaPendingSurfaceAnchorRef = useRef<{ anchorPoint: Vec2; stopPoint: Vec2 } | null>(null);
   /** True while the current motion is Mikasa's free airborne ODM Grapple maneuver (does not count as a stroke) */
   const isMikasaGrappleShotRef = useRef(false);
+  /** Celeste conveyor belts currently active on the felt (at most one per owner) */
+  const celesteBeltsRef = useRef<ConveyorBeltState[]>([]);
+  /** Preview while Celeste is in placement mode */
+  const celestePreviewRef = useRef<ConveyorPreviewState | null>(null);
+  const celestePlacingRef = useRef(false);
+  const celesteNextBeltIdRef = useRef(1);
+  /** Per-ball entry impulse already granted for this shot: speeds up untouched balls hit by the cue */
+  const celesteEntryImpulseRef = useRef<Map<number, number>>(new Map());
+  /** Positive ball IDs struck by the real cue ball during this shot (stronger belt drive) */
+  const celesteCueHitIdsRef = useRef<Set<number>>(new Set());
   /** Mutable remaining rail-warp counter for Yun's active shot (1 per shot) */
   const yunRailWarpRef = useRef<RailWarpState>({ remainingWarps: 0 });
   /** Mutable ghost conduction state tracking the first object ball struck by Yun's ghost cue */
@@ -455,6 +485,7 @@ export function BilliardsCanvas({
   /** True when spectator's local balls stopped before authoritative turn_settled arrived */
   const awaitingTurnSyncRef = useRef(false);
   const lastAimBroadcastRef = useRef(0);
+  const lastCelesteBroadcastRef = useRef(0);
   const lastBihBroadcastRef = useRef(0);
   const shotModeRef = useRef<ShotMode>('normal');
 
@@ -510,7 +541,142 @@ export function BilliardsCanvas({
       rudeusNeedsCueChoice:
         matchRef.current.phase === 'aiming' &&
         rudeusSavedClonesRef.current[matchRef.current.currentPlayer].length > 0,
+      celestePlacementStage: celestePlacingRef.current
+        ? celestePreviewRef.current?.stage ?? null
+        : null,
     });
+  };
+
+  /**
+   * Current aiming/placement wire state. Sent on aim changes and on every Celeste
+   * preview/commit/cancel change so the opponent and spectators see the same belt.
+   */
+  const getAimWirePayload = (playerId: PlayerId): RealtimeBroadcastMap['aim_update'] => {
+    const wire = toWireShotMode(shotModeRef.current);
+    return {
+      playerId,
+      angle: aimRef.current.angle,
+      power: aimRef.current.power,
+      pullDistance: aimRef.current.pullDistance,
+      isCharging: aimRef.current.isCharging,
+      skillArmed: skillsRef.current[playerId].isArmed,
+      shotMode: wire.shotMode,
+      curveDirection: wire.curveDirection,
+      sealedPocketId: esdeathSelectedPocketRef.current,
+      conveyorBelts: cloneConveyorBelts(celesteBeltsRef.current),
+      conveyorPreview:
+        matchRef.current.phase === 'aiming' &&
+        matchRef.current.currentPlayer === playerId &&
+        celestePlacingRef.current &&
+        celestePreviewRef.current
+          ? { ...celestePreviewRef.current }
+          : null,
+    };
+  };
+
+  const broadcastAimNow = () => {
+    if (!onlineRef.current) return;
+    const cur = matchRef.current.currentPlayer;
+    void realtimeRoom.broadcast('aim_update', getAimWirePayload(cur));
+  };
+
+  /** Hover previews can move rapidly; throttle the extra wire traffic but flush on commit/cancel. */
+  const broadcastCelestePreview = () => {
+    if (!onlineRef.current) return;
+    const now = performance.now();
+    if (now - lastCelesteBroadcastRef.current < AIM_THROTTLE_MS) return;
+    lastCelesteBroadcastRef.current = now;
+    broadcastAimNow();
+  };
+
+  const updateCelestePreview = (pos: Vec2) => {
+    const preview = celestePreviewRef.current;
+    if (!preview || !celestePlacingRef.current) return;
+    if (preview.stage === 'position') {
+      const center = clampConveyorCenter(pos);
+      celestePreviewRef.current = { ...preview, x: center.x, y: center.y };
+    } else {
+      celestePreviewRef.current = aimConveyorToward(preview, pos);
+    }
+    broadcastCelestePreview();
+  };
+
+  const rotateCelestePreview = (deltaRad: number) => {
+    const preview = celestePreviewRef.current;
+    if (!preview || !celestePlacingRef.current || preview.stage !== 'direction') return;
+    const angleRad = normalizeConveyorAngle(preview.angleRad + deltaRad);
+    celestePreviewRef.current = { ...preview, angleRad };
+    broadcastAimNow();
+  };
+
+  const cancelCelestePlacement = () => {
+    if (!celestePlacingRef.current) return;
+    const cur = matchRef.current.currentPlayer;
+    celestePlacingRef.current = false;
+    celestePreviewRef.current = null;
+    const skill = skillsRef.current[cur];
+    if (skill.characterId === 'celeste' && skill.isArmed) {
+      skillsRef.current = {
+        ...skillsRef.current,
+        [cur]: { ...skill, isArmed: false },
+      };
+    }
+    soundEngine.playSkillToggle('celeste', false);
+    matchRef.current = {
+      ...matchRef.current,
+      bannerText: TRANSLATIONS[localeRef.current].banners.celesteCancelled,
+      bannerTone: 'info',
+    };
+    broadcastAimNow();
+    pushHudSnapshot();
+  };
+
+  const confirmCelesteAt = (pos: Vec2) => {
+    if (!celestePlacingRef.current) return;
+    if (matchRef.current.phase !== 'aiming' || !isLocalTurn()) return;
+    const cur = matchRef.current.currentPlayer;
+    const skill = skillsRef.current[cur];
+    const preview = celestePreviewRef.current;
+    if (skill.characterId !== 'celeste' || !skill.isArmed || !preview) return;
+
+    // Stage 1 -> 2: lock the footprint position, then aim the arrow from that pivot.
+    if (preview.stage === 'position') {
+      const center = clampConveyorCenter(pos);
+      celestePreviewRef.current = { ...preview, x: center.x, y: center.y, stage: 'direction' };
+      matchRef.current = {
+        ...matchRef.current,
+        bannerText: TRANSLATIONS[localeRef.current].hud.celestePickDirectionPrompt,
+        bannerTone: 'info',
+      };
+      broadcastAimNow();
+      pushHudSnapshot();
+      return;
+    }
+
+    const belt = createConveyorBelt(
+      celesteNextBeltIdRef.current++,
+      cur,
+      { x: preview.x, y: preview.y },
+      preview.angleRad
+    );
+    celesteBeltsRef.current = [
+      ...celesteBeltsRef.current.filter((existing) => existing.owner !== cur),
+      belt,
+    ];
+    celestePlacingRef.current = false;
+    celestePreviewRef.current = null;
+    // isArmed stays true until this stroke is released: the shot then consumes the skill
+    // and starts the 2-shot cooldown, just like every other armed character skill.
+    soundEngine.playSkillToggle('celeste', true);
+    matchRef.current = {
+      ...matchRef.current,
+      bannerText: TRANSLATIONS[localeRef.current].banners.celestePlaced(
+        matchRef.current.players[cur].name
+      ),
+      bannerTone: 'success',
+    };
+    broadcastAimNow();
+    pushHudSnapshot();
   };
 
   /**
@@ -551,6 +717,11 @@ export function BilliardsCanvas({
     mikasaAnchorRef.current = null;
     mikasaPendingSurfaceAnchorRef.current = null;
     isMikasaGrappleShotRef.current = false;
+    celesteBeltsRef.current = [];
+    celestePreviewRef.current = null;
+    celestePlacingRef.current = false;
+    celesteEntryImpulseRef.current.clear();
+    celesteCueHitIdsRef.current.clear();
     removeCloneBalls(ballsRef.current);
     yunRailWarpRef.current = { remainingWarps: 0 };
     yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
@@ -597,6 +768,8 @@ export function BilliardsCanvas({
     sealedPocketId?: number | null;
     iceSeed?: number;
     mikasaAnchor?: { anchorPoint: Vec2; stopPoint: Vec2 } | null;
+    /** Celeste: authoritative belts carried by shot_execute (also used for local snapshots) */
+    conveyorBelts?: ConveyorBeltState[];
   }) => {
     const {
       shooterId,
@@ -612,6 +785,7 @@ export function BilliardsCanvas({
       sealedPocketId = null,
       iceSeed,
       mikasaAnchor = null,
+      conveyorBelts,
     } = params;
 
     const cueBall = ballsRef.current.find((b) => b.id === 0);
@@ -623,6 +797,14 @@ export function BilliardsCanvas({
     }
 
     telemetryRef.current = createEmptyShotTelemetry();
+    if (conveyorBelts !== undefined) {
+      celesteBeltsRef.current = cloneConveyorBelts(conveyorBelts);
+    }
+    celestePreviewRef.current = null;
+    celestePlacingRef.current = false;
+    celesteEntryImpulseRef.current.clear();
+    celesteCueHitIdsRef.current.clear();
+    celesteCueHitIdsRef.current.clear();
     shotRandRef.current =
       cushionSeed !== undefined ? createSeededRandom(cushionSeed) : Math.random;
     awaitingTurnSyncRef.current = false;
@@ -826,7 +1008,9 @@ export function BilliardsCanvas({
                     ? b.rezeFired
                     : skillTriggered === 'mikasa'
                       ? b.mikasaFired
-                      : matchRef.current.bannerText,
+                      : skillTriggered === 'celeste'
+                        ? b.celesteFired
+                        : matchRef.current.bannerText,
       bannerTone:
         skillTriggered === 'lawrence'
           ? 'warning'
@@ -850,23 +1034,6 @@ export function BilliardsCanvas({
 
   // Expose Q (skill), W (jump shot), E (curve shot cycle), and Esc (reset to normal) handlers
   useEffect(() => {
-    const broadcastAimNow = () => {
-      if (!onlineRef.current) return;
-      const cur = matchRef.current.currentPlayer;
-      const wire = toWireShotMode(shotModeRef.current);
-      void realtimeRoom.broadcast('aim_update', {
-        playerId: cur,
-        angle: aimRef.current.angle,
-        power: aimRef.current.power,
-        pullDistance: aimRef.current.pullDistance,
-        isCharging: aimRef.current.isCharging,
-        skillArmed: skillsRef.current[cur].isArmed,
-        shotMode: wire.shotMode,
-        curveDirection: wire.curveDirection,
-        sealedPocketId: esdeathSelectedPocketRef.current,
-      });
-    };
-
     /** Launches Mikasa's free airborne grapple pull to a planted rail anchor (2nd skill press) */
     const triggerMikasaAirbornePull = (
       shooterId: PlayerId,
@@ -1005,6 +1172,44 @@ export function BilliardsCanvas({
         return;
       }
 
+      // Celeste: Q enters placement; confirming commits the belt and locks the skill
+      // until this stroke is released. Q before confirmation cancels for free.
+      // Previews/commits/cancels go through aim_update; shot/turn/spectator packets carry belts.
+      if (currentSkill.characterId === 'celeste') {
+        if (currentSkill.isArmed) {
+          if (celestePlacingRef.current) cancelCelestePlacement();
+          return;
+        }
+        if (currentSkill.cooldownRemaining > 0) return;
+        const lastPos = inputControllerRef.current?.getLastTablePoint() ?? {
+          x: GAME_CONFIG.table.playWidth / 2,
+          y: GAME_CONFIG.table.playHeight / 2,
+        };
+        const angleRad = normalizeConveyorAngle(aimRef.current.angle);
+        const center = clampConveyorCenter(lastPos);
+        celestePreviewRef.current = {
+          x: center.x,
+          y: center.y,
+          angleRad,
+          stage: 'position',
+        };
+        celestePlacingRef.current = true;
+        skillsRef.current = {
+          ...skillsRef.current,
+          [cur]: { ...currentSkill, isArmed: true },
+        };
+        inputControllerRef.current?.resetCharge();
+        soundEngine.playSkillToggle('celeste', true);
+        matchRef.current = {
+          ...matchRef.current,
+          bannerText: TRANSLATIONS[localeRef.current].hud.celestePickPositionPrompt,
+          bannerTone: 'info',
+        };
+        broadcastAimNow();
+        pushHudSnapshot();
+        return;
+      }
+
       const nextSkill = toggleSkillArmed(currentSkill, matchRef.current.tableState);
       if (nextSkill !== currentSkill) {
         if (nextSkill.characterId === 'esdeath' && !nextSkill.isArmed) {
@@ -1068,12 +1273,23 @@ export function BilliardsCanvas({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
         return;
       }
-      if (e.key === 'q' || e.key === 'Q') {
+      if (
+        celestePlacingRef.current &&
+        celestePreviewRef.current?.stage === 'direction' &&
+        (e.key === 'r' || e.key === 'R')
+      ) {
+        e.preventDefault();
+        const step = (GAME_CONFIG.skills.celeste.rotateStepDeg * Math.PI) / 180;
+        rotateCelestePreview(e.shiftKey ? -step : step);
+      } else if (e.key === 'q' || e.key === 'Q') {
         handleToggleSkill();
       } else if (e.key === 'w' || e.key === 'W') {
         handleToggleJump();
       } else if (e.key === 'e' || e.key === 'E') {
         handleCycleCurve();
+      } else if (e.key === 'Escape' && celestePlacingRef.current) {
+        e.preventDefault();
+        cancelCelestePlacement();
       } else if (e.key === 'Escape' && !aimRef.current.isCharging) {
         handleResetShotMode();
       }
@@ -1122,6 +1338,15 @@ export function BilliardsCanvas({
       if (payload.sealedPocketId !== undefined) {
         esdeathSelectedPocketRef.current = payload.sealedPocketId;
       }
+      if (payload.playerId === matchRef.current.currentPlayer) {
+        if (payload.conveyorBelts !== undefined) {
+          const sharedBelts = parseSharedConveyorBelts(payload.conveyorBelts);
+          if (sharedBelts) celesteBeltsRef.current = sharedBelts;
+        }
+        if (payload.conveyorPreview !== undefined) {
+          celestePreviewRef.current = parseSharedConveyorPreview(payload.conveyorPreview);
+        }
+      }
       pushHudSnapshot();
     });
 
@@ -1162,6 +1387,10 @@ export function BilliardsCanvas({
 
     const unsubShot = realtimeRoom.onBroadcast('shot_execute', (payload) => {
       if (payload.playerId === myId) return;
+      const sharedBelts =
+        payload.conveyorBelts !== undefined
+          ? parseSharedConveyorBelts(payload.conveyorBelts)
+          : null;
       executeShotLocally({
         shooterId: payload.playerId,
         finalAngle: payload.finalAngle,
@@ -1177,6 +1406,7 @@ export function BilliardsCanvas({
         sealedPocketId: payload.sealedPocketId,
         iceSeed: payload.iceSeed,
         mikasaAnchor: payload.mikasaAnchor ?? null,
+        conveyorBelts: sharedBelts ?? undefined,
       });
     });
 
@@ -1314,6 +1544,14 @@ export function BilliardsCanvas({
       if (payload.rezeBombs !== undefined) {
         rezeBombsRef.current = payload.rezeBombs.map((bm) => ({ ...bm }));
       }
+      if (payload.conveyorBelts !== undefined) {
+        const sharedBelts = parseSharedConveyorBelts(payload.conveyorBelts);
+        if (sharedBelts) celesteBeltsRef.current = sharedBelts;
+      }
+      celestePreviewRef.current = null;
+      celestePlacingRef.current = false;
+      celesteEntryImpulseRef.current.clear();
+      celesteCueHitIdsRef.current.clear();
       yunRailWarpRef.current = { remainingWarps: 0 };
       yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
       ghostPassGroupRef.current = null;
@@ -1428,6 +1666,8 @@ export function BilliardsCanvas({
           1: rudeusSavedClonesRef.current[1].map((p) => ({ ...p })),
           2: rudeusSavedClonesRef.current[2].map((p) => ({ ...p })),
         },
+        conveyorBelts: cloneConveyorBelts(celesteBeltsRef.current),
+        conveyorPreview: celestePreviewRef.current ? { ...celestePreviewRef.current } : null,
       });
     });
 
@@ -1502,6 +1742,14 @@ export function BilliardsCanvas({
     mikasaAnchorRef.current = null;
     mikasaPendingSurfaceAnchorRef.current = null;
     isMikasaGrappleShotRef.current = false;
+    celesteBeltsRef.current = parseSharedConveyorBelts(onlineSession?.initialConveyorBelts) ?? [];
+    celestePreviewRef.current = parseSharedConveyorPreview(
+      onlineSession?.initialConveyorPreview ?? null
+    );
+    celestePlacingRef.current = false;
+    celesteEntryImpulseRef.current.clear();
+    celesteCueHitIdsRef.current.clear();
+    celesteNextBeltIdRef.current = 1;
     yunRailWarpRef.current = { remainingWarps: 0 };
     yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
     isJebsonPrecisionShotRef.current = false;
@@ -1546,6 +1794,7 @@ export function BilliardsCanvas({
         },
         canShoot: () => {
           if (matchRef.current.phase !== 'aiming' || !isLocalTurn()) return false;
+          if (celestePlacingRef.current) return false;
           const cur = matchRef.current.currentPlayer;
           // Block aiming/shooting while Rudeus is choosing which of the 3 cue balls becomes the main cue ball
           if (rudeusSavedClonesRef.current[cur].length > 0) {
@@ -1674,18 +1923,7 @@ export function BilliardsCanvas({
             esdeathSelectedPocketRef.current = closestPocketId;
             soundEngine.playSkillToggle('esdeath', true);
             if (onlineRef.current) {
-              const wire = toWireShotMode(shotModeRef.current);
-              void realtimeRoom.broadcast('aim_update', {
-                playerId: cur,
-                angle: aimRef.current.angle,
-                power: aimRef.current.power,
-                pullDistance: aimRef.current.pullDistance,
-                isCharging: aimRef.current.isCharging,
-                skillArmed: true,
-                shotMode: wire.shotMode,
-                curveDirection: wire.curveDirection,
-                sealedPocketId: closestPocketId,
-              });
+              void realtimeRoom.broadcast('aim_update', getAimWirePayload(cur));
             }
             pushHudSnapshot();
             return true;
@@ -1694,6 +1932,11 @@ export function BilliardsCanvas({
           // While no pocket has been picked yet, consume stray taps so aiming/shooting stays locked
           return esdeathSelectedPocketRef.current === null;
         },
+        isPlacingConveyor: () => celestePlacingRef.current,
+        onConveyorHover: updateCelestePreview,
+        onConveyorConfirm: confirmCelesteAt,
+        onConveyorCancel: cancelCelestePlacement,
+        onConveyorRotate: rotateCelestePreview,
         onBallInHandHover: (rawPos) => {
           if (matchRef.current.phase !== 'ball_in_hand' || !isLocalTurn()) return;
           const clamped = clampToPlayArea(rawPos);
@@ -1767,18 +2010,7 @@ export function BilliardsCanvas({
             if (forceSend || now - lastAimBroadcastRef.current >= AIM_THROTTLE_MS) {
               lastAimBroadcastRef.current = now;
               const cur = matchRef.current.currentPlayer;
-              const wire = toWireShotMode(shotModeRef.current);
-              void realtimeRoom.broadcast('aim_update', {
-                playerId: cur,
-                angle: nextAim.angle,
-                power: nextAim.power,
-                pullDistance: nextAim.pullDistance,
-                isCharging: nextAim.isCharging,
-                skillArmed: skillsRef.current[cur].isArmed,
-                shotMode: wire.shotMode,
-                curveDirection: wire.curveDirection,
-                sealedPocketId: esdeathSelectedPocketRef.current,
-              });
+              void realtimeRoom.broadcast('aim_update', getAimWirePayload(cur));
             }
           }
           pushHudSnapshot();
@@ -1806,6 +2038,7 @@ export function BilliardsCanvas({
           const activeShotMode = shotModeRef.current;
           const modeParams = computeShotModeParams(normalizedPower, activeShotMode);
           const wire = toWireShotMode(activeShotMode);
+          const sharedBelts = cloneConveyorBelts(celesteBeltsRef.current);
           const plantedMikasaAnchor =
             execParams.triggeredSkill === 'mikasa' && mikasaAnchorRef.current
               ? {
@@ -1832,6 +2065,7 @@ export function BilliardsCanvas({
               sealedPocketId: chosenPocketId,
               iceSeed,
               mikasaAnchor: plantedMikasaAnchor,
+              conveyorBelts: sharedBelts,
             });
           }
 
@@ -1849,6 +2083,7 @@ export function BilliardsCanvas({
             sealedPocketId: chosenPocketId,
             iceSeed,
             mikasaAnchor: plantedMikasaAnchor,
+            conveyorBelts: sharedBelts,
           });
         },
       },
@@ -2027,6 +2262,8 @@ export function BilliardsCanvas({
 
       while (!isHitstopped && accumulator >= fixedDt) {
         if (mikasaGrappleRef.current?.active) {
+          // ponytail: Mikasa's custom grapple stepper does not run conveyor forces;
+          // feed belts into stepMikasaGrapple too if that specific matchup needs it.
           const gRes = stepMikasaGrapple(
             ballsRef.current,
             mikasaGrappleRef.current,
@@ -2087,7 +2324,14 @@ export function BilliardsCanvas({
           yunGhostConductionRef.current,
           frostCtx,
           rezeCtx,
-          activePocketScaleRef.current
+          activePocketScaleRef.current,
+          matchRef.current.phase === 'shooting' && celesteBeltsRef.current.length > 0
+            ? {
+                belts: celesteBeltsRef.current,
+                entryImpulseGranted: celesteEntryImpulseRef.current,
+                cueHitBallIds: celesteCueHitIdsRef.current,
+              }
+            : undefined
         );
         if (frostCtx) {
           frostSimTimeRef.current = frostCtx.simTime;
@@ -2693,6 +2937,7 @@ export function BilliardsCanvas({
                   1: rudeusSavedClonesRef.current[1].map((p) => ({ ...p })),
                   2: rudeusSavedClonesRef.current[2].map((p) => ({ ...p })),
                 },
+                conveyorBelts: cloneConveyorBelts(celesteBeltsRef.current),
               });
             }
             pushHudSnapshot();
@@ -2924,6 +3169,17 @@ export function BilliardsCanvas({
             }
           }
 
+          // Celeste Conveyor lifecycle: active through the casting streak and the whole
+          // opponent turn. It expires the moment control returns to its owner.
+          if (celesteBeltsRef.current.length > 0) {
+            celesteBeltsRef.current = advanceConveyorBeltsAfterTurn(
+              celesteBeltsRef.current,
+              prevShooterId,
+              matchRef.current.currentPlayer,
+              matchRef.current.phase === 'game_over'
+            );
+          }
+
           // Esdeath Frost Domain lifecycle: persists through Esdeath's streak AND opponent's entire turn,
           // then melts cleanly once opponent finishes their turn and control returns to Esdeath.
           if (frostDomainRef.current?.active) {
@@ -3022,6 +3278,7 @@ export function BilliardsCanvas({
                 1: rudeusSavedClonesRef.current[1].map((p) => ({ ...p })),
                 2: rudeusSavedClonesRef.current[2].map((p) => ({ ...p })),
               },
+              conveyorBelts: cloneConveyorBelts(celesteBeltsRef.current),
             });
           }
 
@@ -3065,6 +3322,7 @@ export function BilliardsCanvas({
         showAimOverlay &&
         activeSkill.characterId === 'mikasa' &&
         activeSkill.isArmed;
+      const hasConveyorPreview = celestePreviewRef.current !== null;
       const isEsdeathPickingPocket = isEsdeathArmed;
       const esdeathPreviewPocketId = isEsdeathArmed
         ? esdeathSelectedPocketRef.current
@@ -3075,6 +3333,7 @@ export function BilliardsCanvas({
       const canShowAimGuide =
         showAimOverlay &&
         !isRudeusChoosingCue &&
+        !hasConveyorPreview &&
         !(isEsdeathArmed && esdeathSelectedPocketRef.current === null);
       const activePlayerGroup =
         matchRef.current.players[matchRef.current.currentPlayer].group;
@@ -3203,6 +3462,8 @@ export function BilliardsCanvas({
         ghostPassEight: renderGhostEight,
         ghostedTargetBallId: yunGhostConductionRef.current.ghostedTargetBallId,
         isRudeusArmed,
+        conveyorBelts: celesteBeltsRef.current,
+        conveyorPreview: celestePreviewRef.current,
         rudeusSavedClones: rudeusSavedClonesRef.current,
         isRudeusChoosingCue,
         rudeusChoosingPlayerId: isRudeusChoosingCue ? matchRef.current.currentPlayer : null,

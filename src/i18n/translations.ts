@@ -79,6 +79,14 @@ export interface Translations {
       bullets: string[];
       stats: Array<{ label: string; value: number }>;
     };
+    celeste: {
+      roleTag: string;
+      shortTag: string;
+      skillName: string;
+      summary: string;
+      bullets: string[];
+      stats: Array<{ label: string; value: number }>;
+    };
   };
   hud: {
     turnTitle: (turn: number) => string;
@@ -130,6 +138,13 @@ export interface Translations {
     mikasaActiveBtn: string;
     mikasaActivateBtn: string;
     toastMikasaRefreshed: string;
+    celesteSkillHeader: string;
+    celesteReady: (cd: number) => string;
+    celesteActivateBtn: string;
+    celesteCancelBtn: string;
+    celesteCommittedBtn: string;
+    celestePickPositionPrompt: string;
+    celestePickDirectionPrompt: string;
     snookerTitle: (turn: number) => string;
     snookerScore: (pts: number) => string;
     snookerBreak: (pts: number) => string;
@@ -297,6 +312,9 @@ export interface Translations {
     mikasaAnchorPlanted: (name: string) => string;
     mikasaGrappleDone: (name: string) => string;
     mikasaCooldownRefreshed: string;
+    celestePlaced: (name: string) => string;
+    celesteFired: string;
+    celesteCancelled: string;
     rezeBurnNoStreak: (shooterName: string, oppName: string) => string;
     snookerRezeBurnNoStreak: (shooterName: string, pts: number, oppName: string) => string;
     breakEightRespot: (name: string) => string;
@@ -480,6 +498,24 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: '战术推演', value: 96 },
         ],
       },
+      celeste: {
+        roleTag: '控场型 · 定向加速与中轴吸附',
+        shortTag: '导流·加速',
+        skillName: '定向加速导流带',
+        summary:
+          '在台面布下可旋转的导流带：带上的球都被吸向中轴，母球和它本杆击中的球还会沿箭头加速，持续到玛德琳的下一回合开始。',
+        bullets: [
+          '按 Q 分两步布置：先选落点，再定箭头方向（落点可越过台边，超出部分自动裁掉；滚轮 / R 可微调方向，确认前可免费取消）',
+          `母球沿箭头加速至最高 ${GAME_CONFIG.skills.celeste.drive.cue.maxSpeed} px/s，本杆被母球击中的球最高 ${GAME_CONFIG.skills.celeste.drive.cueHit.maxSpeed} px/s；首次上带还会额外提速一次（分别 +${GAME_CONFIG.skills.celeste.drive.cue.entryBoost} / +${GAME_CONFIG.skills.celeste.drive.cueHit.entryBoost} px/s），若上带后才被母球击中则当场获得`,
+          '未被母球击中的球（含分身球）只受中轴吸附，不会沿箭头加速，也没有上带提速；离带后按当时速度自由滚动，跳球不受影响',
+          `己方本杆与对手整个回合持续生效，切回玛德琳的下一回合立即收回；开局就绪，冷却 ${GAME_CONFIG.skills.celeste.cooldownShots} 次己方出杆（合法进球不刷新冷却）`,
+        ],
+        stats: [
+          { label: '爆发力度', value: 68 },
+          { label: '控球精度', value: 96 },
+          { label: '战术推演', value: 96 },
+        ],
+      },
     },
     hud: {
       turnTitle: (turn) => `美式八球 · 第 ${turn} 回合`,
@@ -531,6 +567,15 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       mikasaActiveBtn: '空中拉回 (Q)',
       mikasaActivateBtn: '发射锚点 (Q)',
       toastMikasaRefreshed: '钩索刷新！',
+      celesteSkillHeader: '定向加速导流带 (中轴吸附 · 持续到己方下回合)',
+      celesteReady: (cd) => `就绪 · 吸附与加速 · 冷却 ${cd} 回合`,
+      celesteActivateBtn: '布置导流带 (Q)',
+      celesteCancelBtn: '取消布置 (Q)',
+      celesteCommittedBtn: '已布置 · 出杆启动',
+      celestePickPositionPrompt:
+        '第 1 步 / 选位置：移动鼠标或拖动触屏选择落点（可越过台边，超出部分自动裁掉），点击或松手锁定；右键 / Esc / Q 取消',
+      celestePickDirectionPrompt:
+        '第 2 步 / 选方向：围绕落点移动鼠标或拖动触屏调整箭头，点击或松手释放（滚轮 / R 微调，Shift 反向；右键 / Esc / Q 取消）',
       snookerTitle: (turn) => `斯诺克 · 第 ${turn} 回合`,
       snookerScore: (pts) => `得分 ${pts}`,
       snookerBreak: (pts) => `单杆 +${pts}`,
@@ -709,6 +754,10 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       mikasaGrappleDone: (name) =>
         `${name} 完成【立体机动钩索】机动位移（不计出杆），请继续瞄准出杆！`,
       mikasaCooldownRefreshed: '钩索刷新！【立体机动钩索】冷却已立即归零！',
+      celestePlaced: (name) =>
+        `${name} 展开了【定向加速导流带】！带上的球都被吸向中轴，母球和它本杆击中的球还会沿箭头加速，直到 ${name} 的下回合开始才收回！`,
+      celesteFired: '玛德琳的【定向加速导流带】开始运转！带上的球都被吸向中轴，母球和它本杆击中的球还会沿箭头加速！',
+      celesteCancelled: '已取消导流带布置（不消耗冷却）。',
       rezeBurnNoStreak: (name, opp) =>
         `${name} 通过【炸弹导弹】烧毁得分（导弹烧毁不触发连击），轮换至 ${opp} 出杆。`,
       snookerRezeBurnNoStreak: (name, pts, opp) =>
@@ -903,6 +952,24 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           { label: 'Tactics', value: 96 },
         ],
       },
+      celeste: {
+        roleTag: 'Control · Directional Boost & Center Pull',
+        shortTag: 'Pull · Boost',
+        skillName: 'Acceleration Guide Belt',
+        summary:
+          'Deploy a rotatable guide belt on the felt: every ball on it is pulled toward the centerline, while the cue ball and balls it strikes this shot accelerate along the arrow until Madeline’s next turn begins.',
+        bullets: [
+          'Press Q for two-step placement: pick a spot, then aim the arrow (the belt may overhang any table edge; the overflow is clipped; wheel / R fine-tunes; free to cancel before deploy)',
+          `Cue ball accelerates along the arrow up to ${GAME_CONFIG.skills.celeste.drive.cue.maxSpeed} px/s; balls struck by the cue ball this shot accelerate up to ${GAME_CONFIG.skills.celeste.drive.cueHit.maxSpeed} px/s. First belt contact each shot adds a one-time boost (+${GAME_CONFIG.skills.celeste.drive.cue.entryBoost} / +${GAME_CONFIG.skills.celeste.drive.cueHit.entryBoost} px/s), granted immediately if hit while already on the belt`,
+          'Untouched balls (clones included) are only pulled toward the centerline: no along-arrow acceleration and no entry boost; once off the belt they roll freely at their current speed; jump shots are unaffected',
+          `Active through your stroke and the opponent’s entire turn, and removed when control returns to Madeline; ready at start with a ${GAME_CONFIG.skills.celeste.cooldownShots}-shot cooldown — legal pots do not refresh it`,
+        ],
+        stats: [
+          { label: 'Power', value: 68 },
+          { label: 'Accuracy', value: 96 },
+          { label: 'Tactics', value: 96 },
+        ],
+      },
     },
     hud: {
       turnTitle: (turn) => `8-Ball · Turn ${turn}`,
@@ -954,6 +1021,15 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       mikasaActiveBtn: 'Pull Airborne (Q)',
       mikasaActivateBtn: 'Plant Anchor (Q)',
       toastMikasaRefreshed: 'GRAPPLE REFRESHED!',
+      celesteSkillHeader: 'Acceleration Guide Belt (Center Pull · Lasts Until Your Next Turn)',
+      celesteReady: (cd) => `Ready · Center Pull & Boost · ${cd}-Shot CD`,
+      celesteActivateBtn: 'Deploy Guide Belt (Q)',
+      celesteCancelBtn: 'Cancel Placement (Q)',
+      celesteCommittedBtn: 'Deployed · Shoot to Start',
+      celestePickPositionPrompt:
+        'Step 1 / Position: move the mouse or drag on touch to choose where the belt sits (it may overhang any table edge; the overflow is clipped), then click or release to lock it; right-click / Esc / Q cancels',
+      celestePickDirectionPrompt:
+        'Step 2 / Direction: move the mouse or drag on touch around the pivot to aim the arrow, then click or release to deploy (wheel / R fine-tunes, Shift reverses; right-click / Esc / Q cancels)',
       snookerTitle: (turn) => `Snooker · Turn ${turn}`,
       snookerScore: (pts) => `Score ${pts}`,
       snookerBreak: (pts) => `Break +${pts}`,
@@ -1132,6 +1208,10 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       mikasaGrappleDone: (name) =>
         `${name} finished [ODM Grapple] repositioning (free maneuver) — aim and take your shot!`,
       mikasaCooldownRefreshed: 'Grapple Refreshed! ODM Grapple cooldown reset to 0!',
+      celestePlaced: (name) =>
+        `${name} deployed an [Acceleration Guide Belt]! Balls on it are pulled toward the centerline, and the cue ball plus balls it strikes this shot accelerate along the arrow until ${name}’s next turn begins!`,
+      celesteFired: 'Madeline’s [Acceleration Guide Belt] is live! The cue ball and balls it strikes this shot accelerate along the arrow, while untouched balls are pulled toward the centerline!',
+      celesteCancelled: 'Guide belt placement cancelled (no cooldown spent).',
       rezeBurnNoStreak: (name, opp) =>
         `${name} scored via [Bomb Missile] incineration (missile burn does not grant a streak). Turn passes to ${opp}.`,
       snookerRezeBurnNoStreak: (name, pts, opp) =>
