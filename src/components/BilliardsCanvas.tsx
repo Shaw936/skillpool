@@ -415,6 +415,9 @@ export function BilliardsCanvas({
     2: createInitialSkillState(characters[2]),
   });
   const ballInHandRef = useRef<BallInHandPreview | null>(null);
+  const bihConfirmButtonRef = useRef<HTMLButtonElement | null>(null);
+  const bihConfirmPointerRef = useRef<number | null>(null);
+  const confirmBihPlacementRef = useRef<(() => void) | null>(null);
   const followThroughRef = useRef<CueStrikeFollowThrough | null>(null);
   const particlesRef = useRef<BurstParticle[]>([]);
   const impactRingsRef = useRef<ImpactFlashRing[]>([]);
@@ -1798,6 +1801,54 @@ export function BilliardsCanvas({
     canvas.height = TOTAL_CANVAS_HEIGHT * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+    const commitBallInHandPlacement = (rawPos: Vec2) => {
+      if (matchRef.current.phase !== 'ball_in_hand' || !isLocalTurn()) return;
+      const clamped = clampToPlayArea(rawPos);
+      if (!isValidCueBallPlacement(clamped, ballsRef.current)) {
+        ballInHandRef.current = { x: clamped.x, y: clamped.y, isValid: false };
+        return;
+      }
+
+      const cue = ballsRef.current.find((b) => b.id === 0);
+      if (cue) {
+        cue.x = clamped.x;
+        cue.y = clamped.y;
+        cue.vx = 0;
+        cue.vy = 0;
+        cue.pocketed = false;
+        cue.sinkProgress = 0;
+        cue.sinkPocketPos = undefined;
+      }
+
+      ballInHandRef.current = null;
+      const curPlayer = matchRef.current.players[matchRef.current.currentPlayer];
+      matchRef.current = {
+        ...matchRef.current,
+        phase: 'aiming',
+        bannerText: TRANSLATIONS[localeRef.current].banners.cueBallPlaced(
+          curPlayer.name
+        ),
+        bannerTone: 'info',
+      };
+
+      if (onlineRef.current && onlineRef.current.myPlayerId !== null) {
+        void realtimeRoom.broadcast('ball_in_hand_update', {
+          playerId: onlineRef.current.myPlayerId,
+          x: clamped.x,
+          y: clamped.y,
+          isValid: true,
+          placed: true,
+        });
+      }
+
+      pushHudSnapshot();
+    };
+    confirmBihPlacementRef.current = () => {
+      const preview = ballInHandRef.current;
+      if (!preview || !preview.isValid) return;
+      commitBallInHandPlacement(preview);
+    };
+
     const controller = new BilliardsInputController(
       canvas,
       {
@@ -1971,48 +2022,7 @@ export function BilliardsCanvas({
             }
           }
         },
-        onBallInHandPlace: (rawPos) => {
-          if (matchRef.current.phase !== 'ball_in_hand' || !isLocalTurn()) return;
-          const clamped = clampToPlayArea(rawPos);
-          if (!isValidCueBallPlacement(clamped, ballsRef.current)) {
-            ballInHandRef.current = { x: clamped.x, y: clamped.y, isValid: false };
-            return;
-          }
-
-          const cue = ballsRef.current.find((b) => b.id === 0);
-          if (cue) {
-            cue.x = clamped.x;
-            cue.y = clamped.y;
-            cue.vx = 0;
-            cue.vy = 0;
-            cue.pocketed = false;
-            cue.sinkProgress = 0;
-            cue.sinkPocketPos = undefined;
-          }
-
-          ballInHandRef.current = null;
-          const curPlayer = matchRef.current.players[matchRef.current.currentPlayer];
-          matchRef.current = {
-            ...matchRef.current,
-            phase: 'aiming',
-            bannerText: TRANSLATIONS[localeRef.current].banners.cueBallPlaced(
-              curPlayer.name
-            ),
-            bannerTone: 'info',
-          };
-
-          if (onlineRef.current && onlineRef.current.myPlayerId !== null) {
-            void realtimeRoom.broadcast('ball_in_hand_update', {
-              playerId: onlineRef.current.myPlayerId,
-              x: clamped.x,
-              y: clamped.y,
-              isValid: true,
-              placed: true,
-            });
-          }
-
-          pushHudSnapshot();
-        },
+        onBallInHandPlace: commitBallInHandPlacement,
         onAimChange: (nextAim) => {
           if (!isLocalTurn()) return;
           const prevCharging = aimRef.current.isCharging;
@@ -2118,6 +2128,71 @@ export function BilliardsCanvas({
     let lastTime = performance.now();
     let accumulator = 0;
     const fixedDt = GAME_CONFIG.physics.fixedDt;
+
+    const updateBihConfirmButton = () => {
+      const button = bihConfirmButtonRef.current;
+      if (!button) return;
+      const preview = ballInHandRef.current;
+      const visible =
+        touchModeRef.current &&
+        matchRef.current.phase === 'ball_in_hand' &&
+        isLocalTurn() &&
+        preview !== null &&
+        preview.isValid;
+      if (!visible) {
+        if (button.style.display !== 'none') button.style.display = 'none';
+        return;
+      }
+
+      const host = canvas.parentElement;
+      if (!host) return;
+      const canvasRect = canvas.getBoundingClientRect();
+      const hostRect = host.getBoundingClientRect();
+      const scaleX = canvasRect.width / TOTAL_CANVAS_WIDTH;
+      const scaleY = canvasRect.height / TOTAL_CANVAS_HEIGHT;
+      const offsetX = canvasRect.left - hostRect.left;
+      const offsetY = canvasRect.top - hostRect.top;
+      const rail = GAME_CONFIG.table.railWidth;
+      const radius = GAME_CONFIG.physics.ballRadius;
+
+      // Use table-space coordinates so the confirm control tracks the ghost ball
+      // even when the canvas is letterboxed or the screen rotates.
+      const ballX = offsetX + (preview.x + rail) * scaleX;
+      const ballY = offsetY + (preview.y + rail) * scaleY;
+      const ballRadiusPx = radius * Math.min(scaleX, scaleY);
+
+      button.style.display = 'flex';
+      const buttonWidth = button.offsetWidth;
+      const buttonHeight = button.offsetHeight;
+      const pad = 8;
+      const gap = 12;
+      const canvasBottom = offsetY + canvasRect.height;
+
+      // Prefer directly below the ghost ball; flip above when the bottom edge is tight.
+      let top = ballY + ballRadiusPx + gap;
+      if (top + buttonHeight > canvasBottom - pad) {
+        top = ballY - ballRadiusPx - gap - buttonHeight;
+      }
+      top = Math.max(
+        offsetY + pad,
+        Math.min(top, canvasBottom - buttonHeight - pad)
+      );
+
+      let left = ballX - buttonWidth / 2;
+      const minLeft = offsetX + rail * scaleX + pad;
+      const maxLeft = offsetX + canvasRect.width - rail * scaleX - buttonWidth - pad;
+      if (maxLeft >= minLeft) {
+        left = Math.max(minLeft, Math.min(left, maxLeft));
+      } else {
+        left = Math.max(
+          offsetX + pad,
+          Math.min(left, offsetX + canvasRect.width - buttonWidth - pad)
+        );
+      }
+
+      button.style.left = `${left}px`;
+      button.style.top = `${top}px`;
+    };
 
     const tick = (now: number) => {
       const frameDt = Math.min(0.05, (now - lastTime) / 1000);
@@ -3512,6 +3587,7 @@ export function BilliardsCanvas({
         ruleMode: ruleModeRef.current,
       });
 
+      updateBihConfirmButton();
       rafId = requestAnimationFrame(tick);
     };
 
@@ -3521,6 +3597,7 @@ export function BilliardsCanvas({
       cancelAnimationFrame(rafId);
       controller.destroy();
       inputControllerRef.current = null;
+      confirmBihPlacementRef.current = null;
       if (powerSliderApiRef) {
         powerSliderApiRef.current = null;
       }
@@ -3563,6 +3640,30 @@ export function BilliardsCanvas({
               : 'cursor-crosshair'
         }`}
       />
+      {touchSeparatedMode && (
+        <button
+          ref={bihConfirmButtonRef}
+          type="button"
+          onClick={() => confirmBihPlacementRef.current?.()}
+          onPointerDown={(e) => {
+            bihConfirmPointerRef.current = e.pointerId;
+          }}
+          onPointerUp={(e) => {
+            if (bihConfirmPointerRef.current !== e.pointerId) return;
+            bihConfirmPointerRef.current = null;
+            confirmBihPlacementRef.current?.();
+          }}
+          onPointerCancel={() => {
+            bihConfirmPointerRef.current = null;
+          }}
+          className="pointer-events-auto absolute z-20 hidden min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-full border border-emerald-100/90 bg-emerald-500/90 px-3.5 text-xs font-black text-slate-950 shadow-[0_8px_24px_rgba(0,0,0,0.5)] backdrop-blur-md active:bg-emerald-400"
+        >
+          <span aria-hidden="true" className="text-sm leading-none">
+            ✓
+          </span>
+          <span>{TRANSLATIONS[locale].mobile.touchBihConfirm}</span>
+        </button>
+      )}
     </div>
   );
 }

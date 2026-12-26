@@ -53,6 +53,7 @@ function setup(initial: {
   ballInHand?: boolean;
   conveyor?: boolean;
   consumeTap?: boolean;
+  touchSeparated?: boolean;
 } = {}) {
   const state = {
     canShoot: initial.canShoot ?? true,
@@ -90,7 +91,7 @@ function setup(initial: {
       },
     },
     1,
-    true
+    initial.touchSeparated ?? true
   );
 
   return {
@@ -190,17 +191,33 @@ check('a tap consumed by a skill is not also reported as a menu tap', () => {
   qa.destroy();
 });
 
-check('ball-in-hand placement is not reported as a menu tap', () => {
+check('mobile ball-in-hand release keeps preview without auto-placing or opening the menu', () => {
   const qa = setup({ ballInHand: true });
+  qa.down(1);
+  qa.move(1, 520, 200);
+  qa.up(1, 520, 200);
+  assert.equal(qa.placed, 0, 'releasing the drag must wait for the confirm button');
+  assert.equal(qa.taps, 0);
+  // Dragging again repositions the preview, still without auto-placing.
+  qa.down(2, 300, 180);
+  qa.move(2, 320, 180);
+  qa.up(2, 320, 180);
+  assert.equal(qa.placed, 0, 'a second reposition must also wait for confirmation');
+  assert.equal(qa.taps, 0);
+  qa.state.ballInHand = false;
+  qa.down(3);
+  qa.up(3);
+  assert.equal(qa.taps, 1);
+  qa.destroy();
+});
+
+check('desktop-layout touch ball-in-hand keeps its immediate click/tap placement', () => {
+  const qa = setup({ ballInHand: true, touchSeparated: false });
   qa.down(1);
   qa.move(1, 520, 200);
   qa.up(1, 520, 200);
   assert.equal(qa.placed, 1);
   assert.equal(qa.taps, 0);
-  qa.state.ballInHand = false;
-  qa.down(2);
-  qa.up(2);
-  assert.equal(qa.taps, 1);
   qa.destroy();
 });
 

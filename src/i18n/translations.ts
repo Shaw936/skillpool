@@ -300,10 +300,12 @@ export interface Translations {
     rotateDesc: string;
     continuePortrait: string;
     pullLabel: string;
+    pullLabelHorizontal: string;
     cancelLabel: string;
     fineAimBtn: string;
     touchAimHint: string;
     touchBihHint: string;
+    touchBihConfirm: string;
     closeMenu: string;
     turnLabel: string;
     settingsSensitivityDesc: string;
@@ -778,15 +780,17 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rotateDesc: '横屏模式下球台视野更大、单指滑动瞄准更精准，右侧提供独立竖向蓄力拉杆。',
       continuePortrait: '仍要竖屏继续',
       pullLabel: '下拉蓄力',
+      pullLabelHorizontal: '向右拉蓄力',
       cancelLabel: '松手取消',
       fineAimBtn: '微调',
       touchAimHint: '单指在球台任意处滑动瞄准 · 右侧下拉蓄力出杆',
-      touchBihHint: '在球台上拖动母球预览绿圈 · 松手放置',
+      touchBihHint: '在球台上拖动母球预览 · 松手后点确认放置',
+      touchBihConfirm: '确认放置',
       closeMenu: '收起导航栏',
       turnLabel: '回合',
       settingsSensitivityDesc: '调节触屏瞄准、微调按钮和蓄力拉杆的响应速度。',
       initialBreakHint: (p1) =>
-        `${p1} 开球！单指在台面滑动瞄准，下拉右侧蓄力杆后松手击球。`,
+        `${p1} 开球！单指在台面滑动瞄准，拖动蓄力条后松手击球。`,
       mikasaAnchorHint: (name) =>
         `${name} 已在库边钉入钩索锚点！再次点按技能按钮可空中免费拉回，或直接正常击球（首撞后平面拉向锚点）。`,
       celestePickPositionPrompt:
@@ -1276,16 +1280,18 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rotateDesc: 'Landscape view maximizes the pool table, enables smooth swipe aiming, and places the Power Slider on the right.',
       continuePortrait: 'Continue in Portrait',
       pullLabel: 'PULL',
+      pullLabelHorizontal: 'Pull right to charge',
       cancelLabel: 'CANCEL',
       fineAimBtn: 'Fine',
       touchAimHint: 'Swipe anywhere on table to aim · Pull right slider to shoot',
-      touchBihHint: 'Drag cue ball on table to preview · Release to place',
+      touchBihHint: 'Drag cue ball on table to preview · Tap Place to confirm',
+      touchBihConfirm: 'Place Ball',
       closeMenu: 'Hide menu',
       turnLabel: 'TURN',
       settingsSensitivityDesc:
         'Adjusts touch aiming, Fine Aim button speed, and power-bar pull response.',
       initialBreakHint: (p1) =>
-        `${p1} to break! Swipe on the table to aim, then pull down the right power bar and release to shoot.`,
+        `${p1} to break! Swipe on the table to aim, then pull the power bar and release to shoot.`,
       mikasaAnchorHint: (name) =>
         `${name} planted an ODM rail anchor! Tap the Skill button again to fly airborne there, or shoot normally (cue zips across felt to anchor after first hit).`,
       celestePickPositionPrompt:

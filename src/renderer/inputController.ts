@@ -483,13 +483,18 @@ export class BilliardsInputController {
       return;
     }
 
-    // Touch Ball-in-Hand release: confirm placement at final dragged spot
+    // Touch Ball-in-Hand release: keep the preview at the final dragged spot.
+    // Mobile (touch-separated) placement is committed by its explicit confirm button.
     if (this.isTouchBihDragging) {
       this.isTouchBihDragging = false;
       this.activePointerId = null;
       const pt = this.clientToTable(e.clientX, e.clientY);
       if (this.callbacks.isBallInHand()) {
-        this.callbacks.onBallInHandPlace(pt);
+        if (this.touchSeparatedMode) {
+          this.callbacks.onBallInHandHover(pt);
+        } else {
+          this.callbacks.onBallInHandPlace(pt);
+        }
       }
       return;
     }

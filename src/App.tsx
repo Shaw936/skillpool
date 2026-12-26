@@ -833,6 +833,12 @@ export default function App() {
     onChangeUiModePreference,
   } = useMobileViewport();
   const mobileCompactRails = isMobileUi && viewportHeight < 300;
+  const mobilePortrait = isMobileUi && isPortrait;
+  const touchCompactButtons = mobilePortrait
+    ? viewportWidth < 340
+    : mobileCompactRails;
+  // Portrait has ample vertical room above/below the width-limited table, so keep the menu pinned.
+  const showMobileNav = mobileNavOpen || mobilePortrait;
   // Center the floating control block in the letterbox bands when the screen is wider than the table.
   const mobileRailOffset = Math.max(
     mobileCompactRails ? 2 : 6,
@@ -863,7 +869,7 @@ export default function App() {
 
   useEffect(() => {
     setMobileNavOpen(false);
-  }, [screen, matchVersion, isMobileUi]);
+  }, [screen, matchVersion, isMobileUi, isPortrait]);
 
   // A long roster page can leave the browser scrolled when the match mounts (notably Firefox Android).
   // Keep the full-screen match layer viewport-fixed and reset document scroll on every screen change.
@@ -1360,7 +1366,7 @@ export default function App() {
           : th.cdShort(activeSkill.cooldownRemaining);
   const mobileShotDisabled = match.phase !== 'aiming' || !isMyTurn;
   const mobileShotBaseClass = `pointer-events-auto ${
-    mobileCompactRails ? 'w-12' : 'w-14'
+    touchCompactButtons ? 'w-12' : 'w-14'
   } h-11 rounded-xl px-1 text-[10px] font-bold border backdrop-blur-md flex items-center justify-center transition shrink-0`;
   const mobileShotDisabledClass =
     'bg-slate-900/40 border-white/10 text-slate-500 cursor-not-allowed';
@@ -1397,7 +1403,9 @@ export default function App() {
               locale={locale}
               cueSensitivity={cueSensitivity}
               touchSeparatedMode={true}
-              onSurfaceTap={() => setMobileNavOpen(true)}
+              onSurfaceTap={
+                mobilePortrait ? undefined : () => setMobileNavOpen(true)
+              }
               characters={characters}
               playerNames={playerNames}
               onlineSession={onlineSession}
@@ -1413,7 +1421,7 @@ export default function App() {
           </div>
 
           {/* A tiny turn chip lives in the side band by default; full banners stay in the menu overlay. */}
-          {!mobileNavOpen && (
+          {!showMobileNav && (
             <>
                   <div
                     role="status"
@@ -1445,31 +1453,43 @@ export default function App() {
                 </>
               )}
 
-              {!mobileNavOpen && (
-                <div className="pointer-events-none absolute inset-x-0 top-1 z-20">
+              {(!mobileNavOpen || mobilePortrait) && (
+                <div
+                  className={`pointer-events-none absolute inset-x-0 z-20 ${
+                    mobilePortrait ? 'top-[148px]' : 'top-1'
+                  }`}
+                >
                   {renderToastBadge()}
                 </div>
               )}
 
-              {/* Hidden-by-default top navigation overlay */}
-              {mobileNavOpen && (
+              {/* Landscape: hidden-by-default tap overlay. Portrait: pinned top menu. */}
+              {showMobileNav && (
                 <>
-                  <button
-                    type="button"
-                    aria-label={tmob.closeMenu}
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      setMobileNavOpen(false);
-                    }}
-                    className="absolute inset-0 z-30 cursor-default bg-slate-950/20"
-                  />
+                  {mobileNavOpen && !mobilePortrait && (
+                    <button
+                      type="button"
+                      aria-label={tmob.closeMenu}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        setMobileNavOpen(false);
+                      }}
+                      className="absolute inset-0 z-30 cursor-default bg-slate-950/20"
+                    />
+                  )}
                   <header
                     className="absolute inset-x-0 top-0 z-40 border-b border-white/10 bg-slate-950/80 px-2 pb-2 pt-2 shadow-[0_12px_36px_rgba(0,0,0,0.35)] backdrop-blur-md"
                   >
-                    <div className="flex w-full items-center justify-between gap-1.5">
+                    <div
+                      className={`flex w-full items-center justify-between gap-1.5 ${
+                        mobilePortrait ? 'flex-wrap' : ''
+                      }`}
+                    >
                       {/* P1 Compact Pill */}
                       <div
                         className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl border min-w-0 flex-1 ${
+                          mobilePortrait ? 'order-1' : ''
+                        } ${
                           match.currentPlayer === 1 && match.phase !== 'game_over'
                             ? 'bg-emerald-950/70 border-emerald-400/75 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
                             : 'bg-slate-900/75 border-white/10 opacity-70'
@@ -1503,7 +1523,13 @@ export default function App() {
                       </div>
 
                       {/* Center Utility Controls (44x44px touch targets) */}
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div
+                        className={
+                          mobilePortrait
+                            ? 'order-3 flex w-full flex-wrap items-center justify-center gap-1'
+                            : 'flex items-center gap-1 shrink-0'
+                        }
+                      >
                         <button
                           type="button"
                           onClick={handleToggleUiMode}
@@ -1592,6 +1618,8 @@ export default function App() {
                       {/* P2 Compact Pill */}
                       <div
                         className={`flex items-center flex-row-reverse gap-1.5 px-2.5 py-1 rounded-xl border min-w-0 flex-1 text-right ${
+                          mobilePortrait ? 'order-2' : ''
+                        } ${
                           match.currentPlayer === 2 && match.phase !== 'game_over'
                             ? 'bg-sky-950/70 border-sky-400/75 shadow-[0_0_12px_rgba(56,189,248,0.25)]'
                             : 'bg-slate-900/75 border-white/10 opacity-70'
@@ -1639,16 +1667,27 @@ export default function App() {
                 </>
               )}
 
-              {/* Floating touch controls: centered in the side bands when available */}
-              {!mobileNavOpen && (
+              {/* Floating touch controls: landscape side bands, or portrait bottom dock */}
+              {(mobilePortrait || !mobileNavOpen) && (
                 <>
               <div
-                className={`pointer-events-none absolute inset-y-0 z-20 ${
-                  mobileCompactRails
-                    ? 'grid auto-cols-max grid-flow-col grid-rows-[auto_auto_auto] place-content-center gap-1'
-                    : 'flex flex-col items-center justify-center gap-1.5'
-                }`}
-                style={mobileRailLeft}
+                className={
+                  mobilePortrait
+                    ? 'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2 px-2 pb-2'
+                    : 'contents'
+                }
+              >
+              <div
+                className={
+                  mobilePortrait
+                    ? 'pointer-events-none flex w-full items-center justify-center gap-1.5'
+                    : `pointer-events-none absolute inset-y-0 z-20 ${
+                        mobileCompactRails
+                          ? 'grid auto-cols-max grid-flow-col grid-rows-[auto_auto_auto] place-content-center gap-1'
+                          : 'flex flex-col items-center justify-center gap-1.5'
+                      }`
+                }
+                style={mobilePortrait ? undefined : mobileRailLeft}
               >
                 <button
                   type="button"
@@ -1656,7 +1695,7 @@ export default function App() {
                   onClick={handleToggleSkill}
                   title={mobileSkillLabel}
                   className={`pointer-events-auto flex ${
-                    mobileCompactRails ? 'h-12 w-12' : 'h-14 w-14'
+                    touchCompactButtons ? 'h-12 w-12' : 'h-14 w-14'
                   } shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border p-1 text-[9px] font-black leading-none backdrop-blur-md transition ${
                     activeSkill.isArmed
                       ? activeSkill.characterId === 'lawrence'
@@ -1708,7 +1747,7 @@ export default function App() {
                   title={tmob.fineAimBtn}
                   onClick={() => powerSliderApiRef.current?.toggleFineAim()}
                   className={`pointer-events-auto flex h-11 ${
-                    mobileCompactRails ? 'w-12' : 'w-14'
+                    touchCompactButtons ? 'w-12' : 'w-14'
                   } shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border p-1 text-[10px] font-bold backdrop-blur-md transition ${
                     hud.isPrecisionMode
                       ? 'bg-sky-500/45 border-sky-400 text-sky-50 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
@@ -1774,10 +1813,14 @@ export default function App() {
               </div>
 
               <div
-                className="pointer-events-none absolute top-1/2 z-20 h-[min(calc(100dvh-1rem),360px)] -translate-y-1/2"
-                style={mobileRailRight}
+                className={
+                  mobilePortrait
+                    ? 'pointer-events-auto w-full max-w-[460px]'
+                    : 'pointer-events-none absolute top-1/2 z-20 h-[min(calc(100dvh-1rem),360px)] -translate-y-1/2'
+                }
+                style={mobilePortrait ? undefined : mobileRailRight}
               >
-                <div className="pointer-events-auto h-full">
+                <div className={mobilePortrait ? '' : 'pointer-events-auto h-full'}>
                   <MobilePowerSlider
                     disabled={
                       match.phase !== 'aiming' ||
@@ -1788,7 +1831,8 @@ export default function App() {
                     }
                     power={hud.aimPower}
                     isBoosted={isLawrencePower}
-                    pullLabel={tmob.pullLabel}
+                    orientation={mobilePortrait ? 'horizontal' : 'vertical'}
+                    pullLabel={mobilePortrait ? tmob.pullLabelHorizontal : tmob.pullLabel}
                     cancelLabel={tmob.cancelLabel}
                     onChangePower={(p, charging) =>
                       powerSliderApiRef.current?.setPower(p, charging)
@@ -1797,6 +1841,7 @@ export default function App() {
                     onCancel={() => powerSliderApiRef.current?.cancel()}
                   />
                 </div>
+              </div>
               </div>
             </>
           )}
