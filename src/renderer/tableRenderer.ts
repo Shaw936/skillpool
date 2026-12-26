@@ -2011,6 +2011,27 @@ function drawTrajectoryPreview(
     ctx.arc(lastSeg.to.x, lastSeg.to.y, isJebsonInsight ? 4 : 2.8, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(250, 204, 21, 0.98)';
     ctx.fill();
+
+    // Short mobile target guide: add a clear arrowhead so the post-impact direction reads at a glance.
+    if (!isJebsonInsight) {
+      const tipAngle = Math.atan2(lastSeg.to.y - lastSeg.from.y, lastSeg.to.x - lastSeg.from.x);
+      const headLen = 8;
+      ctx.beginPath();
+      ctx.moveTo(lastSeg.to.x, lastSeg.to.y);
+      ctx.lineTo(
+        lastSeg.to.x - headLen * Math.cos(tipAngle - 0.5),
+        lastSeg.to.y - headLen * Math.sin(tipAngle - 0.5)
+      );
+      ctx.moveTo(lastSeg.to.x, lastSeg.to.y);
+      ctx.lineTo(
+        lastSeg.to.x - headLen * Math.cos(tipAngle + 0.5),
+        lastSeg.to.y - headLen * Math.sin(tipAngle + 0.5)
+      );
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.96)';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
   }
 
   // 4. Cue ball post-impact deflection path

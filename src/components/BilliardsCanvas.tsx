@@ -3421,7 +3421,9 @@ export function BilliardsCanvas({
                 ? GAME_CONFIG.aim.jebsonPreview
                 : isYunArmed
                   ? GAME_CONFIG.aim.yunPreview
-                  : GAME_CONFIG.aim.normalPreview,
+                  : touchModeRef.current
+                    ? GAME_CONFIG.aim.mobileNormalPreview
+                    : GAME_CONFIG.aim.normalPreview,
               undefined,
               aimGhostGroup,
               aimGhostEight,
