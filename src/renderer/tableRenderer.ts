@@ -307,6 +307,11 @@ export function renderBilliardsScene(
     drawBall(ctx, cueBall, isYunGhost, false);
   }
 
+  // 7a. Celeste: white forward centerline while aiming, kept above balls.
+  if (conveyorPreview?.stage === 'direction') {
+    drawConveyorAimGuide(ctx, conveyorPreview, performance.now() / 1000, playWidth, playHeight);
+  }
+
   // 7b. Rudeus saved phantom clone cue balls & interactive cue-ball selection rings
   if (rudeusSavedClones) {
     drawRudeusSavedClones(
@@ -583,6 +588,39 @@ function drawConveyorPreview(
   ctx.arc(0, 0, 7, 0, Math.PI * 2);
   ctx.stroke();
 
+  ctx.restore();
+}
+
+function drawConveyorAimGuide(
+  ctx: CanvasRenderingContext2D,
+  preview: ConveyorPreviewState,
+  timeSeconds: number,
+  playWidth: number,
+  playHeight: number
+): void {
+  const { beltLength } = GAME_CONFIG.skills.celeste;
+  const startX = beltLength / 2;
+  const rayLength =
+    Math.hypot(playWidth, playHeight) + GAME_CONFIG.table.railWidth * 2 + beltLength;
+  const dashLength = 10;
+  const dashGap = 9;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, playWidth, playHeight);
+  ctx.clip();
+  ctx.translate(preview.x, preview.y);
+  ctx.rotate(preview.angleRad);
+  ctx.lineCap = 'round';
+  ctx.setLineDash([dashLength, dashGap]);
+  ctx.lineDashOffset = -(timeSeconds * 42) % (dashLength + dashGap);
+
+  ctx.beginPath();
+  ctx.moveTo(startX, 0);
+  ctx.lineTo(startX + rayLength, 0);
+  ctx.strokeStyle = GAME_CONFIG.visuals.ballColors[0];
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
   ctx.restore();
 }
 

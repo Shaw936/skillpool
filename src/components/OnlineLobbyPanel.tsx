@@ -4,6 +4,7 @@ import {
   Anchor,
   Bomb,
   Check,
+  ChevronsRight,
   Copy,
   Eye,
   Flame,
@@ -12,7 +13,6 @@ import {
   Link2,
   Loader2,
   LogOut,
-  MoveRight,
   Play,
   PlusCircle,
   Snowflake,
@@ -689,7 +689,7 @@ export function OnlineLobbyPanel({
                     ) : id === 'mikasa' ? (
                       <Anchor className={cls} />
                     ) : id === 'celeste' ? (
-                      <MoveRight className={cls} />
+                      <ChevronsRight className={cls} />
                     ) : (
                       <Eye className={cls} />
                     );

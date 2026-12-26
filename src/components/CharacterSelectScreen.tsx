@@ -2,13 +2,13 @@ import {
   Anchor,
   Bomb,
   Check,
+  ChevronsRight,
   Eye,
   Flame,
   Ghost,
   Globe,
   Layers,
   Monitor,
-  MoveRight,
   Play,
   Settings,
   Shield,
@@ -199,7 +199,7 @@ export function CharacterSelectScreen({
       case 'mikasa':
         return <Anchor className={sizeClass} />;
       case 'celeste':
-        return <MoveRight className={sizeClass} />;
+        return <ChevronsRight className={sizeClass} />;
       default:
         return <Eye className={sizeClass} />;
     }

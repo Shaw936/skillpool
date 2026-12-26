@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Bomb,
   CheckCircle2,
+  ChevronsRight,
   Crosshair,
   Eye,
   Flag,
@@ -15,7 +16,6 @@ import {
   Layers,
   Loader2,
   LogOut,
-  MoveRight,
   RotateCcw,
   Settings,
   Smartphone,
@@ -322,7 +322,7 @@ function PlayerHudCard({
                 ) : isMikasa ? (
                   <Anchor className="w-2.5 h-2.5" />
                 ) : isCeleste ? (
-                  <MoveRight className="w-2.5 h-2.5" />
+                  <ChevronsRight className="w-2.5 h-2.5" />
                 ) : (
                   <Eye className="w-2.5 h-2.5" />
                 )}
@@ -1175,7 +1175,7 @@ export default function App() {
     ) : isCelestePlacing && isMyTurn ? (
       <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30 w-max max-w-[94%]">
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl font-bold text-[10px] sm:text-xs tracking-wide border bg-fuchsia-950/95 text-fuchsia-100 border-fuchsia-400 shadow-[0_0_24px_rgba(232,121,249,0.55)]">
-          <MoveRight className="w-4 h-4 text-fuchsia-200 animate-pulse shrink-0" />
+          <ChevronsRight className="w-4 h-4 text-fuchsia-200 animate-pulse shrink-0" />
           <span>
             {celesteStage === 'position'
               ? th.celestePickPositionPrompt
@@ -1472,7 +1472,7 @@ export default function App() {
               ) : activeSkill.characterId === 'mikasa' ? (
                 <Anchor className="w-4 h-4 shrink-0" />
               ) : activeSkill.characterId === 'celeste' ? (
-                <MoveRight className="w-4 h-4 shrink-0" />
+                <ChevronsRight className="w-4 h-4 shrink-0" />
               ) : (
                 <Eye className="w-4 h-4 shrink-0" />
               )}
