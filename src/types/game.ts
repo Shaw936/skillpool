@@ -16,7 +16,8 @@ export type CharacterId =
   | 'rudeus'
   | 'esdeath'
   | 'reze'
-  | 'mikasa';
+  | 'mikasa'
+  | 'celeste';
 
 export type ShotMode = 'normal' | 'jump' | 'curve_left' | 'curve_right';
 
@@ -161,6 +162,23 @@ export interface RezeBombTriggerEvent {
   kind: 'cue_boost' | 'own_burn' | 'opp_shockwave';
   ballId: number;
   owner: PlayerId;
+}
+
+/**
+ * Celeste's directional acceleration guide belt on the felt.
+ * It attracts every grounded ball on it toward the centerline, and accelerates the cue ball
+ * plus balls struck by it along the arrow until the owner's next turn starts.
+ */
+export interface ConveyorBeltState {
+  id: number;
+  owner: PlayerId;
+  x: number;
+  y: number;
+  /** Unit travel direction along the belt */
+  dirX: number;
+  dirY: number;
+  /** True once control has passed to the opponent; the belt expires when it returns to owner */
+  awaitingOwnerNextTurn: boolean;
 }
 
 /** Planted rail anchor marker placed by Mikasa's 1st skill press */
@@ -366,5 +384,3 @@ export interface IncinerationEffect {
   life: number;
   maxLife: number;
 }
-
-

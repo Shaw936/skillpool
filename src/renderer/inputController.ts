@@ -13,6 +13,12 @@ export interface InputCallbacks {
   onBallInHandPlace: (pos: Vec2) => void;
   /** Optional intercept for table taps (e.g. Esdeath selecting/switching a pocket to seal). Return true to consume. */
   onTableTap?: (pos: Vec2) => boolean;
+  /** Celeste conveyor placement mode: hover previews, click/tap confirms, right-click cancels */
+  isPlacingConveyor?: () => boolean;
+  onConveyorHover?: (pos: Vec2) => void;
+  onConveyorConfirm?: (pos: Vec2) => void;
+  onConveyorCancel?: () => void;
+  onConveyorRotate?: (deltaRad: number) => void;
   onAimChange: (aim: AimState) => void;
   onShoot: (angleRad: number, normalizedPower: number) => void;
 }
@@ -43,6 +49,8 @@ export class BilliardsInputController {
   private isSpaceCharging = false;
   private touchSeparatedMode = false;
   private sensitivity = 1.0;
+  private isTouchBeltDragging = false;
+  private lastPointerTable: Vec2 | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -106,6 +114,11 @@ export class BilliardsInputController {
     return { ...this.aim };
   }
 
+  /** Last table-space pointer position, used to start a skill placement under the cursor. */
+  public getLastTablePoint(): Vec2 | null {
+    return this.lastPointerTable ? { ...this.lastPointerTable } : null;
+  }
+
   /**
    * Called once per animation frame to smoothly advance Spacebar hold-to-charge.
    * Charges smoothly at `spaceChargeRate * sensitivity` and holds steady at 100% when full.
@@ -132,7 +145,8 @@ export class BilliardsInputController {
       this.aim.power === 0 &&
       !this.isSpaceCharging &&
       !this.isTouchAiming &&
-      !this.isTouchBihDragging
+      !this.isTouchBihDragging &&
+      !this.isTouchBeltDragging
     ) {
       return;
     }
@@ -143,6 +157,7 @@ export class BilliardsInputController {
     this.activePointerId = null;
     this.isTouchAiming = false;
     this.isTouchBihDragging = false;
+    this.isTouchBeltDragging = false;
     this.lastTouchClient = null;
     this.isSpaceCharging = false;
     this.callbacks.onAimChange(this.getAimState());
@@ -154,6 +169,7 @@ export class BilliardsInputController {
     window.removeEventListener('pointerup', this.handlePointerUp);
     window.removeEventListener('pointercancel', this.handlePointerCancel);
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
+    this.canvas.removeEventListener('wheel', this.handleWheel);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
   }
@@ -164,6 +180,7 @@ export class BilliardsInputController {
     window.addEventListener('pointerup', this.handlePointerUp);
     window.addEventListener('pointercancel', this.handlePointerCancel);
     this.canvas.addEventListener('contextmenu', this.handleContextMenu);
+    this.canvas.addEventListener('wheel', this.handleWheel, { passive: false });
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
   }
@@ -186,15 +203,34 @@ export class BilliardsInputController {
   }
 
   private handleContextMenu = (e: MouseEvent): void => {
-    // Right-click cancels an in-progress charge cleanly
+    // Right-click cancels an in-progress charge or conveyor placement cleanly
+    e.preventDefault();
+    if (this.callbacks.isPlacingConveyor?.()) {
+      this.callbacks.onConveyorCancel?.();
+      return;
+    }
     if (this.aim.isCharging) {
-      e.preventDefault();
       this.resetCharge();
     }
   };
 
+  private handleWheel = (e: WheelEvent): void => {
+    if (!this.callbacks.isPlacingConveyor?.()) return;
+    e.preventDefault();
+    if (e.deltaY === 0) return;
+    const step =
+      ((GAME_CONFIG.skills.celeste.rotateStepDeg * Math.PI) / 180) *
+      (e.shiftKey ? 0.34 : 1);
+    this.callbacks.onConveyorRotate?.(Math.sign(e.deltaY) * step);
+  };
+
   private handlePointerDown = (e: PointerEvent): void => {
     if (e.button === 2) {
+      if (this.callbacks.isPlacingConveyor?.()) {
+        e.preventDefault();
+        this.callbacks.onConveyorCancel?.();
+        return;
+      }
       if (this.aim.isCharging) {
         e.preventDefault();
         this.resetCharge();
@@ -209,6 +245,24 @@ export class BilliardsInputController {
     }
 
     const pt = this.clientToTable(e.clientX, e.clientY);
+    this.lastPointerTable = pt;
+    if (this.callbacks.isPlacingConveyor?.()) {
+      const isTouchGesture = e.pointerType === 'touch' || this.touchSeparatedMode;
+      if (isTouchGesture) {
+        this.activePointerId = e.pointerId;
+        this.isTouchBeltDragging = true;
+        try {
+          this.canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic events without pointer capture support
+        }
+        this.callbacks.onConveyorHover?.(pt);
+      } else {
+        this.callbacks.onConveyorHover?.(pt);
+        this.callbacks.onConveyorConfirm?.(pt);
+      }
+      return;
+    }
     if (this.callbacks.onTableTap?.(pt)) {
       return;
     }
@@ -283,6 +337,13 @@ export class BilliardsInputController {
     }
 
     const pt = this.clientToTable(e.clientX, e.clientY);
+    this.lastPointerTable = pt;
+    if (this.callbacks.isPlacingConveyor?.()) {
+      if (e.pointerType !== 'touch' || this.isTouchBeltDragging) {
+        this.callbacks.onConveyorHover?.(pt);
+      }
+      return;
+    }
 
     if (this.callbacks.isBallInHand()) {
       if (this.isTouchBihDragging || e.pointerType !== 'touch') {
@@ -361,6 +422,16 @@ export class BilliardsInputController {
 
   private handlePointerUp = (e: PointerEvent): void => {
     if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
+
+    // Touch conveyor placement: drag to position the preview, release to confirm
+    if (this.isTouchBeltDragging) {
+      this.isTouchBeltDragging = false;
+      this.activePointerId = null;
+      if (this.callbacks.isPlacingConveyor?.()) {
+        this.callbacks.onConveyorConfirm?.(this.clientToTable(e.clientX, e.clientY));
+      }
+      return;
+    }
 
     // Touch Ball-in-Hand release: confirm placement at final dragged spot
     if (this.isTouchBihDragging) {

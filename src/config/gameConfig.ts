@@ -254,6 +254,58 @@ export const GAME_CONFIG = {
       /** Grab radius multiplier around cue ball (2.35x ballRadius) to drag balls along the path */
       dragGrabRadiusRatio: 2.35,
     },
+    celeste: {
+      id: 'celeste' as const,
+      name: 'Celeste',
+      title: '蔚蓝',
+      /** Cooldown in own shots/turns after placing a conveyor belt */
+      cooldownShots: 2,
+      /** Ready at match start */
+      initialCooldown: 0,
+      /** Conveyor surface length along its travel direction (px) */
+      beltLength: 210,
+      /** Conveyor surface width across the travel direction (px) */
+      beltWidth: 72,
+      /**
+       * Three belt-force tiers:
+       * - cue: the real cue ball gets strong along-arrow drive plus centerline pull.
+       * - cueHit: object balls struck by the real cue ball this shot get medium drive.
+       * - other: untouched balls get ONLY centerline attraction, never along-arrow
+       *   acceleration or an entry kick; they coast on ordinary felt friction.
+       * alongAccel (px/s²) builds speed along the arrow up to maxSpeed (px/s), with a
+       * one-time entryBoost (px/s) kick when first getting on a belt during a shot.
+       * The belt also steers sideways speed toward the centerline every step: farther
+       * off-center means a faster pull, up to centerSpeed (px/s) at the belt edge, with
+       * lateral acceleration limited by centerAccel (px/s²).
+       */
+      drive: {
+        cue: {
+          alongAccel: 1650,
+          maxSpeed: 470,
+          entryBoost: 120,
+          centerAccel: 1650,
+          centerSpeed: 260,
+        },
+        cueHit: {
+          alongAccel: 1100,
+          maxSpeed: 360,
+          entryBoost: 100,
+          centerAccel: 1100,
+          centerSpeed: 200,
+        },
+        other: {
+          alongAccel: 0,
+          maxSpeed: 0,
+          entryBoost: 0,
+          centerAccel: 480,
+          centerSpeed: 120,
+        },
+      },
+      /** Rotation step for optional fine adjustment with mouse wheel / R (degrees) */
+      rotateStepDeg: 15,
+      /** Pointer must move this far from the belt center before it overrides the aim direction (px) */
+      directionMinRadius: 18,
+    },
   },
 
   visuals: {
