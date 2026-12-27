@@ -62,6 +62,7 @@ import {
   TRANSLATIONS,
   type Locale,
 } from './i18n/translations';
+import { splitBannerMessage } from './i18n/bannerCallout';
 import { readRoomCodeFromUrl, realtimeRoom } from './network/realtimeRoom';
 import {
   MAX_SPECTATORS,
@@ -92,6 +93,14 @@ import type {
 
 const LOCALE_STORAGE_KEY = 'skill-billiards-locale';
 const SENSITIVITY_STORAGE_KEY = 'skill-billiards-sensitivity';
+
+type CalloutTone = 'info' | 'success' | 'warning' | 'danger';
+
+interface EventCallout {
+  id: number;
+  text: string;
+  tone: CalloutTone;
+}
 
 function readInitialUiModePreference(): UiModePreference {
   try {
@@ -1034,6 +1043,7 @@ export default function App() {
   const [activeToast, setActiveToast] = useState<
     'dominant_streak' | 'cooldown_refresh' | 'rudeus_refresh' | 'esdeath_refresh' | 'mikasa_refresh' | null
   >(null);
+  const [eventCallout, setEventCallout] = useState<EventCallout | null>(null);
 
   useEffect(() => {
     const toast = hud.match.eventToast;
@@ -1048,6 +1058,32 @@ export default function App() {
     }, 2400);
     return () => window.clearTimeout(timer);
   }, [hud.match.eventToast, hud.match.eventToastId]);
+
+  useEffect(() => {
+    if (screen !== 'match' || !hud.match.bannerText) return;
+    if (hud.match.eventToast) {
+      setEventCallout(null);
+      return;
+    }
+    const id = Date.now();
+    setEventCallout({
+      id,
+      text: hud.match.bannerText,
+      tone: hud.match.bannerTone,
+    });
+    const timer = window.setTimeout(() => {
+      setEventCallout((current) => (current?.id === id ? null : current));
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [
+    screen,
+    matchVersion,
+    hud.match.bannerText,
+    hud.match.bannerTone,
+    hud.match.eventToast,
+    hud.match.turnNumber,
+    hud.match.currentPlayer,
+  ]);
 
   const handleHudUpdate = useCallback((snapshot: GameHudSnapshot) => {
     setHud(snapshot);
@@ -1274,6 +1310,74 @@ export default function App() {
         (activeSkill.characterId !== 'celeste' || isCelestePlacing)
       : activeSkillReady);
 
+  const initialBreakMessage = TRANSLATIONS[locale].banners.initialBreak(p1.name);
+
+  const renderEventCallout = () => {
+    if (!eventCallout) return null;
+    const displayText =
+      isMobileUi && !isSnooker && eventCallout.text === initialBreakMessage
+        ? tmob.initialBreakHint(p1.name)
+        : eventCallout.text;
+    const { title, detail } = splitBannerMessage(displayText);
+    const style = {
+      info: {
+        frame: 'border-sky-300/55 bg-slate-950/90 shadow-[0_18px_55px_rgba(56,189,248,0.28)]',
+        title: 'text-sky-50',
+        icon: 'text-sky-300',
+      },
+      success: {
+        frame: 'border-emerald-300/55 bg-emerald-950/90 shadow-[0_18px_55px_rgba(16,185,129,0.32)]',
+        title: 'text-emerald-50',
+        icon: 'text-emerald-300',
+      },
+      warning: {
+        frame: 'border-amber-300/55 bg-amber-950/90 shadow-[0_18px_55px_rgba(245,158,11,0.3)]',
+        title: 'text-amber-50',
+        icon: 'text-amber-300',
+      },
+      danger: {
+        frame: 'border-rose-300/55 bg-rose-950/90 shadow-[0_18px_55px_rgba(244,63,94,0.32)]',
+        title: 'text-rose-50',
+        icon: 'text-rose-300',
+      },
+    }[eventCallout.tone];
+    const Icon =
+      eventCallout.tone === 'danger'
+        ? AlertTriangle
+        : eventCallout.tone === 'warning'
+          ? Sparkles
+          : eventCallout.tone === 'success'
+            ? CheckCircle2
+            : Crosshair;
+    return (
+      <div
+        key={eventCallout.id}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="pointer-events-none absolute left-1/2 top-3 z-30 w-full -translate-x-1/2 px-3"
+      >
+        <div className="animate-event-callout flex justify-center">
+          <div
+            className={`inline-flex max-w-[min(92vw,42rem)] flex-col items-center rounded-2xl border px-4 py-2 text-center backdrop-blur-md ${style.frame}`}
+          >
+            <div
+              className={`flex items-center justify-center gap-2 text-base font-black tracking-wide sm:text-xl ${style.title}`}
+            >
+              <Icon className={`h-4 w-4 shrink-0 sm:h-5 sm:w-5 ${style.icon}`} />
+              <span>{title}</span>
+            </div>
+            {detail && (
+              <div className="mt-0.5 max-w-[34rem] text-[11px] font-medium leading-snug text-slate-300 sm:text-xs">
+                {detail}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const renderToastBadge = () =>
     hud.rudeusNeedsCueChoice && isMyTurn ? (
       <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30">
@@ -1339,9 +1443,10 @@ export default function App() {
           </span>
         </div>
       </div>
+    ) : eventCallout ? (
+      renderEventCallout()
     ) : null;
 
-  const initialBreakMessage = TRANSLATIONS[locale].banners.initialBreak(p1.name);
   const mobileStatusText =
     !isSnooker && match.phase === 'aiming' && match.bannerText === initialBreakMessage
       ? tmob.initialBreakHint(p1.name)
@@ -1456,7 +1561,7 @@ export default function App() {
               {(!mobileNavOpen || mobilePortrait) && (
                 <div
                   className={`pointer-events-none absolute inset-x-0 z-20 ${
-                    mobilePortrait ? 'top-[148px]' : 'top-1'
+                    mobilePortrait ? 'top-[100px]' : 'top-1'
                   }`}
                 >
                   {renderToastBadge()}
@@ -1653,16 +1758,18 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div
-                      className={`mt-1.5 flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${bannerStyles}`}
-                    >
-                      <span className="truncate">{mobileStatusText}</span>
-                      {onlineSession && (
-                        <span className="shrink-0 font-mono text-[10px] font-bold text-sky-200">
-                          {onlineSession.roomCode}
-                        </span>
-                      )}
-                    </div>
+                    {!mobilePortrait && (
+                      <div
+                        className={`mt-1.5 flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${bannerStyles}`}
+                      >
+                        <span className="truncate">{mobileStatusText}</span>
+                        {onlineSession && (
+                          <span className="shrink-0 font-mono text-[10px] font-bold text-sky-200">
+                            {onlineSession.roomCode}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </header>
                 </>
               )}
@@ -1934,6 +2041,16 @@ export default function App() {
                     : to.spectatorsCount(spectatorCount, MAX_SPECTATORS)}
                 </span>
               )}
+              {isOnline && !isMyTurn && match.phase !== 'game_over' && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-200 border border-amber-400/35 whitespace-nowrap">
+                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                  {hud.awaitingTurnSync
+                    ? to.syncingTurnResult
+                    : match.phase === 'ball_in_hand'
+                      ? to.waitingOpponentBallInHand
+                      : to.waitingOpponentShot}
+                </span>
+              )}
               {isSnooker ? (
                 <>
                   <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-400/35">
@@ -2076,38 +2193,6 @@ export default function App() {
           />
         </div>
 
-        {/* Turn / Skill / Foul Event Banner */}
-        <div
-          className={`w-full rounded-xl px-4 py-2 border text-xs font-medium flex items-center justify-between gap-3 transition-colors ${bannerStyles}`}
-        >
-          <div className="flex items-center gap-2">
-            {match.bannerTone === 'danger' ? (
-              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
-            ) : match.bannerTone === 'warning' ? (
-              <Sparkles className="w-4 h-4 shrink-0 text-orange-400" />
-            ) : match.bannerTone === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-            ) : (
-              <Crosshair className="w-4 h-4 shrink-0 text-sky-400" />
-            )}
-            <span>{match.bannerText}</span>
-          </div>
-
-          {isOnline && !isMyTurn && match.phase !== 'game_over' ? (
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/35 whitespace-nowrap">
-              <Loader2 className="w-3 h-3 animate-spin" />
-              {hud.awaitingTurnSync
-                ? to.syncingTurnResult
-                : match.phase === 'ball_in_hand'
-                  ? to.waitingOpponentBallInHand
-                  : to.waitingOpponentShot}
-            </span>
-          ) : (
-            <span className="text-[11px] font-semibold opacity-70 whitespace-nowrap">
-              8-Ball Skill Pool
-            </span>
-          )}
-        </div>
       </header>
 
       {/* Main 2D Pool Table Canvas + Floating Skill Highlight Toast */}

@@ -138,3 +138,29 @@
 .animate-char-shimmer {
   animation: char-tile-shimmer 2.6s ease-in-out infinite;
 }
+
+@keyframes event-callout-float {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0) scale(1.03);
+  }
+  22% {
+    transform: translateY(0) scale(1);
+  }
+  78% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.98);
+  }
+}
+
+.animate-event-callout {
+  animation: event-callout-float 3s cubic-bezier(0.22, 0.8, 0.26, 1) both;
+}

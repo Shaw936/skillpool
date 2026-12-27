@@ -22,6 +22,7 @@ import { DEFAULT_PLAYER_NAMES, TRANSLATIONS, type Locale } from '../i18n/transla
 import type { GameMode } from '../network/types';
 import { formatCharacterName } from '../skills/skillManager';
 import type { CharacterId, PlayerId, RuleMode } from '../types/game';
+import { SkillBulletText } from './SkillBulletText';
 import {
   OnlineLobbyPanel,
   type OnlineMatchStartConfig,
@@ -76,18 +77,14 @@ export function CharacterSelectScreen({
     skillName: string;
     summary: string;
     bullets: string[];
-    stats: Array<{ label: string; value: number }>;
   }> = (
     ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste'] as CharacterId[]
   ).map((id) => {
     const copy = t[id];
-    const touchCopy = isMobileUi ? t.touchCharacterText?.[id] : undefined;
     return {
       id,
       name: formatCharacterName(id, locale),
       ...copy,
-      summary: touchCopy?.summary ?? copy.summary,
-      bullets: copy.bullets.map((line, index) => touchCopy?.bulletOverrides?.[index] ?? line),
     };
   });
 
@@ -103,7 +100,6 @@ export function CharacterSelectScreen({
           tag: 'bg-orange-500/20 text-orange-200 border-orange-400/35',
           check: 'bg-orange-500 border-orange-300 text-slate-950',
           dot: 'bg-orange-400',
-          bar: 'bg-orange-400',
         };
       case 'yun':
         return {
@@ -115,7 +111,6 @@ export function CharacterSelectScreen({
           tag: 'bg-violet-500/20 text-violet-200 border-violet-400/35',
           check: 'bg-violet-400 border-violet-200 text-slate-950',
           dot: 'bg-violet-400',
-          bar: 'bg-violet-400',
         };
       case 'rudeus':
         return {
@@ -127,7 +122,6 @@ export function CharacterSelectScreen({
           tag: 'bg-teal-500/20 text-teal-200 border-teal-400/35',
           check: 'bg-teal-400 border-teal-200 text-slate-950',
           dot: 'bg-teal-400',
-          bar: 'bg-teal-400',
         };
       case 'esdeath':
         return {
@@ -139,7 +133,6 @@ export function CharacterSelectScreen({
           tag: 'bg-[#38bdf8]/20 text-[#e0f2fe] border-[#38bdf8]/45',
           check: 'bg-[#38bdf8] border-[#e0f2fe] text-slate-950',
           dot: 'bg-[#7dd3fc]',
-          bar: 'bg-[#38bdf8]',
         };
       case 'reze':
         return {
@@ -151,7 +144,6 @@ export function CharacterSelectScreen({
           tag: 'bg-rose-500/20 text-rose-200 border-rose-400/40',
           check: 'bg-rose-500 border-rose-200 text-slate-950',
           dot: 'bg-rose-400',
-          bar: 'bg-rose-400',
         };
       case 'mikasa':
         return {
@@ -163,7 +155,6 @@ export function CharacterSelectScreen({
           tag: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
           check: 'bg-emerald-400 border-emerald-200 text-slate-950',
           dot: 'bg-emerald-400',
-          bar: 'bg-emerald-400',
         };
       case 'celeste':
         return {
@@ -175,7 +166,6 @@ export function CharacterSelectScreen({
           tag: 'bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/40',
           check: 'bg-fuchsia-400 border-fuchsia-100 text-slate-950',
           dot: 'bg-fuchsia-300',
-          bar: 'bg-fuchsia-400',
         };
       default:
         return {
@@ -187,7 +177,6 @@ export function CharacterSelectScreen({
           tag: 'bg-sky-500/20 text-sky-200 border-sky-400/35',
           check: 'bg-sky-400 border-sky-200 text-slate-950',
           dot: 'bg-sky-400',
-          bar: 'bg-sky-400',
         };
     }
   };
@@ -366,7 +355,6 @@ export function CharacterSelectScreen({
         {mode === 'online' ? (
           <OnlineLobbyPanel
             locale={locale}
-            isMobileUi={isMobileUi}
             ruleMode={ruleMode}
             initialRoomCode={initialRoomCode}
             defaultNickname={DEFAULT_PLAYER_NAMES[locale][1]}
@@ -489,38 +477,20 @@ export function CharacterSelectScreen({
                           </div>
                         </div>
 
-                        <p className="text-xs text-slate-200 mt-2.5 leading-relaxed">
+                        <p className="text-[13px] font-medium text-slate-100 mt-2.5 leading-relaxed">
                           {activeChar.summary}
                         </p>
 
-                        <ul className="mt-2.5 space-y-1.5 text-[11px] text-slate-300">
+                        <ul className="mt-2.5 space-y-1.5 text-xs text-slate-300 leading-relaxed">
                           {activeChar.bullets.map((line, i) => (
                             <li key={i} className="flex items-start gap-1.5">
                               <span
                                 className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${activeTheme.dot}`}
                               />
-                              <span>{line}</span>
+                              <span><SkillBulletText line={line} /></span>
                             </li>
                           ))}
                         </ul>
-                      </div>
-
-                      {/* Compact Stat Bars */}
-                      <div className="pt-2.5 border-t border-white/10 grid grid-cols-3 gap-2.5">
-                        {activeChar.stats.map((st) => (
-                          <div key={st.label} className="flex flex-col gap-1">
-                            <div className="flex items-center justify-between text-[10px] text-slate-300/80">
-                              <span>{st.label}</span>
-                              <span className="font-mono text-slate-200">{st.value}</span>
-                            </div>
-                            <div className="h-1.5 rounded-full bg-slate-900/80 overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all duration-300 ${activeTheme.bar}`}
-                                style={{ width: `${st.value}%` }}
-                              />
-                            </div>
-                          </div>
-                        ))}
                       </div>
                     </div>
                   </section>

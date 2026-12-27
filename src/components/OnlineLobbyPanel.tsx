@@ -35,6 +35,7 @@ import {
   type SerializedBallState,
 } from '../network/types';
 import { formatCharacterName } from '../skills/skillManager';
+import { SkillBulletText } from './SkillBulletText';
 import type { ConveyorPreviewState } from '../skills/celeste';
 import type {
   CharacterId,
@@ -67,7 +68,6 @@ export interface OnlineMatchStartConfig {
 
 interface OnlineLobbyPanelProps {
   locale: Locale;
-  isMobileUi: boolean;
   ruleMode: RuleMode;
   initialRoomCode: string | null;
   defaultNickname: string;
@@ -77,7 +77,6 @@ interface OnlineLobbyPanelProps {
 
 export function OnlineLobbyPanel({
   locale,
-  isMobileUi,
   ruleMode,
   initialRoomCode,
   defaultNickname,
@@ -320,86 +319,18 @@ export function OnlineLobbyPanel({
     const isSpectator = snapshot.myRole === 'spectator';
     const me = snapshot.myPlayerId ? snapshot.peers[snapshot.myPlayerId] : undefined;
     const bothReady = Boolean(p1 && p2 && p1.ready && p2.ready);
-    const getCharacterBullets = (id: CharacterId) => {
-      const base = ts[id].bullets;
-      if (!isMobileUi) return base;
-      const overrides = ts.touchCharacterText?.[id]?.bulletOverrides;
-      return overrides ? base.map((line, index) => overrides[index] ?? line) : base;
-    };
 
-    const profiles: Array<{
-      id: CharacterId;
-      name: string;
-      skillName: string;
-      shortTag: string;
-      roleTag: string;
-      bullets: string[];
-    }> = [
-      {
-        id: 'lawrence',
-        name: formatCharacterName('lawrence', locale),
-        skillName: ts.lawrence.skillName,
-        shortTag: ts.lawrence.shortTag,
-        roleTag: ts.lawrence.roleTag,
-        bullets: getCharacterBullets('lawrence'),
-      },
-      {
-        id: 'jebson',
-        name: formatCharacterName('jebson', locale),
-        skillName: ts.jebson.skillName,
-        shortTag: ts.jebson.shortTag,
-        roleTag: ts.jebson.roleTag,
-        bullets: getCharacterBullets('jebson'),
-      },
-      {
-        id: 'yun',
-        name: formatCharacterName('yun', locale),
-        skillName: ts.yun.skillName,
-        shortTag: ts.yun.shortTag,
-        roleTag: ts.yun.roleTag,
-        bullets: getCharacterBullets('yun'),
-      },
-      {
-        id: 'rudeus',
-        name: formatCharacterName('rudeus', locale),
-        skillName: ts.rudeus.skillName,
-        shortTag: ts.rudeus.shortTag,
-        roleTag: ts.rudeus.roleTag,
-        bullets: getCharacterBullets('rudeus'),
-      },
-      {
-        id: 'esdeath',
-        name: formatCharacterName('esdeath', locale),
-        skillName: ts.esdeath.skillName,
-        shortTag: ts.esdeath.shortTag,
-        roleTag: ts.esdeath.roleTag,
-        bullets: getCharacterBullets('esdeath'),
-      },
-      {
-        id: 'reze',
-        name: formatCharacterName('reze', locale),
-        skillName: ts.reze.skillName,
-        shortTag: ts.reze.shortTag,
-        roleTag: ts.reze.roleTag,
-        bullets: getCharacterBullets('reze'),
-      },
-      {
-        id: 'mikasa',
-        name: formatCharacterName('mikasa', locale),
-        skillName: ts.mikasa.skillName,
-        shortTag: ts.mikasa.shortTag,
-        roleTag: ts.mikasa.roleTag,
-        bullets: getCharacterBullets('mikasa'),
-      },
-      {
-        id: 'celeste',
-        name: formatCharacterName('celeste', locale),
-        skillName: ts.celeste.skillName,
-        shortTag: ts.celeste.shortTag,
-        roleTag: ts.celeste.roleTag,
-        bullets: getCharacterBullets('celeste'),
-      },
-    ];
+    const profiles = (
+      ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste'] as CharacterId[]
+    ).map((id) => ({
+      id,
+      name: formatCharacterName(id, locale),
+      skillName: ts[id].skillName,
+      shortTag: ts[id].shortTag,
+      roleTag: ts[id].roleTag,
+      summary: ts[id].summary,
+      bullets: ts[id].bullets,
+    }));
 
     return (
       <div className="flex flex-col gap-4">
@@ -784,13 +715,16 @@ export function OnlineLobbyPanel({
                           </div>
                         </div>
 
-                        <ul className="mt-2.5 space-y-1 text-[11px] text-slate-300">
+                        <p className="mt-2.5 text-xs font-medium leading-relaxed text-slate-100">
+                          {activeChar.summary}
+                        </p>
+                        <ul className="mt-2 space-y-1 text-xs leading-relaxed text-slate-300">
                           {activeChar.bullets.map((line, i) => (
                             <li key={i} className="flex items-start gap-1.5">
                               <span
                                 className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${activeTheme.dot}`}
                               />
-                              <span>{line}</span>
+                                <span><SkillBulletText line={line} /></span>
                             </li>
                           ))}
                         </ul>

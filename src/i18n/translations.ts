@@ -1,5 +1,4 @@
-import { GAME_CONFIG } from '../config/gameConfig';
-import type { AssignedGroup, CharacterId, FoulReason } from '../types/game';
+import type { AssignedGroup, FoulReason } from '../types/game';
 
 export type Locale = 'zh' | 'en';
 
@@ -23,12 +22,6 @@ export interface Translations {
     touchControlsAim: string;
     touchControlsSkill: string;
     touchControlsMenu: string;
-    touchCharacterText?: Partial<
-      Record<
-        CharacterId,
-        { summary?: string; bulletOverrides?: Partial<Record<number, string>> }
-      >
-    >;
     startMatch: (p1Char: string, p2Char: string) => string;
     ruleEightBall: string;
     ruleSnooker: string;
@@ -38,7 +31,6 @@ export interface Translations {
       skillName: string;
       summary: string;
       bullets: string[];
-      stats: Array<{ label: string; value: number }>;
     };
     jebson: {
       roleTag: string;
@@ -46,7 +38,6 @@ export interface Translations {
       skillName: string;
       summary: string;
       bullets: string[];
-      stats: Array<{ label: string; value: number }>;
     };
     yun: {
       roleTag: string;
@@ -54,7 +45,6 @@ export interface Translations {
       skillName: string;
       summary: string;
       bullets: string[];
-      stats: Array<{ label: string; value: number }>;
     };
     rudeus: {
       roleTag: string;
@@ -62,7 +52,6 @@ export interface Translations {
       skillName: string;
       summary: string;
       bullets: string[];
-      stats: Array<{ label: string; value: number }>;
     };
     esdeath: {
       roleTag: string;
@@ -70,7 +59,6 @@ export interface Translations {
       skillName: string;
       summary: string;
       bullets: string[];
-      stats: Array<{ label: string; value: number }>;
     };
     reze: {
       roleTag: string;
@@ -78,7 +66,6 @@ export interface Translations {
       skillName: string;
       summary: string;
       bullets: string[];
-      stats: Array<{ label: string; value: number }>;
     };
     mikasa: {
       roleTag: string;
@@ -86,7 +73,6 @@ export interface Translations {
       skillName: string;
       summary: string;
       bullets: string[];
-      stats: Array<{ label: string; value: number }>;
     };
     celeste: {
       roleTag: string;
@@ -94,7 +80,6 @@ export interface Translations {
       skillName: string;
       summary: string;
       bullets: string[];
-      stats: Array<{ label: string; value: number }>;
     };
   };
   hud: {
@@ -407,166 +392,93 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       ruleEightBall: '美式八球',
       ruleSnooker: '斯诺克',
       lawrence: {
-        roleTag: '力量型 · 震撼冲击波与袋口扩张',
+        roleTag: '力量型 · 重击与扩袋',
         shortTag: '重击·扩袋',
         skillName: '狂暴重击',
-        summary: '200% 精准重击并随蓄力扩大球袋，首撞释放冲击波，技能期间母球洗袋免犯规并原地袋口旁重生。',
+        summary: '这一杆打得更重、袋口更大；母球进袋也不犯规。',
         bullets: [
-          `出杆力度提升至 200%（最高速度 ×${GAME_CONFIG.skills.lawrence.powerMultiplier}），并随蓄力程度扩大 6 个球袋（满蓄力最大 ×${GAME_CONFIG.skills.lawrence.pocketScaleMax}）`,
-          '首撞目标球时释放「震撼冲击波」，将周围贴球与死球强行震散',
-          '技能期间母球进袋不判洗袋犯规，停球后自动在进袋球袋旁重新生成；斯诺克误进非目标球将自动复位且无罚分',
-          `冷却 ${GAME_CONFIG.skills.lawrence.cooldownShots} 次己方出杆；打进己方目标球立即刷新冷却`,
-        ],
-        stats: [
-          { label: '爆发力度', value: 99 },
-          { label: '控球精度', value: 84 },
-          { label: '战术推演', value: 72 },
+          '用法：开启后本杆生效。',
+          '效果：蓄力越满，袋口越大；第一下撞球还会震开周围球。',
+          '额外：母球进袋不犯规，会在袋边重生；打进己方球可刷新冷却。',
         ],
       },
       jebson: {
-        roleTag: '策略型 · 精准翻袋与走位',
+        roleTag: '策略型 · 预判走位',
         shortTag: '轨迹·零偏差',
         skillName: '轨迹洞察',
-        summary: '精准推演多段碰库反弹与目标球分离走位，掌控球局节奏。',
+        summary: '这一杆提前画出完整走位，碰库不再偏。',
         bullets: [
-          `预演母球最多 ${GAME_CONFIG.skills.jebson.maxCueBounces} 次碰库 + 目标球（含 ${GAME_CONFIG.skills.jebson.maxTargetBounces} 次碰库）完整路线与分离方向`,
-          `开启技能后本杆碰库零偏差（普通击球碰库含 ±${GAME_CONFIG.physics.normalCushionDeviationDeg}° 偏差），100% 精准贴合预演轨迹`,
-          `开启后本回合锁定生效（不可取消），出杆后进入 ${GAME_CONFIG.skills.jebson.cooldownShots} 次己方正常出杆冷却`,
-        ],
-        stats: [
-          { label: '爆发力度', value: 65 },
-          { label: '控球精度', value: 96 },
-          { label: '战术推演', value: 98 },
+          '用法：开启后锁定本杆。',
+          '效果：提前看到母球多次碰库、目标球反弹和分离方向。',
+          '注意：开启后不能取消；出杆后进入冷却。',
         ],
       },
       yun: {
-        roleTag: '幻影型 · 穿透障碍与穿库折跃',
+        roleTag: '幻影型 · 穿透与折跃',
         shortTag: '穿球·穿库',
-        skillName: '幽灵母球 · 穿库折跃',
-        summary: '化母球为幽灵虚影，穿透对手球与黑八，并首次撞库从正对面库边瞬间折跃穿出。',
+        skillName: '幽灵母球',
+        summary: '母球能穿过对手球和黑八，第一次撞库还会从对面穿出。',
         bullets: [
-          '穿透对手球与 8 号黑八（清台前），仍正常撞击己方目标球（清台后可正常击打黑八）',
-          '幽灵传导：母球首次撞击的目标球本杆内也进入幽灵状态，可穿透对手球与黑八（清台前），正常碰库进袋',
-          '穿库折跃（每杆 1 次）：母球首次撞库时不反弹，从正对面库边同坐标穿出并保持方向与速度',
-          `开放球台可用；使用后冷却 ${GAME_CONFIG.skills.yun.cooldownShots} 次己方正常出杆（进袋仍正常判洗袋）`,
-        ],
-        stats: [
-          { label: '爆发力度', value: 74 },
-          { label: '控球精度', value: 90 },
-          { label: '战术推演', value: 96 },
+          '用法：开启后本杆生效。',
+          '效果：母球和第一颗被它撞到的球能穿过对手球与黑八；母球首次撞库会从对面同位置穿出。',
+          '注意：进袋仍算犯规；出杆后进入冷却。',
         ],
       },
       rudeus: {
-        roleTag: '分身型 · 三重分身与母球切换',
+        roleTag: '分身型 · 多球齐发',
         shortTag: '分身·切本体',
         skillName: '三重分身',
-        summary: '母球两侧分出等速双分身并保留至己方下回合，下回合可任选三颗母球之一作为本体！',
+        summary: '开技能后，下一杆会同时打出三颗母球，还能挑一颗继续用。',
         bullets: [
-          '开启后下一次击球，在母球左右两侧各分出 1 颗分身母球，与本体保持完全相同的速度与方向',
-          '未进袋的分身母球会保留至己方下一回合：下回合开始时可点击三颗母球中的任意一颗成为本体母球，其余两颗随即消失',
-          '分身母球与本体互不碰撞，落袋不计洗袋犯规',
-          `开局就绪，基础冷却 ${GAME_CONFIG.skills.rudeus.cooldownShots} 回合；每合法打进 1 颗己方目标球减少 1 回合冷却（未出杆可按 Q 免费取消）`,
-        ],
-        stats: [
-          { label: '爆发力度', value: 86 },
-          { label: '控球精度', value: 82 },
-          { label: '战术推演', value: 94 },
+          '用法：开启后下一杆生效。',
+          '效果：母球左右各多一颗分身，三颗球一起出发；分身之间互不碰撞，进袋也不算犯规。',
+          '续用：留下的分身会留到你下次出杆前，可点任意一颗当本体；打进己方球能加快冷却。',
         ],
       },
       esdeath: {
-        roleTag: '防守控场型 · 霜封袋口与寒冰路径',
+        roleTag: '控场型 · 封袋与冰路',
         shortTag: '封袋·冰路',
         skillName: '冰霜领域',
-        summary: '标记指定袋口在对手回合升起弹性冰墙，并沿母球路线凝结寒冰路径，释放后进球立刻刷新冷却。',
+        summary: '封住一个袋口，再铺一条专坑对手的冰路。',
         bullets: [
-          '激活后在 6 个袋口中点选 1 个标记：己方回合冰墙不会升起（正常进袋），轮到对手回合时冰墙立刻升起，任意球（含黑八、母球）撞上都会弹性反弹回台面（计为合法碰库）',
-          '本杆母球走过的地方会凝结出寒冰路径，对手回合任意球滑入冰带时摩擦力大幅降低，并会产生明显的打滑偏移（艾斯德斯免疫己方寒冰路径）。',
-          '冰封袋口与寒冰路径持续至对手下一回合结束（切回己方时融化清除）',
-          `开局就绪，基础冷却 ${GAME_CONFIG.skills.esdeath.cooldownShots} 回合；释放技能本杆合法打进己方目标球立刻刷新冷却（未出杆可免费取消）`,
-        ],
-        stats: [
-          { label: '爆发力度', value: 74 },
-          { label: '控球精度', value: 88 },
-          { label: '战术推演', value: 97 },
+          '用法：开启后点一个袋口，再出杆。',
+          '效果：你的回合袋口正常；对手回合袋口会结冰，把所有球弹回台面。母球走过的地方会留下打滑冰路。',
+          '时机：封袋和冰路持续到对手回合结束；你自己不受冰路影响，本杆打进己方球可刷新冷却。',
         ],
       },
       reze: {
-        roleTag: '爆破型 · 炸弹导弹与定时炸弹',
+        roleTag: '爆破型 · 导弹与炸弹',
         shortTag: '导弹·炸弹',
         skillName: '炸弹导弹',
-        summary: '化身炸弹导弹直接烧毁首撞球并引发巨大冲击波，被动得分在球台埋下多功能炸弹。',
+        summary: '把母球变成导弹，炸飞第一颗撞到的球；平时得分还会在台面留下炸弹。',
         bullets: [
-          '主动【炸弹导弹】：母球化身导弹，首撞目标球直接烧毁（八球模式无法烧毁黑八；仅导弹烧毁得分不触发连击），并以其为中心引爆巨大冲击波弹开周围球',
-          '被动【定时炸弹】：己方合法得分后在球台随机空位生成 1 颗炸弹（己方同时最多存在 3 颗），触碰后销毁',
-          '炸弹触发效果：母球触碰速度 +20%（方向不变）；己方球（含清台后黑八）触碰直接烧毁得分且可连击；对手球触碰引发小范围冲击波',
-          `开局就绪，主动技能冷却 ${GAME_CONFIG.skills.reze.cooldownShots} 次己方出杆（未出杆可按 Q 免费取消）`,
-        ],
-        stats: [
-          { label: '爆发力度', value: 98 },
-          { label: '控球精度', value: 80 },
-          { label: '战术推演', value: 92 },
+          '用法：开启后本杆发射导弹，用完进入冷却。',
+          '效果：导弹烧毁第一颗撞到的球（黑八除外），不算连击，并震开周围球。',
+          '炸弹：合法进球会留下炸弹；母球碰到加速，己方球碰到直接得分，对手球碰到会被炸开。',
         ],
       },
       mikasa: {
-        roleTag: '机动型 · 双态钩索锚点与进球刷新',
+        roleTag: '机动型 · 钩索位移',
         shortTag: '锚点·双态拉回',
         skillName: '立体机动钩索',
-        summary: '发射钢索在库边钉下锚点：再按一次 Q 凌空拉回（免出杆），或直接正常击球在首撞后沿平面拉向锚点撞开路径球！',
+        summary: '在库边钉个落点：可以直接飞过去，也可以击球后把自己拉过去。',
         bullets: [
-          '一段【钉入锚点】：按 Q 朝瞄准方向的库边发射钢索标记锚点',
-          '二段分支 A【空中拉回】：再按一次 Q 将母球从空中飞越全桌落在库边（不碰球、不计出杆，落地后可立即出杆）',
-          '二段分支 B【首撞平面拉回】：标记锚点后直接正常击球，母球撞击首颗目标球后立刻沿台面平面拉向锚点并击退路径上的球',
-          `基础冷却 ${GAME_CONFIG.skills.mikasa.cooldownShots} 回合；任意时刻合法打进己方目标球立即刷新技能冷却！`,
-        ],
-        stats: [
-          { label: '爆发力度', value: 82 },
-          { label: '控球精度', value: 95 },
-          { label: '战术推演', value: 96 },
+          '用法：开启技能会朝瞄准方向的库边钉下钩索。',
+          '空中拉回：再开一次技能，飞过所有球落到锚点；不碰球，也不算一次出杆。',
+          '首撞拉回：直接正常出杆，母球撞到第一颗球后会沿台面拉向锚点，撞开路上的球。',
+          '刷新：合法打进己方球，就能随时刷新冷却。',
         ],
       },
       celeste: {
-        roleTag: '控场型 · 定向加速与中轴吸附',
+        roleTag: '控场型 · 加速与吸附',
         shortTag: '导流·加速',
         skillName: '定向加速导流带',
-        summary:
-          '在台面布下可旋转的导流带：带上的球都被吸向中轴，母球和它本杆击中的球还会沿箭头加速，持续到玛德琳的下一回合开始。',
+        summary: '在台面放一条导流带：母球和它撞到的球顺着箭头冲，其他球只被吸向中线。',
         bullets: [
-          '按 Q 分两步布置：先选落点，再定箭头方向（落点可越过台边，超出部分自动裁掉；滚轮 / R 可微调方向，确认前可免费取消）',
-          `母球沿箭头加速至最高 ${GAME_CONFIG.skills.celeste.drive.cue.maxSpeed} px/s，本杆被母球击中的球最高 ${GAME_CONFIG.skills.celeste.drive.cueHit.maxSpeed} px/s；首次上带还会额外提速一次（分别 +${GAME_CONFIG.skills.celeste.drive.cue.entryBoost} / +${GAME_CONFIG.skills.celeste.drive.cueHit.entryBoost} px/s），若上带后才被母球击中则当场获得`,
-          '未被母球击中的球（含分身球）只受中轴吸附，不会沿箭头加速，也没有上带提速；离带后按当时速度自由滚动，跳球不受影响',
-          `己方本杆与对手整个回合持续生效，切回玛德琳的下一回合立即收回；开局就绪，冷却 ${GAME_CONFIG.skills.celeste.cooldownShots} 次己方出杆（合法进球不刷新冷却）`,
-          `每次有被母球击中的球经过导流带并成功落袋，导流带的长和宽会缩至当前的 ${Math.round(GAME_CONFIG.skills.celeste.potShrinkFactor * 100)}%（每轮回充后最多缩小 ${GAME_CONFIG.skills.celeste.maxShrinkCount} 次）；每次换到新玩家回合开始时，场上的导流带会自动回充至初始大小（约 ${((GAME_CONFIG.skills.celeste.restoreWakeMs + GAME_CONFIG.skills.celeste.restoreExtendMs + GAME_CONFIG.skills.celeste.restoreSettleMs) / 1000).toFixed(1)} 秒的延展光效，不阻塞操作）`,
+          '用法：开启后先选位置，再转方向（支持拖动触屏调整）；使用后进入冷却。',
+          '效果：母球和它撞到的球沿箭头加速，其他球只被吸向中线；离带后照常滚。',
+          '持续与缩小：导流带留到下次轮到你；连续用它进球会让带变小，换手时自动恢复满尺寸。',
         ],
-        stats: [
-          { label: '爆发力度', value: 68 },
-          { label: '控球精度', value: 96 },
-          { label: '战术推演', value: 96 },
-        ],
-      },
-      touchCharacterText: {
-        rudeus: {
-          bulletOverrides: {
-            3: `开局就绪，基础冷却 ${GAME_CONFIG.skills.rudeus.cooldownShots} 回合；每合法打进 1 颗己方目标球减少 1 回合冷却（未出杆可再次点按技能按钮免费取消）`,
-          },
-        },
-        reze: {
-          bulletOverrides: {
-            3: `开局就绪，主动技能冷却 ${GAME_CONFIG.skills.reze.cooldownShots} 次己方出杆（未出杆可再次点按技能按钮免费取消）`,
-          },
-        },
-        mikasa: {
-          summary:
-            '发射钢索在库边钉下锚点：再次点按技能按钮凌空拉回（免出杆），或直接正常击球在首撞后沿平面拉向锚点撞开路径球！',
-          bulletOverrides: {
-            0: '一段【钉入锚点】：点按技能按钮朝瞄准方向的库边发射钢索标记锚点',
-            1: '二段分支 A【空中拉回】：再次点按技能按钮将母球从空中飞越全桌落在库边（不碰球、不计出杆，落地后可立即出杆）',
-          },
-        },
-        celeste: {
-          bulletOverrides: {
-            0: '点按技能按钮分两步布置：先拖动触屏选落点，再滑动调整箭头方向（落点可越过台边，超出部分自动裁掉；确认前再次点按技能按钮可免费取消）',
-          },
-        },
       },
     },
     hud: {
@@ -585,42 +497,42 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       openTableHint: '开放球台（合法进袋后自动锁定花色）',
       pocketEightToWin: '击进 8 号黑八即获胜',
       ballTooltip: (id) => `${id}号球`,
-      lawrenceSkillHeader: '狂暴重击 (200% · 扩袋 + 冲击波)',
-      lawrenceReady: '就绪 · 扩袋 + 冲击波 + 免洗袋',
+      lawrenceSkillHeader: '狂暴重击',
+      lawrenceReady: '已就绪',
       toastDominantStreak: '狂暴连杆！',
       toastSmashRefreshed: '重击刷新！',
-      jebsonSkillHeader: '轨迹洞察 (多段零偏差)',
-      jebsonReady: (cd) => `就绪 · 冷却 ${cd} 回合`,
-      yunSkillHeader: '幽灵母球 (穿透 + 穿库折跃)',
-      yunReady: (cd) => `就绪 · 穿库折跃 · 冷却 ${cd} 回合`,
+      jebsonSkillHeader: '轨迹洞察',
+      jebsonReady: () => '已就绪',
+      yunSkillHeader: '幽灵母球',
+      yunReady: () => '已就绪',
       yunOpenTableLocked: '开放球台不可用（锁定花色后解锁）',
       yunOpenTableBtn: '需锁定花色',
       yunActiveBtn: '幽灵态 (Q取消)',
       yunActivateBtn: '激活幽灵球 (Q)',
-      rudeusSkillHeader: '三重分身 (保留分身 · 下回合切本体)',
-      rudeusReady: (cd) => `就绪 · 进球减1冷却 · 冷却 ${cd} 回合`,
+      rudeusSkillHeader: '三重分身',
+      rudeusReady: () => '已就绪',
       rudeusActiveBtn: '分身就绪 (Q取消)',
       rudeusActivateBtn: '激活分身 (Q)',
       toastRudeusRefreshed: '分身就绪！',
       rudeusPickCuePrompt: '点击任意一颗母球作为本体（其余两颗将消失）',
-      esdeathSkillHeader: '冰霜领域 (对手回合封袋 + 冰路)',
-      esdeathReady: (cd) => `就绪 · 进己方球刷新 · 冷却 ${cd} 回合`,
+      esdeathSkillHeader: '冰霜领域',
+      esdeathReady: () => '已就绪',
       esdeathActiveBtn: '取消冰霜 (Q)',
       esdeathActivateBtn: '冰霜领域 (Q)',
       esdeathPickPocketPrompt: '请点击要封锁的袋口',
       esdeathPocketSelectedHint: '已标记冰墙袋口（仅对手回合升起；可点其他袋口切换）',
       toastEsdeathRefreshed: '冰霜刷新！',
-      rezeSkillHeader: '炸弹导弹 (烧毁首球 + 巨型冲击波)',
-      rezeReady: (cd) => `就绪 · 被动埋雷 · 冷却 ${cd} 回合`,
+      rezeSkillHeader: '炸弹导弹',
+      rezeReady: () => '已就绪',
       rezeActiveBtn: '导弹就绪 (Q取消)',
       rezeActivateBtn: '炸弹导弹 (Q)',
-      mikasaSkillHeader: '立体机动钩索 (锚点 · 空中/平面双态拉回)',
-      mikasaReady: (cd) => `就绪 · 进球即刷新 · 冷却 ${cd} 回合`,
+      mikasaSkillHeader: '立体机动钩索',
+      mikasaReady: () => '已就绪',
       mikasaActiveBtn: '空中拉回 (Q)',
       mikasaActivateBtn: '发射锚点 (Q)',
       toastMikasaRefreshed: '钩索刷新！',
-      celesteSkillHeader: '定向加速导流带 (中轴吸附 · 持续到己方下回合)',
-      celesteReady: (cd) => `就绪 · 吸附与加速 · 冷却 ${cd} 回合`,
+      celesteSkillHeader: '定向加速导流带',
+      celesteReady: () => '已就绪',
       celesteActivateBtn: '布置导流带 (Q)',
       celesteCancelBtn: '取消布置 (Q)',
       celesteCommittedBtn: '已布置 · 出杆启动',
@@ -908,166 +820,93 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       ruleEightBall: '8-Ball Pool',
       ruleSnooker: 'Snooker',
       lawrence: {
-        roleTag: 'Power · Shockwave & Pocket Expansion',
-        shortTag: '200% · Blast',
+        roleTag: 'Power · Smash & Wide Pockets',
+        shortTag: 'Smash · Blast',
         skillName: 'Power Smash',
-        summary: 'Pinpoint 200% power strike that widens all 6 pockets as you charge, unleashes a shockwave, and grants scratch immunity.',
+        summary: 'A heavier shot with bigger pockets and no scratch foul.',
         bullets: [
-          `200% shot power (max cue speed ×${GAME_CONFIG.skills.lawrence.powerMultiplier}) & dynamically widens all 6 pockets as you charge (up to ×${GAME_CONFIG.skills.lawrence.pocketScaleMax} at full power)`,
-          'Detonates a First-Contact Shockwave on the first ball hit, scattering tight nearby clusters',
-          'Scratch Immunity: cue ball scratches during Power Smash do not foul (cue respawns beside that pocket); Snooker non-target pots respot with no penalty',
-          `Base ${GAME_CONFIG.skills.lawrence.cooldownShots}-shot cooldown; pocketing your own target ball immediately refreshes cooldown`,
-        ],
-        stats: [
-          { label: 'Power', value: 99 },
-          { label: 'Accuracy', value: 84 },
-          { label: 'Tactics', value: 72 },
+          'Use: Arm it for this shot.',
+          'Effect: More charge widens the pockets; the first hit blasts nearby balls away.',
+          'Safety: Scratching is not a foul and the cue ball respawns by the pocket. Potting your own ball refreshes the cooldown.',
         ],
       },
       jebson: {
-        roleTag: 'Tactical · Precision Banks & Position',
-        shortTag: '0° · Insight',
+        roleTag: 'Tactical · Path Preview',
+        shortTag: 'Path · Insight',
         skillName: 'Trajectory Insight',
-        summary: 'Predict multi-cushion banks and cue-ball separation with pinpoint precision.',
+        summary: 'See the whole shot before you take it, with no cushion drift.',
         bullets: [
-          `Previews up to ${GAME_CONFIG.skills.jebson.maxCueBounces} cue-ball bounces + target-ball path (${GAME_CONFIG.skills.jebson.maxTargetBounces} bounce) & separation`,
-          `Zero cushion drift on this shot (normal shots have ±${GAME_CONFIG.physics.normalCushionDeviationDeg}° rail drift) — 100% exact path`,
-          `Locks for the turn once activated (cannot cancel); enters ${GAME_CONFIG.skills.jebson.cooldownShots}-shot cooldown after shooting`,
-        ],
-        stats: [
-          { label: 'Power', value: 65 },
-          { label: 'Accuracy', value: 96 },
-          { label: 'Tactics', value: 98 },
+          'Use: Arm it to lock the preview for this shot.',
+          'Effect: See the cue ball’s banks, the target’s bounce, and where they separate.',
+          'Note: It cannot be cancelled once armed; cooldown starts after you shoot.',
         ],
       },
       yun: {
         roleTag: 'Phantom · Phase & Rail Warp',
         shortTag: 'Phase · Warp',
-        skillName: 'Ghost Cue · Rail Warp',
-        summary: 'Phase straight through blockers and warp across opposite rails on first cushion contact.',
+        skillName: 'Ghost Cue',
+        summary: 'Send the cue ball through blockers and straight across the table on its first rail hit.',
         bullets: [
-          'Phases through opponent balls and the 8-ball (before clearing); hits own balls normally',
-          'Ghost Conduction: the first object ball struck also enters Ghost state for this shot, phasing through opponent balls & pre-clear 8-ball',
-          'Rail Warp (1 per shot): cue ball teleports across opposite rails on first cushion hit, keeping direction & speed',
-          `Usable on Open Table · ${GAME_CONFIG.skills.yun.cooldownShots}-shot cooldown (pocket scratches still foul normally)`,
-        ],
-        stats: [
-          { label: 'Power', value: 74 },
-          { label: 'Accuracy', value: 90 },
-          { label: 'Tactics', value: 96 },
+          'Use: Arm it for this shot.',
+          'Effect: The cue ball and the first ball it hits phase through opponent balls and the black eight. Its first rail hit exits from the opposite cushion.',
+          'Note: Scratching still fouls; the skill cools down after you shoot.',
         ],
       },
       rudeus: {
-        roleTag: 'Clone · Triple Split & Cue Swap',
-        shortTag: 'Split · Swap',
+        roleTag: 'Clone · Multi-Cue',
+        shortTag: 'Split · Pick',
         skillName: 'Triple Split',
-        summary: 'Spawn two matching-speed clone cue balls that persist to your next turn — pick any of the 3 cue balls as the real cue ball!',
+        summary: 'Arm it and fire three cue balls at once, then keep whichever one you like best.',
         bullets: [
-          'Next shot spawns 2 phantom clone cue balls to the left and right, firing at the exact same speed & direction',
-          'Surviving clones remain until your next turn: tap any of the 3 cue balls to become the real cue ball while the other 2 vanish',
-          'Main & clone cue balls never collide with each other; clone scratches never foul',
-          `Ready at start · ${GAME_CONFIG.skills.rudeus.cooldownShots}-shot cooldown; each legally pocketed own ball reduces cooldown by 1 turn`,
-        ],
-        stats: [
-          { label: 'Power', value: 86 },
-          { label: 'Accuracy', value: 82 },
-          { label: 'Tactics', value: 94 },
+          'Use: Arm it for your next shot.',
+          'Effect: A clone appears on each side of the cue ball and all three launch together; clones pass through each other and never foul on a scratch.',
+          'Keep: Unpocketed clones stay until your next turn. Tap any one to make it the real cue ball; potting your own ball speeds up the cooldown.',
         ],
       },
       esdeath: {
-        roleTag: 'Control · Sealed Pocket & Ice Path',
+        roleTag: 'Control · Seal & Ice',
         shortTag: 'Seal · Ice',
         skillName: 'Frost Domain',
-        summary: 'Mark a pocket to raise an elastic ice wall on the opponent’s turn and freeze an ice lane; pocketing an own ball refreshes cooldown.',
+        summary: 'Seal a pocket and leave an ice trail that trips up your opponent.',
         bullets: [
-          'Pick 1 of the 6 pockets before shooting: the pocket stays open on your turn, and rises into an elastic ice barrier on the opponent’s turn (blocks all balls incl. 8-ball & cue, counts as rail)',
-          'Cue ball freezes an ice trail behind it; on the opponent’s turn, balls entering the ice path experience drastically lower friction and a slip deflection (Esdeath is immune to her own ice path).',
-          'Both the sealed pocket and ice path persist until the opponent’s next turn ends (melting when play returns to you)',
-          `Ready at start · ${GAME_CONFIG.skills.esdeath.cooldownShots}-shot cooldown; legally pocketing an own ball on this shot immediately refreshes cooldown (free to cancel before shooting)`,
-        ],
-        stats: [
-          { label: 'Power', value: 74 },
-          { label: 'Accuracy', value: 88 },
-          { label: 'Tactics', value: 97 },
+          'Use: Arm it, pick a pocket, then shoot.',
+          'Effect: Your pocket stays open; on your opponent’s turn it freezes and bounces every ball back. Your cue ball leaves a slippery ice trail.',
+          'Timing: Both last through your opponent’s turn. You ignore your own ice; potting your own ball on this shot refreshes the cooldown.',
         ],
       },
       reze: {
-        roleTag: 'Demolition · Bomb Missile & Table Bomb',
-        shortTag: 'Missile · Bomb',
+        roleTag: 'Demolition · Missile & Bombs',
+        shortTag: 'Missile · Bombs',
         skillName: 'Bomb Missile',
-        summary: 'Transform the cue ball into a Bomb-Devil Missile that incinerates its first hit with a massive blast, plus passive table bombs.',
+        summary: 'Turn the cue ball into a missile, and leave bombs on the table when you score.',
         bullets: [
-          'Active [Bomb Missile]: cue ball turns into a missile — incinerates its first hit (cannot burn the 8-ball; missile burn alone does not grant a streak) and triggers a massive shockwave',
-          'Passive [Table Bomb]: scoring legally spawns 1 bomb at a random clear spot on the table (max 3 active per Reze), destroyed on contact',
-          'Bomb effects: Cue ball gets +20% speed (same direction); Own ball (incl. 8-ball after clearing) burns to score & keeps streak; Opponent ball triggers a small shockwave',
-          `Ready at start · ${GAME_CONFIG.skills.reze.cooldownShots}-shot active cooldown (free to toggle with Q before shooting)`,
-        ],
-        stats: [
-          { label: 'Power', value: 98 },
-          { label: 'Accuracy', value: 80 },
-          { label: 'Tactics', value: 92 },
+          'Use: Arm it to launch the missile on this shot; it then goes on cooldown.',
+          'Effect: The missile burns the first ball it hits (not the black eight), does not count as a streak, and blasts nearby balls away.',
+          'Bombs: Legal pots leave a bomb. The cue ball speeds up on contact, one of your balls burns for a score, and an opponent’s ball is blasted away.',
         ],
       },
       mikasa: {
-        roleTag: 'Mobility · Dual-Mode ODM Anchor',
-        shortTag: 'Anchor · Pull',
+        roleTag: 'Mobility · Grapple Moves',
+        shortTag: 'Anchor · Fly / Pull',
         skillName: 'ODM Grapple',
-        summary: 'Plant a steel anchor on the rail: press Q again to fly airborne there (free maneuver), or shoot normally to zip across the felt to the anchor after first hit!',
+        summary: 'Plant an anchor on the rail: fly to it directly, or shoot and pull yourself to it.',
         bullets: [
-          'Stage 1 [Plant Anchor]: press Q to fire a steel rope and mark an anchor point on the aimed cushion',
-          'Option A [Airborne Pull]: press Q again to soar airborne over all balls to land cleanly at the anchor (free maneuver — shoot immediately after)',
-          'Option B [Post-Hit Surface Pull]: shoot normally with the anchor planted — after striking the first ball, cue ball zips across the felt to the anchor, knocking path balls aside',
-          `Base ${GAME_CONFIG.skills.mikasa.cooldownShots}-shot cooldown; legally pocketing ANY own ball at any time immediately refreshes cooldown!`,
-        ],
-        stats: [
-          { label: 'Power', value: 82 },
-          { label: 'Accuracy', value: 95 },
-          { label: 'Tactics', value: 96 },
+          'Use: Arm the skill to fire a grapple at the rail in your aim direction.',
+          'Airborne: Activate the skill again to fly over all balls and land at the anchor; you touch no balls and it does not count as a shot.',
+          'After hit: Shoot normally. After the cue ball hits its first ball, it zips along the felt to the anchor, knocking balls aside.',
+          'Refresh: Pocket any of your balls legally to refresh the cooldown at any time.',
         ],
       },
       celeste: {
-        roleTag: 'Control · Directional Boost & Center Pull',
+        roleTag: 'Control · Boost & Pull',
         shortTag: 'Pull · Boost',
         skillName: 'Acceleration Guide Belt',
-        summary:
-          'Deploy a rotatable guide belt on the felt: every ball on it is pulled toward the centerline, while the cue ball and balls it strikes this shot accelerate along the arrow until Madeline’s next turn begins.',
+        summary: 'Lay a guide belt: your cue ball and the balls it hits race along the arrow, while other balls only drift toward the center.',
         bullets: [
-          'Press Q for two-step placement: pick a spot, then aim the arrow (the belt may overhang any table edge; the overflow is clipped; wheel / R fine-tunes; free to cancel before deploy)',
-          `Cue ball accelerates along the arrow up to ${GAME_CONFIG.skills.celeste.drive.cue.maxSpeed} px/s; balls struck by the cue ball this shot accelerate up to ${GAME_CONFIG.skills.celeste.drive.cueHit.maxSpeed} px/s. First belt contact each shot adds a one-time boost (+${GAME_CONFIG.skills.celeste.drive.cue.entryBoost} / +${GAME_CONFIG.skills.celeste.drive.cueHit.entryBoost} px/s), granted immediately if hit while already on the belt`,
-          'Untouched balls (clones included) are only pulled toward the centerline: no along-arrow acceleration and no entry boost; once off the belt they roll freely at their current speed; jump shots are unaffected',
-          `Active through your stroke and the opponent’s entire turn, and removed when control returns to Madeline; ready at start with a ${GAME_CONFIG.skills.celeste.cooldownShots}-shot cooldown — legal pots do not refresh it`,
-          `Whenever a ball struck by the cue ball passes through the belt and is successfully potted, the belt's length and width shrink to ${Math.round(GAME_CONFIG.skills.celeste.potShrinkFactor * 100)}% of their current size (up to ${GAME_CONFIG.skills.celeste.maxShrinkCount} times between recharges). At the start of each new player's turn, surviving belts recharge to full size with a non-blocking ~${((GAME_CONFIG.skills.celeste.restoreWakeMs + GAME_CONFIG.skills.celeste.restoreExtendMs + GAME_CONFIG.skills.celeste.restoreSettleMs) / 1000).toFixed(1)} s extension glow`,
+          'Use: Arm it, pick a spot, then turn the arrow (drag on touch screens to adjust); it then goes on cooldown.',
+          'Effect: The cue ball and balls it strikes speed up along the arrow. Other balls are only pulled toward the centerline and roll normally after leaving.',
+          'Upkeep: The belt lasts until your next turn. Using it to pot shrinks it; it recharges to full size whenever the turn passes.',
         ],
-        stats: [
-          { label: 'Power', value: 68 },
-          { label: 'Accuracy', value: 96 },
-          { label: 'Tactics', value: 96 },
-        ],
-      },
-      touchCharacterText: {
-        rudeus: {
-          bulletOverrides: {
-            3: `Ready at start · ${GAME_CONFIG.skills.rudeus.cooldownShots}-shot cooldown; each legally pocketed own ball reduces cooldown by 1 turn (tap the Skill button again to cancel for free before shooting)`,
-          },
-        },
-        reze: {
-          bulletOverrides: {
-            3: `Ready at start · ${GAME_CONFIG.skills.reze.cooldownShots}-shot active cooldown (tap the Skill button again to cancel for free before shooting)`,
-          },
-        },
-        mikasa: {
-          summary:
-            'Plant a steel anchor on the rail: tap the Skill button again to fly airborne there (free maneuver), or shoot normally to zip across the felt to the anchor after first hit!',
-          bulletOverrides: {
-            0: 'Stage 1 [Plant Anchor]: tap the Skill button to fire a steel rope and mark an anchor on the aimed cushion',
-            1: 'Option A [Airborne Pull]: tap the Skill button again to soar airborne over all balls and land cleanly at the anchor (free maneuver — shoot immediately after)',
-          },
-        },
-        celeste: {
-          bulletOverrides: {
-            0: 'Tap the Skill button for two-step placement: drag on touch to pick a spot, then slide to aim the arrow (the belt may overhang any table edge; the overflow is clipped; tap the Skill button again to cancel for free before deploying)',
-          },
-        },
       },
     },
     hud: {
@@ -1086,42 +925,42 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       openTableHint: 'Open table (first legal pot assigns Solids / Stripes)',
       pocketEightToWin: 'Legally pocket the 8-ball to win',
       ballTooltip: (id) => `Ball #${id}`,
-      lawrenceSkillHeader: 'Power Smash (200% · Wide Pockets)',
-      lawrenceReady: 'Ready · Wide Pockets & No Scratch',
+      lawrenceSkillHeader: 'Power Smash',
+      lawrenceReady: 'Ready',
       toastDominantStreak: 'DOMINANT STREAK!',
       toastSmashRefreshed: 'SMASH REFRESHED!',
-      jebsonSkillHeader: 'Trajectory Insight (0° Drift)',
-      jebsonReady: (cd) => `Ready · ${cd}-Shot Cooldown`,
-      yunSkillHeader: 'Ghost Cue (Phase + Rail Warp)',
-      yunReady: (cd) => `Ready · Rail Warp · ${cd}-Shot CD`,
+      jebsonSkillHeader: 'Trajectory Insight',
+      jebsonReady: () => 'Ready',
+      yunSkillHeader: 'Ghost Cue',
+      yunReady: () => 'Ready',
       yunOpenTableLocked: 'Locked on Open Table (assign group first)',
       yunOpenTableBtn: 'Open Table',
       yunActiveBtn: 'Ghost On (Q)',
       yunActivateBtn: 'Ghost Cue (Q)',
-      rudeusSkillHeader: 'Triple Split (Keep Clones · Cue Swap)',
-      rudeusReady: (cd) => `Ready · -1 CD/Pot · ${cd}-Shot CD`,
+      rudeusSkillHeader: 'Triple Split',
+      rudeusReady: () => 'Ready',
       rudeusActiveBtn: 'Split On (Q)',
       rudeusActivateBtn: 'Triple Split (Q)',
       toastRudeusRefreshed: 'SPLIT READY!',
       rudeusPickCuePrompt: 'Tap any cue ball to make it the real cue ball (others vanish)',
-      esdeathSkillHeader: 'Frost Domain (Opp-Turn Wall + Ice)',
-      esdeathReady: (cd) => `Ready · Resets on Pot · ${cd}-Shot CD`,
+      esdeathSkillHeader: 'Frost Domain',
+      esdeathReady: () => 'Ready',
       esdeathActiveBtn: 'Cancel Frost (Q)',
       esdeathActivateBtn: 'Frost Domain (Q)',
       esdeathPickPocketPrompt: 'Tap a pocket to seal',
       esdeathPocketSelectedHint: 'Pocket marked (wall rises on opponent’s turn; tap another to switch).',
       toastEsdeathRefreshed: 'FROST REFRESHED!',
-      rezeSkillHeader: 'Bomb Missile (Incinerate + Mega Blast)',
-      rezeReady: (cd) => `Ready · Passive Bomb · ${cd}-Shot CD`,
+      rezeSkillHeader: 'Bomb Missile',
+      rezeReady: () => 'Ready',
       rezeActiveBtn: 'Missile Armed (Q)',
       rezeActivateBtn: 'Bomb Missile (Q)',
-      mikasaSkillHeader: 'ODM Grapple (Anchor · Air / Felt Pull)',
-      mikasaReady: (cd) => `Ready · Resets on Pot · ${cd}-Shot CD`,
+      mikasaSkillHeader: 'ODM Grapple',
+      mikasaReady: () => 'Ready',
       mikasaActiveBtn: 'Pull Airborne (Q)',
       mikasaActivateBtn: 'Plant Anchor (Q)',
       toastMikasaRefreshed: 'GRAPPLE REFRESHED!',
-      celesteSkillHeader: 'Acceleration Guide Belt (Center Pull · Lasts Until Your Next Turn)',
-      celesteReady: (cd) => `Ready · Center Pull & Boost · ${cd}-Shot CD`,
+      celesteSkillHeader: 'Acceleration Guide Belt',
+      celesteReady: () => 'Ready',
       celesteActivateBtn: 'Deploy Guide Belt (Q)',
       celesteCancelBtn: 'Cancel Placement (Q)',
       celesteCommittedBtn: 'Deployed · Shoot to Start',
