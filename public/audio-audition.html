@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>导流带 · 音效试听台</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%23071412'/%3E%3Cpath d='M12 38c12-14 28-14 40 0' fill='none' stroke='%237ee7cb' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./audio-audition/audition.css" />
+  </head>
+  <body>
+    <div class="ambient ambient-a" aria-hidden="true"></div>
+    <div class="ambient ambient-b" aria-hidden="true"></div>
+    <main class="shell">
+      <header class="masthead">
+        <div class="eyebrow">
+          <span class="live-dot" aria-hidden="true"></span>
+          AUDITION BUILD
+          <span class="eyebrow-note">候选音效 · 未接入正式对局</span>
+        </div>
+        <div class="title-row">
+          <div>
+            <h1>导流带<span>音效试听台</span></h1>
+            <p class="lead">
+              玛德琳的导流带穿过球时，可以是什么声音？五种方向各自采用不同的合成结构，统一响度，方便你直接 A/B。
+            </p>
+          </div>
+          <a class="back-link" href="/?guideSfx=1" target="_blank" rel="noopener">
+            去游戏里试听 <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+        <div class="meta-row" aria-label="音效规格">
+          <span>5 个候选</span>
+          <span>统一 −21 LUFS</span>
+          <span>48 kHz / 16-bit WAV</span>
+          <span>无高频尖峰</span>
+        </div>
+      </header>
+
+      <section class="player" aria-label="当前试听控制台">
+        <div class="player-main">
+          <div class="player-head">
+            <div>
+              <div class="micro-label">当前选择 · 按 <kbd>1</kbd>–<kbd>5</kbd> 直达</div>
+              <h2><span id="sel-key" class="key-badge">A</span><span id="sel-name">载入中…</span></h2>
+              <div class="sel-sub">
+                <span id="sel-direction"></span>
+                <span class="dot-sep" aria-hidden="true">·</span>
+                <span id="sel-en"></span>
+              </div>
+            </div>
+            <div class="pulse" id="pulse" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            </div>
+          </div>
+          <p class="sel-summary" id="sel-summary"></p>
+          <p class="sel-character" id="sel-character"></p>
+
+          <div class="transport">
+            <button class="round-btn" id="prev-btn" type="button" aria-label="上一个音色" title="上一个音色（←）">←</button>
+            <button class="play-btn" id="play-btn" type="button" disabled>
+              <span class="play-icon" aria-hidden="true">▶</span>
+              <span id="play-label">试听</span>
+              <kbd>Space</kbd>
+            </button>
+            <button class="round-btn" id="next-btn" type="button" aria-label="下一个音色" title="下一个音色（→）">→</button>
+            <span class="transport-gap" aria-hidden="true"></span>
+            <button class="toggle-btn" id="loop-btn" type="button" aria-pressed="false" title="循环（L）">
+              循环 <span class="toggle-state" id="loop-state">关</span>
+            </button>
+            <button class="toggle-btn" id="burst-btn" type="button" title="约每 0.28 秒触发一次，共 5 次（B）">
+              连发 ×5
+            </button>
+            <button class="toggle-btn" id="seq-btn" type="button" title="自动连续播放 A–E">
+              顺序对比
+            </button>
+          </div>
+
+          <div class="level-row">
+            <label class="volume" for="volume">
+              <span>试听音量</span>
+              <input id="volume" type="range" min="0" max="100" value="84" step="1" />
+              <output id="volume-out" for="volume">84%</output>
+            </label>
+            <div class="status" id="status" role="status" aria-live="polite">等待播放</div>
+          </div>
+          <div class="timeline" aria-hidden="true"><div class="timeline-fill" id="timeline-fill"></div></div>
+          <div class="shortcuts">
+            <span><kbd>Space</kbd> 播放 / 停止</span>
+            <span><kbd>←</kbd><kbd>→</kbd> 切换</span>
+            <span><kbd>L</kbd> 循环</span>
+            <span><kbd>B</kbd> 连发</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="catalog" aria-labelledby="candidate-title">
+        <div class="section-head">
+          <div>
+            <div class="micro-label">CANDIDATES</div>
+            <h2 id="candidate-title">五个方向，不必只调音高</h2>
+          </div>
+          <p>点“试听”会立即切换并播放；每张卡都可单独下载。</p>
+        </div>
+        <div class="cards" id="cards"></div>
+      </section>
+
+      <section class="how" aria-labelledby="how-title">
+        <div>
+          <div class="micro-label">LISTENING NOTES</div>
+          <h2 id="how-title">怎么听最有效</h2>
+        </div>
+        <ol class="steps">
+          <li>
+            <span class="step-num">01</span>
+            <div>
+              <strong>先听单次</strong>
+              <p>判断质感和起音：是否柔和、有没有尖一下的高频，收尾是否自然消失。</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">02</span>
+            <div>
+              <strong>再开循环 / 连发</strong>
+              <p>循环十秒以上，或点“连发 ×5”模拟连续入带。出现叠音时还耐不耐听，比单次好听更重要。</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">03</span>
+            <div>
+              <strong>最后进游戏对动作</strong>
+              <p>用下文的临时开关，在球真正进入导流带时听一下，看“滑行感”是否和球速、转向对得上。</p>
+            </div>
+          </li>
+        </ol>
+      </section>
+
+      <section class="ingame-card" aria-labelledby="ingame-title">
+        <div class="ingame-copy">
+          <div class="micro-label">TEMPORARY LAB HOOK</div>
+          <h2 id="ingame-title">游戏内试听，不改正式音效</h2>
+          <p>
+            在游戏地址后加 <code>?guideSfx=1</code> 进入对局，左下角会出现一个临时的「导流带试听」小面板。点击
+            <b>A–E</b> 即可切换；有球第一次进入己方或对方的导流带时，会按当前候选播放一次。
+          </p>
+          <p class="small">
+            这个入口只在带参数时生效，不带参数时完全不会出现，也不会播放导流带音效。正式接线等你选定后再做。
+          </p>
+        </div>
+        <div class="ingame-actions">
+          <a class="primary-link" href="/?guideSfx=1" target="_blank" rel="noopener">
+            带试听开关打开游戏
+          </a>
+          <button class="copy-btn" id="copy-link-btn" type="button">复制试听地址</button>
+          <span class="copy-feedback" id="copy-feedback" role="status"></span>
+        </div>
+      </section>
+
+      <footer>
+        <span>候选文件：<code>public/audio-audition/</code></span>
+        <span>离线生成：<code>scripts/generate-guide-sounds.mjs</code></span>
+        <span>试听后告诉我候选字母即可，例如“选 C”。</span>
+      </footer>
+    </main>
+    <script type="module" src="./audio-audition/audition.js"></script>
+  </body>
+</html>

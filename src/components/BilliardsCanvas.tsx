@@ -1,5 +1,6 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import { soundEngine } from '../audio/soundEngine';
+import { guideAuditionEnabled, pollGuideAudition } from '../audio/guideAudition';
 import {
   GAME_CONFIG,
   TABLE_GEOMETRY,
@@ -2199,6 +2200,14 @@ export function BilliardsCanvas({
       lastTime = now;
 
       controller.update(frameDt);
+
+      if (guideAuditionEnabled) {
+        pollGuideAudition(
+          ballsRef.current,
+          celesteBeltsRef.current,
+          matchRef.current.phase === 'shooting'
+        );
+      }
 
       // Advance cue follow-through lunge animation
       if (followThroughRef.current) {
