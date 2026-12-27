@@ -1,3 +1,4 @@
+import { Timer } from 'lucide-react';
 import { isSkillSubheading, SKILL_SUBHEADING_PREFIX } from '../i18n/copyFormat';
 
 /** Renders "Label: text" skill bullets with a bold label, independent of locale. */
@@ -42,5 +43,18 @@ export function SkillBulletList({
         )
       )}
     </ul>
+  );
+}
+
+/** Fixed-position cooldown row shared by the local and online character detail cards. */
+export function CharacterCooldownRow({ label, text }: { label: string; text: string }) {
+  return (
+    <div className="mt-2.5 flex items-start gap-2 border-t border-white/10 pt-2 text-xs leading-relaxed">
+      <span className="inline-flex shrink-0 items-center gap-1 font-bold text-slate-100">
+        <Timer className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+        {label}
+      </span>
+      <span className="text-slate-300">{text}</span>
+    </div>
   );
 }

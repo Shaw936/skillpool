@@ -187,24 +187,16 @@ export function refreshEsdeathCooldown(skill: PlayerSkillState): PlayerSkillStat
 }
 
 /**
- * Immediately refreshes Mikasa's cooldown to 0 whenever she legally pockets any own ball.
- */
-export function refreshMikasaCooldown(skill: PlayerSkillState): PlayerSkillState {
-  if (skill.characterId !== 'mikasa') return skill;
-  return {
-    ...skill,
-    cooldownRemaining: 0,
-  };
-}
-
-/**
  * Updates cooldown at the exact moment a shot is fired:
- * - If armed: disarms and enters character's cooldown (Lawrence: 2, Jebson: 4, Yun: 2, Rudeus: 3).
- * - If not armed (normal shot): decrements remaining cooldown by 1 down to 0.
+ * - If armed: disarms and enters character's cooldown.
+ * - If not armed (normal shot): decrements remaining cooldown by 1 down to 0,
+ *   except for Celeste (Madeline) during the same turn she cast her belt (`freezeCelesteCooldown = true`).
+ *   Once her casting turn ends, subsequent turns & streaks decrement cooldown normally on each shot.
  */
 export function onShotFiredSkillUpdate(
   skill: PlayerSkillState,
-  ruleMode: RuleMode = 'eight_ball'
+  ruleMode: RuleMode = 'eight_ball',
+  freezeCelesteCooldown = false
 ): PlayerSkillState {
   const maxCooldown =
     skill.characterId === 'jebson' && ruleMode === 'snooker'
@@ -217,6 +209,11 @@ export function onShotFiredSkillUpdate(
       isArmed: false,
       cooldownRemaining: maxCooldown,
     };
+  }
+
+  // Madeline's cooldown stays frozen during the turn she cast her belt; next turn onwards decrements normally.
+  if (skill.characterId === 'celeste' && freezeCelesteCooldown) {
+    return skill;
   }
 
   return {

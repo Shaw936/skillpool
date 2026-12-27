@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import { splitBannerMessage } from '../src/i18n/bannerCallout';
-import { isSkillSubheading, SKILL_SUBHEADING_PREFIX } from '../src/i18n/copyFormat';
-import {
-  getCharacterSelectCopy,
-  TRANSLATIONS,
-  type Locale,
-} from '../src/i18n/translations';
-import type { CharacterId, RuleMode } from '../src/types/game';
+import { getCharacterSelectCopy, TRANSLATIONS, type Locale } from '../src/i18n/translations';
+import type { CharacterId } from '../src/types/game';
 
 const characters: CharacterId[] = [
   'lawrence',
@@ -19,7 +14,6 @@ const characters: CharacterId[] = [
   'celeste',
 ];
 const locales: Locale[] = ['zh', 'en'];
-const ruleModes: RuleMode[] = ['eight_ball', 'snooker'];
 
 let passed = 0;
 function check(name: string, fn: () => void): void {
@@ -28,33 +22,43 @@ function check(name: string, fn: () => void): void {
   console.log(`[ok] ${name}`);
 }
 
-check('every skill card stays concise and readable in both rule modes', () => {
+check('every skill card has V4 metadata and a dedicated cooldown row, not cooldown mixed into bullets', () => {
   for (const locale of locales) {
+    const select = TRANSLATIONS[locale].select;
+    assert.ok(select.cooldownLabel.trim().length > 0, `${locale} missing cooldownLabel`);
     for (const id of characters) {
-      for (const ruleMode of ruleModes) {
-        const copy = getCharacterSelectCopy(locale, id, ruleMode);
-        const contentLines = copy.bullets.filter((line) => !isSkillSubheading(line));
-        assert.ok(contentLines.length >= 1, `${locale}.${id}/${ruleMode} has no description lines`);
-        assert.equal('shortTag' in copy, false, `${locale}.${id} should not carry a shortTag`);
-        assert.ok(
-          copy.summary.length > 0 && copy.summary.length <= (locale === 'zh' ? 52 : 140),
-          `${locale}.${id} summary length out of range: ${copy.summary.length}`
+      const copy = select[id];
+      assert.ok(copy.roleTag.trim().length > 0, `${locale}.${id} missing roleTag`);
+      assert.ok(copy.skillName.trim().length > 0, `${locale}.${id} missing skillName`);
+      assert.ok(copy.summary.trim().length > 0, `${locale}.${id} missing summary`);
+      assert.ok(copy.cooldown.trim().length > 0, `${locale}.${id} missing cooldown`);
+      assert.ok(!/斯诺克|snooker/i.test(copy.cooldown), `${locale}.${id} cooldown mentions the other mode inline`);
+      assert.equal('shortTag' in copy, false, `${locale}.${id} should not carry a duplicate shortTag`);
+      assert.ok(copy.bullets.length >= 3 && copy.bullets.length <= 4, `${locale}.${id} bullet count`);
+      for (const line of copy.bullets) {
+        assert.ok(line.trim().length > 0, `${locale}.${id} empty bullet`);
+        assert.ok(!/冷却|cooldown/i.test(line), `${locale}.${id} cooldown text still in bullets: ${line}`);
+      }
+      const eightBallCopy = getCharacterSelectCopy(locale, id, 'eight_ball');
+      assert.deepEqual(eightBallCopy.bullets, copy.bullets, `${locale}.${id} eight-ball bullets changed`);
+      const snookerCopy = getCharacterSelectCopy(locale, id, 'snooker');
+      if (copy.snookerNote) {
+        assert.equal(
+          snookerCopy.bullets.length,
+          copy.bullets.length + 1,
+          `${locale}.${id} snooker note was not appended`
         );
-        for (const line of copy.bullets) {
-          assert.ok(line.length > 0 && line.trim() === line, `${locale}.${id} has a blank or padded line`);
-          if (isSkillSubheading(line)) {
-            const heading = line.slice(SKILL_SUBHEADING_PREFIX.length);
-            assert.ok(
-              heading.length > 0 && heading.length <= (locale === 'zh' ? 12 : 24),
-              `${locale}.${id} subheading length out of range: ${heading}`
-            );
-            continue;
-          }
-          assert.ok(
-            line.length <= (locale === 'zh' ? 64 : 180),
-            `${locale}.${id}/${ruleMode} line too long (${line.length}): ${line}`
-          );
-        }
+        assert.equal(snookerCopy.bullets.at(-1), copy.snookerNote, `${locale}.${id} snooker note mismatch`);
+      } else {
+        assert.deepEqual(snookerCopy.bullets, copy.bullets, `${locale}.${id} unexpected snooker bullets`);
+      }
+      assert.equal(
+        snookerCopy.cooldown,
+        copy.snookerCooldown ?? copy.cooldown,
+        `${locale}.${id} snooker cooldown text changed`
+      );
+      if (copy.snookerCooldown) {
+        assert.notEqual(copy.snookerCooldown, copy.cooldown, `${locale}.${id} snooker cooldown override is redundant`);
       }
     }
   }

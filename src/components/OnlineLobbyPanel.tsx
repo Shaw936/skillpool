@@ -34,12 +34,18 @@ import {
 } from '../network/realtimeRoom';
 import { isSupabaseConfigured } from '../network/supabaseClient';
 import {
+  ALL_TEAM_SEATS,
+  MAX_PLAYERS,
   MAX_SPECTATORS,
+  getTeamSeats,
+  getTeammateSeat,
   type RoomSnapshot,
   type SerializedBallState,
+  type TeamSeatId,
+  type TeamSeatsRoster,
 } from '../network/types';
 import { formatCharacterName } from '../skills/skillManager';
-import { SkillBulletList } from './SkillBulletText';
+import { CharacterCooldownRow, SkillBulletList } from './SkillBulletText';
 import type { ConveyorPreviewState } from '../skills/celeste';
 import type {
   CharacterId,
@@ -50,22 +56,30 @@ import type {
   PlayerSkillState,
   RezeBombState,
   RuleMode,
+  Vec2,
 } from '../types/game';
 
 export interface OnlineMatchStartConfig {
   roomCode: string;
   myPlayerId: PlayerId | null;
+  mySeatId: TeamSeatId | null;
   isSpectator: boolean;
   isHost: boolean;
   ruleMode: RuleMode;
   characters: Record<PlayerId, CharacterId>;
   names: Record<PlayerId, string>;
+  /** Full 2-to-4 player team roster (1a/1b/2a/2b) for 1v1 / 1v2 / 2v1 / 2v2 matches */
+  seats?: TeamSeatsRoster;
+  /** Initial active shooter seat per team */
+  activeSeatByTeam?: Record<PlayerId, TeamSeatId>;
   initialBalls: SerializedBallState[];
   /** Present when a spectator joins mid-match via spectator_sync_state */
   initialMatch?: MatchState;
   initialSkills?: Record<PlayerId, PlayerSkillState>;
+  initialSeatSkills?: Partial<Record<TeamSeatId, PlayerSkillState>>;
   initialFrostDomain?: FrostDomainState | null;
   initialRezeBombs?: RezeBombState[];
+  initialRudeusSavedClones?: Record<PlayerId, Vec2[]>;
   initialConveyorBelts?: ConveyorBeltState[];
   initialConveyorPreview?: ConveyorPreviewState | null;
 }
@@ -98,6 +112,10 @@ export function OnlineLobbyPanel({
   );
   const [copiedKind, setCopiedKind] = useState<'code' | 'link' | null>(null);
   const [submittingAction, setSubmittingAction] = useState<'create' | 'join' | 'spectate' | null>(null);
+  const [inspectedSeatByTeam, setInspectedSeatByTeam] = useState<Record<PlayerId, TeamSeatId>>({
+    1: '1a',
+    2: '2a',
+  });
   const inFlightClickRef = useRef(false);
 
   // Subscribe to RealtimeRoomService snapshots, match_start, and mid-match spectator_sync_state
@@ -118,11 +136,14 @@ export function OnlineLobbyPanel({
       onStartOnlineMatch({
         roomCode: snap.roomCode,
         myPlayerId: snap.myPlayerId,
+        mySeatId: snap.mySeatId,
         isSpectator: snap.myRole === 'spectator',
         isHost: snap.isHost,
         ruleMode: mode,
         characters: payload.characters,
         names: payload.names,
+        seats: payload.seats,
+        activeSeatByTeam: payload.activeSeatByTeam,
         initialBalls: balls,
       });
     });
@@ -138,16 +159,21 @@ export function OnlineLobbyPanel({
       onStartOnlineMatch({
         roomCode: snap.roomCode,
         myPlayerId: null,
+        mySeatId: null,
         isSpectator: true,
         isHost: false,
         ruleMode: payload.ruleMode,
         characters: payload.characters,
         names: payload.names,
+        seats: payload.seats,
+        activeSeatByTeam: payload.activeSeatByTeam,
         initialBalls: payload.balls,
         initialMatch: payload.match,
         initialSkills: payload.skills,
+        initialSeatSkills: payload.seatSkills,
         initialFrostDomain: payload.frostDomain ?? null,
         initialRezeBombs: payload.rezeBombs ?? [],
+        initialRudeusSavedClones: payload.rudeusSavedClones,
         initialConveyorBelts: payload.conveyorBelts ?? [],
         initialConveyorPreview: payload.conveyorPreview ?? null,
       });
@@ -218,11 +244,26 @@ export function OnlineLobbyPanel({
     await realtimeRoom.switchRole(targetRole);
   };
 
+  const handleSwitchSeat = async (seatId: TeamSeatId) => {
+    const ok = await realtimeRoom.switchSeat(seatId);
+    if (ok) {
+      const team: PlayerId = seatId === '1a' || seatId === '1b' ? 1 : 2;
+      setInspectedSeatByTeam((prev) => ({ ...prev, [team]: seatId }));
+    }
+  };
+
   const handleLeaveRoom = async () => {
     await realtimeRoom.leave();
   };
 
   const handleSelectMyCharacter = async (charId: CharacterId) => {
+    const mySeat = snapshot.mySeatId;
+    if (mySeat) {
+      const teammate = snapshot.seatPeers[getTeammateSeat(mySeat)];
+      if (teammate && teammate.character === charId) {
+        return; // Same team cannot pick duplicate characters
+      }
+    }
     await realtimeRoom.updateMyProfile({ character: charId });
   };
 
@@ -232,20 +273,34 @@ export function OnlineLobbyPanel({
   };
 
   const handleToggleReady = async () => {
-    if (!snapshot.myPlayerId) return;
-    const me = snapshot.peers[snapshot.myPlayerId];
+    if (!snapshot.mySeatId) return;
+    const me = snapshot.seatPeers[snapshot.mySeatId];
     if (!me) return;
     await realtimeRoom.updateMyProfile({ ready: !me.ready });
   };
 
   const handleStartOnlineMatch = async () => {
-    const p1 = snapshot.peers[1];
-    const p2 = snapshot.peers[2];
-    if (!p1 || !p2 || !p1.ready || !p2.ready || !snapshot.myPlayerId || !snapshot.roomCode) {
+    const team1Seats = getTeamSeats(1).filter((s) => Boolean(snapshot.seatPeers[s]));
+    const team2Seats = getTeamSeats(2).filter((s) => Boolean(snapshot.seatPeers[s]));
+    const allSeated = [...team1Seats, ...team2Seats]
+      .map((s) => snapshot.seatPeers[s])
+      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+
+    if (
+      team1Seats.length === 0 ||
+      team2Seats.length === 0 ||
+      !allSeated.every((p) => p.ready) ||
+      !snapshot.myPlayerId ||
+      !snapshot.roomCode
+    ) {
       return;
     }
 
-    const roomRuleMode: RuleMode = p1.ruleMode ?? 'eight_ball';
+    const hostPeer =
+      snapshot.seatPeers['1a'] ??
+      allSeated.find((p) => p.clientId === snapshot.myClientId) ??
+      allSeated[0];
+    const roomRuleMode: RuleMode = hostPeer?.ruleMode ?? 'eight_ball';
     const initialBalls: SerializedBallState[] = (
       roomRuleMode === 'snooker' ? createSnookerRack() : createStandardRack()
     ).map((b) => ({
@@ -255,11 +310,27 @@ export function OnlineLobbyPanel({
       pocketed: b.pocketed,
     }));
 
+    const seats: TeamSeatsRoster = {};
+    for (const s of ALL_TEAM_SEATS) {
+      const peer = snapshot.seatPeers[s];
+      if (peer) {
+        seats[s] = { name: peer.name, character: peer.character };
+      }
+    }
+    const activeSeatByTeam: Record<PlayerId, TeamSeatId> = {
+      1: team1Seats[0],
+      2: team2Seats[0],
+    };
+    const t1Lead = snapshot.seatPeers[team1Seats[0]]!;
+    const t2Lead = snapshot.seatPeers[team2Seats[0]]!;
+
     const payload = {
       startedBy: snapshot.myPlayerId,
       ruleMode: roomRuleMode,
-      characters: { 1: p1.character, 2: p2.character } as Record<PlayerId, CharacterId>,
-      names: { 1: p1.name, 2: p2.name } as Record<PlayerId, string>,
+      characters: { 1: t1Lead.character, 2: t2Lead.character } as Record<PlayerId, CharacterId>,
+      names: { 1: t1Lead.name, 2: t2Lead.name } as Record<PlayerId, string>,
+      seats,
+      activeSeatByTeam,
       initialBalls,
       timestamp: Date.now(),
     };
@@ -268,11 +339,14 @@ export function OnlineLobbyPanel({
     onStartOnlineMatch({
       roomCode: snapshot.roomCode,
       myPlayerId: snapshot.myPlayerId,
+      mySeatId: snapshot.mySeatId,
       isSpectator: false,
       isHost: snapshot.isHost,
       ruleMode: roomRuleMode,
       characters: payload.characters,
       names: payload.names,
+      seats,
+      activeSeatByTeam,
       initialBalls,
     });
   };
@@ -317,14 +391,21 @@ export function OnlineLobbyPanel({
     snapshot.roomCode &&
     (snapshot.myPlayerId || snapshot.myRole === 'spectator')
   ) {
-    const p1 = snapshot.peers[1];
-    const p2 = snapshot.peers[2];
-    const onlineCount = (p1 ? 1 : 0) + (p2 ? 1 : 0);
+    const team1Seats = getTeamSeats(1);
+    const team2Seats = getTeamSeats(2);
+    const team1Count = team1Seats.filter((s) => Boolean(snapshot.seatPeers[s])).length;
+    const team2Count = team2Seats.filter((s) => Boolean(snapshot.seatPeers[s])).length;
+    const onlineCount = team1Count + team2Count;
     const isSpectator = snapshot.myRole === 'spectator';
-    const me = snapshot.myPlayerId ? snapshot.peers[snapshot.myPlayerId] : undefined;
-    const bothReady = Boolean(p1 && p2 && p1.ready && p2.ready);
+    const me = snapshot.mySeatId ? snapshot.seatPeers[snapshot.mySeatId] : undefined;
+    const allSeatedPeers = ALL_TEAM_SEATS.map((s) => snapshot.seatPeers[s]).filter(
+      (p): p is NonNullable<typeof p> => Boolean(p)
+    );
+    const hasBothTeams = team1Count >= 1 && team2Count >= 1;
+    const bothReady = hasBothTeams && allSeatedPeers.every((p) => p.ready);
+    const hostPeer = snapshot.seatPeers['1a'] ?? allSeatedPeers[0];
 
-    const roomRule: RuleMode = p1?.ruleMode ?? 'eight_ball';
+    const roomRule: RuleMode = hostPeer?.ruleMode ?? 'eight_ball';
     const profiles = (
       ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste'] as CharacterId[]
     ).map((id) => {
@@ -336,6 +417,7 @@ export function OnlineLobbyPanel({
         roleTag: copy.roleTag,
         summary: copy.summary,
         bullets: copy.bullets,
+        cooldown: copy.cooldown,
       };
     });
 
@@ -348,6 +430,11 @@ export function OnlineLobbyPanel({
               <Wifi className="w-3.5 h-3.5" />
               {to.playersCount(onlineCount)}
             </span>
+            {hasBothTeams && (
+              <span className="inline-flex items-center gap-1 text-xs font-black text-amber-200 bg-amber-500/15 border border-amber-400/35 px-2.5 py-1 rounded-full">
+                {to.teamModeBadge(team1Count, team2Count)}
+              </span>
+            )}
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-violet-200 bg-violet-500/15 border border-violet-400/35 px-2.5 py-1 rounded-full">
               <Eye className="w-3.5 h-3.5 text-violet-300" />
               {to.spectatorsCount(snapshot.spectators.length, MAX_SPECTATORS)}
@@ -454,23 +541,38 @@ export function OnlineLobbyPanel({
           </div>
         )}
 
-        {/* Two Player Room Cards */}
+        {/* Two Team Cards (Team 1: 1A/1B vs Team 2: 2A/2B, supports 1v1 / 1v2 / 2v1 / 2v2) */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {([1, 2] as PlayerId[]).map((pid) => {
-            const peer = snapshot.peers[pid];
-            const isMe = snapshot.myPlayerId === pid;
+            const seatsForTeam = getTeamSeats(pid);
+            const mySeatInTeam =
+              snapshot.mySeatId && seatsForTeam.includes(snapshot.mySeatId)
+                ? snapshot.mySeatId
+                : null;
+            const preferredInspect = inspectedSeatByTeam[pid];
+            const activeSeatId: TeamSeatId =
+              mySeatInTeam ??
+              (snapshot.seatPeers[preferredInspect] ? preferredInspect : null) ??
+              seatsForTeam.find((s) => Boolean(snapshot.seatPeers[s])) ??
+              seatsForTeam[0];
+            const peer = snapshot.seatPeers[activeSeatId];
+            const isMe = snapshot.mySeatId === activeSeatId && Boolean(peer);
+            const teammatePeer = snapshot.seatPeers[getTeammateSeat(activeSeatId)];
+            const teammateLockedChar: CharacterId | null =
+              isMe && teammatePeer ? teammatePeer.character : null;
+            const teamSeatedCount = seatsForTeam.filter((s) => Boolean(snapshot.seatPeers[s])).length;
 
             return (
               <section
                 key={pid}
                 className={`rounded-3xl p-5 border backdrop-blur-md flex flex-col gap-4 shadow-xl transition ${
-                  isMe
+                  mySeatInTeam
                     ? 'bg-slate-900/85 border-emerald-400/45'
                     : 'bg-slate-900/65 border-white/10'
                 }`}
               >
-                {/* Slot Header */}
-                <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+                {/* Team Header */}
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/10">
                   <div className="flex items-center gap-2.5">
                     <span
                       className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-black border shrink-0 ${
@@ -479,41 +581,92 @@ export function OnlineLobbyPanel({
                           : 'bg-sky-400 text-slate-950 border-sky-200'
                       }`}
                     >
-                      P{pid}
+                      T{pid}
                     </span>
                     <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-bold text-white">
-                          {peer ? peer.name : to.waitingOpponent}
-                        </span>
-                        {isMe && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
-                            {to.youTag}
-                          </span>
-                        )}
+                      <div className="text-sm font-black text-white">
+                        {to.teamLabel(pid)}
                       </div>
                       <span className="text-[11px] text-slate-400">
-                        {pid === 1 ? to.hostTag : to.guestTag}
+                        {teamSeatedCount}/2
                       </span>
                     </div>
                   </div>
+                </div>
 
-                  {peer ? (
-                    <span
-                      className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
-                        peer.ready
-                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                          : 'bg-slate-800 border-white/10 text-slate-300'
-                      }`}
-                    >
-                      {peer.ready ? to.readyBadge : to.notReadyBadge}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
-                      {to.waitingOpponent}
-                    </span>
-                  )}
+                {/* 2 Team Seats Row (1A / 1B or 2A / 2B) */}
+                <div className="grid grid-cols-2 gap-2">
+                  {seatsForTeam.map((seatId) => {
+                    const seatPeer = snapshot.seatPeers[seatId];
+                    const isSelfSeat = snapshot.mySeatId === seatId;
+                    const isViewingSeat = activeSeatId === seatId;
+                    if (!seatPeer) {
+                      return (
+                        <button
+                          key={seatId}
+                          type="button"
+                          onClick={() => void handleSwitchSeat(seatId)}
+                          className="rounded-2xl px-3 py-2.5 border border-dashed border-white/15 bg-slate-950/45 hover:bg-emerald-500/10 hover:border-emerald-400/50 text-left transition cursor-pointer flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-mono font-black text-slate-400 uppercase">
+                              {seatId}
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {to.emptySeatLabel}
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 shrink-0">
+                            {to.joinSeatBtn}
+                          </span>
+                        </button>
+                      );
+                    }
+                    return (
+                      <button
+                        key={seatId}
+                        type="button"
+                        onClick={() =>
+                          setInspectedSeatByTeam((prev) => ({ ...prev, [pid]: seatId }))
+                        }
+                        className={`rounded-2xl px-3 py-2 border text-left transition cursor-pointer flex flex-col gap-1 ${
+                          isSelfSeat
+                            ? 'bg-emerald-500/15 border-emerald-400/60 shadow-[0_0_12px_rgba(16,185,129,0.2)]'
+                            : isViewingSeat
+                              ? 'bg-slate-800/80 border-sky-400/45'
+                              : 'bg-slate-950/60 border-white/10 hover:border-white/25'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-slate-900 text-slate-300 uppercase shrink-0">
+                              {seatId}
+                            </span>
+                            <span className="text-xs font-bold text-white truncate">
+                              {seatPeer.name}
+                            </span>
+                            {isSelfSeat && (
+                              <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-300 border border-emerald-400/40 shrink-0">
+                                {to.youTag}
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-full border shrink-0 ${
+                              seatPeer.ready
+                                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                                : 'bg-slate-800 border-white/10 text-slate-400'
+                            }`}
+                          >
+                            {seatPeer.ready ? to.readyBadge : to.notReadyBadge}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-slate-300 truncate">
+                          {formatCharacterName(seatPeer.character, locale)}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {/* Slot Body */}
@@ -648,22 +801,33 @@ export function OnlineLobbyPanel({
                       <div className="grid grid-cols-4 xl:grid-cols-8 gap-1.5">
                         {profiles.map((char) => {
                           const isPicked = peer.character === char.id;
+                          const isLockedByTeammate = teammateLockedChar === char.id;
                           const theme = getTheme(char.id);
                           return (
                             <button
                               key={char.id}
                               type="button"
-                              disabled={!isMe || peer.ready}
+                              disabled={!isMe || peer.ready || isLockedByTeammate}
                               onClick={() => handleSelectMyCharacter(char.id)}
+                              title={isLockedByTeammate ? to.teammateTakenTag : undefined}
                               style={isPicked ? { backgroundImage: theme.flowBg } : undefined}
                               className={`relative overflow-hidden flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-2xl border transition-all duration-150 min-h-[58px] ${
-                                isMe && !peer.ready ? 'cursor-pointer' : 'cursor-default'
+                                isMe && !peer.ready && !isLockedByTeammate
+                                  ? 'cursor-pointer'
+                                  : 'cursor-not-allowed'
                               } ${
                                 isPicked
                                   ? `${theme.picked} animate-char-flow`
-                                  : 'bg-slate-950/60 border-white/10 opacity-65 hover:opacity-95'
+                                  : isLockedByTeammate
+                                    ? 'bg-slate-950/40 border-rose-400/30 opacity-40 grayscale'
+                                    : 'bg-slate-950/60 border-white/10 opacity-65 hover:opacity-95'
                               }`}
                             >
+                              {isLockedByTeammate && (
+                                <span className="relative z-10 absolute top-0.5 inset-x-0.5 text-[8px] font-black text-rose-200 bg-rose-950/90 rounded px-0.5 py-0.2 truncate text-center">
+                                  {to.teammateTakenTag}
+                                </span>
+                              )}
                               {isPicked && (
                                 <span
                                   aria-hidden="true"
@@ -726,6 +890,7 @@ export function OnlineLobbyPanel({
                           dotClass={activeTheme.dot}
                           className="mt-2 space-y-1 text-xs leading-relaxed text-slate-300"
                         />
+                        <CharacterCooldownRow label={ts.cooldownLabel} text={activeChar.cooldown} />
                       </div>
                     </div>
                   );
@@ -779,7 +944,7 @@ export function OnlineLobbyPanel({
           </div>
 
           <div className="flex items-center gap-2">
-            {isSpectator && onlineCount < 2 && (
+            {isSpectator && onlineCount < MAX_PLAYERS && (
               <button
                 type="button"
                 onClick={() => void handleSwitchRole('player')}
@@ -805,11 +970,13 @@ export function OnlineLobbyPanel({
           <div className="text-xs text-slate-300 font-medium">
             {isSpectator
               ? to.spectatorWaitingMatch
-              : bothReady
-                ? snapshot.isHost
-                  ? to.readyBadge + '!'
-                  : to.waitingHostStart
-                : to.waitingBothReady}
+              : !hasBothTeams
+                ? to.needBothTeams
+                : bothReady
+                  ? snapshot.isHost
+                    ? to.readyBadge + '!'
+                    : to.waitingHostStart
+                  : to.waitingBothReady}
           </div>
 
           {!isSpectator && (

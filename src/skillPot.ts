@@ -1,4 +1,38 @@
-import type { CharacterId, ShotTelemetry } from './types/game';
+import type {
+  Ball,
+  CharacterId,
+  MatchState,
+  PlayerId,
+  RuleMode,
+  ShotTelemetry,
+} from './types/game';
+
+/**
+ * Narrows candidate potted ball ids to the shooter's own target balls.
+ * Snooker has no per-player ball ownership; on an 8-ball break or open table
+ * no group is owned yet, so every candidate stays eligible there.
+ */
+export function filterOwnTargetPotIds(
+  ruleMode: RuleMode,
+  state: Pick<MatchState, 'isBreakShot' | 'tableState' | 'players'>,
+  shooterId: PlayerId,
+  ids: readonly number[],
+  balls: readonly Pick<Ball, 'id' | 'group'>[]
+): number[] {
+  const group = state.players[shooterId].group;
+  if (
+    ruleMode !== 'eight_ball' ||
+    state.isBreakShot ||
+    state.tableState !== 'assigned' ||
+    group === null
+  ) {
+    return [...ids];
+  }
+  return ids.filter((id) => {
+    if (id === 8) return true;
+    return balls.find((ball) => ball.id === id)?.group === group;
+  });
+}
 
 /**
  * Returns the first legally scored ball (in scoredIds order) that this shot's telemetry

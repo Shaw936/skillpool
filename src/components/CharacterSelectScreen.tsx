@@ -27,7 +27,7 @@ import {
 import type { GameMode } from '../network/types';
 import { formatCharacterName } from '../skills/skillManager';
 import type { CharacterId, PlayerId, RuleMode } from '../types/game';
-import { SkillBulletList } from './SkillBulletText';
+import { CharacterCooldownRow, SkillBulletList } from './SkillBulletText';
 import {
   OnlineLobbyPanel,
   type OnlineMatchStartConfig,
@@ -81,6 +81,7 @@ export function CharacterSelectScreen({
     skillName: string;
     summary: string;
     bullets: string[];
+    cooldown: string;
   }> = (
     ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste'] as CharacterId[]
   ).map((id) => {
@@ -92,6 +93,7 @@ export function CharacterSelectScreen({
       skillName: copy.skillName,
       summary: copy.summary,
       bullets: copy.bullets,
+      cooldown: copy.cooldown,
     };
   });
 
@@ -491,6 +493,7 @@ export function CharacterSelectScreen({
                           className="mt-2.5 space-y-1.5 text-xs text-slate-300 leading-relaxed"
                         />
                       </div>
+                      <CharacterCooldownRow label={t.cooldownLabel} text={activeChar.cooldown} />
                     </div>
                   </section>
                 );

@@ -115,17 +115,21 @@ check('identity and initial state', () => {
   assert.equal(initial.cooldownRemaining, 0);
 });
 
-check('cast consumes the skill and starts a 2-shot cooldown', () => {
+check('cast consumes the skill, freezes cooldown on the casting turn, then decrements normally on next turn', () => {
   const armed = { ...createInitialSkillState('celeste'), isArmed: true };
   const shot = computeShotExecutionParams(armed, 0.42, 0.8);
   assert.equal(shot.triggeredSkill, 'celeste');
   assert.equal(shot.powerMultiplier, 1);
-  let state = onShotFiredSkillUpdate(armed, 'eight_ball');
+  let state = onShotFiredSkillUpdate(armed, 'eight_ball', false);
   assert.equal(state.isArmed, false);
   assert.equal(state.cooldownRemaining, cooldownShots);
-  state = onShotFiredSkillUpdate(state, 'eight_ball');
+  // Streak shots within the casting turn (freezeCelesteCooldown = true) must NOT reduce cooldown
+  state = onShotFiredSkillUpdate(state, 'eight_ball', true);
+  assert.equal(state.cooldownRemaining, cooldownShots);
+  // Once the casting turn has ended (next turn: freezeCelesteCooldown = false), shots & streaks decrement normally
+  state = onShotFiredSkillUpdate(state, 'eight_ball', false);
   assert.equal(state.cooldownRemaining, 1);
-  state = onShotFiredSkillUpdate(state, 'eight_ball');
+  state = onShotFiredSkillUpdate(state, 'eight_ball', false);
   assert.equal(state.cooldownRemaining, 0);
 });
 
@@ -603,18 +607,15 @@ check('belt membership uses the shrunk length and width in both axes', () => {
   assert.equal(isPointOnConveyor(500 + (beltWidth * potShrinkFactor) / 2 + 1, 250, vertical), false);
 });
 
-check('turn change keeps a shrunken belt for the opponent, then restores full size before it can expire', () => {
+check('turn change keeps a shrunken belt at its shrunk size through the opponent turn until expiring', () => {
   const full = createConveyorBelt(31, 1, { x: 500, y: 250 }, 0);
   const small = shrinkConveyorBeltsForPots([full], [31])[0];
   const opponentTurn = advanceConveyorBeltsAfterTurn([small], 1, 2);
   assert.equal(opponentTurn.length, 1);
   assert.equal(opponentTurn[0].awaitingOwnerNextTurn, true);
   assert.equal(opponentTurn[0].sizeScale, potShrinkFactor);
-  const restored = restoreConveyorBeltsForNewTurn(opponentTurn);
-  assert.equal(restored[0].sizeScale, 1);
-  assert.equal(restored[0].owner, 1);
-  assert.equal(restored[0].awaitingOwnerNextTurn, true);
-  assert.deepEqual(advanceConveyorBeltsAfterTurn(restored, 2, 1), []);
+  assert.equal(opponentTurn[0].owner, 1);
+  assert.deepEqual(advanceConveyorBeltsAfterTurn(opponentTurn, 2, 1), []);
 });
 
 check('physics records belt contact only for grounded balls, enabling cue-hit pot attribution', () => {

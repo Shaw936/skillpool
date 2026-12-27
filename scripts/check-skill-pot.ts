@@ -14,7 +14,8 @@ import type {
   ShockwaveTriggerState,
 } from '../src/engine/physics';
 import { createConveyorBelt } from '../src/skills/celeste';
-import { findSkillPot } from '../src/skillPot';
+import { filterOwnTargetPotIds, findSkillPot } from '../src/skillPot';
+import { createInitialMatchState } from '../src/rules/eightBallRules';
 import type {
   Ball,
   BallGroup,
@@ -634,6 +635,49 @@ check('an opposing conveyor moves the ball without earning BOOST', () => {
   stepOnce(balls, telemetry, { conveyorCtx });
   assert.ok(balls[1].vy < 0);
   assert.equal(findSkillPot('celeste', true, [3], telemetry), null);
+});
+
+check('skill-pot floating text only considers own target balls, never opponent-group pots', () => {
+  const base = createInitialMatchState('A', 'B', 'zh');
+  base.isBreakShot = false;
+  base.tableState = 'assigned';
+  base.players[1].group = 'solid';
+  base.players[2].group = 'stripe';
+  const balls = [
+    makeBall(0, 300, 250),
+    makeBall(1, 500, 250, 0, 0, 'solid'),
+    makeBall(9, 600, 250, 0, 0, 'stripe'),
+    makeBall(8, 750, 250, 0, 0, 'eight'),
+  ];
+  const telemetry = createEmptyShotTelemetry();
+  telemetry.skillInfluencedBallIds = { celeste: [9] };
+
+  // Raw potted ids would wrongly attribute the opponent-group ball; the ownership filter must stop it.
+  assert.equal(findSkillPot('celeste', true, [9], telemetry), 9);
+  assert.deepEqual(filterOwnTargetPotIds('eight_ball', base, 1, [9], balls), []);
+  assert.equal(
+    findSkillPot('celeste', true, filterOwnTargetPotIds('eight_ball', base, 1, [9], balls), telemetry),
+    null
+  );
+
+  // When both groups drop, only the shooter's own group remains eligible.
+  assert.deepEqual(filterOwnTargetPotIds('eight_ball', base, 1, [9, 1], balls), [1]);
+  telemetry.skillInfluencedBallIds = { celeste: [9, 1] };
+  assert.equal(
+    findSkillPot('celeste', true, filterOwnTargetPotIds('eight_ball', base, 1, [9, 1], balls), telemetry),
+    1
+  );
+
+  // Shooter 2 (stripes) keeps its own ball and drops ball 1.
+  assert.deepEqual(filterOwnTargetPotIds('eight_ball', base, 2, [9, 1], balls), [9]);
+
+  // The 8-ball stays eligible while on it; open-table/break and Snooker have no opponent-group ownership.
+  assert.deepEqual(filterOwnTargetPotIds('eight_ball', base, 1, [8], balls), [8]);
+  const open = { ...base, tableState: 'open' as const };
+  assert.deepEqual(filterOwnTargetPotIds('eight_ball', open, 1, [9], balls), [9]);
+  const breakState = { ...base, isBreakShot: true };
+  assert.deepEqual(filterOwnTargetPotIds('eight_ball', breakState, 1, [9], balls), [9]);
+  assert.deepEqual(filterOwnTargetPotIds('snooker', base, 1, [9], balls), [9]);
 });
 
 console.log(`\n${passed} skill-pot checks passed`);
