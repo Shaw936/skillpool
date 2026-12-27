@@ -1,0 +1,639 @@
+import assert from 'node:assert/strict';
+import { GAME_CONFIG, TABLE_GEOMETRY } from '../src/config/gameConfig';
+import {
+  createEmptyShotTelemetry,
+  spawnRudeusClones,
+  stepMikasaGrapple,
+  stepPhysics,
+} from '../src/engine/physics';
+import type {
+  ConveyorPhysicsContext,
+  GhostConductionState,
+  RailWarpState,
+  RezePhysicsContext,
+  ShockwaveTriggerState,
+} from '../src/engine/physics';
+import { createConveyorBelt } from '../src/skills/celeste';
+import { findSkillPot } from '../src/skillPot';
+import type {
+  Ball,
+  BallGroup,
+  CharacterId,
+  MikasaGrappleState,
+  RezeBombState,
+  ShotTelemetry,
+  SkillPotCharacter,
+} from '../src/types/game';
+
+const P = GAME_CONFIG.physics;
+const DT = P.fixedDt;
+const PK = TABLE_GEOMETRY.pockets; // [0]=top-left, [1]=top-mid, [2]=top-right, [3]=bottom-left, [4]=bottom-mid, [5]=bottom-right
+
+let passed = 0;
+
+function check(name: string, fn: () => void): void {
+  fn();
+  passed++;
+  console.log(`[ok] ${name}`);
+}
+
+function makeBall(
+  id: number,
+  x: number,
+  y: number,
+  vx = 0,
+  vy = 0,
+  group?: BallGroup
+): Ball {
+  const g: BallGroup =
+    group ?? (id === 0 ? 'cue' : id <= 7 ? 'solid' : id === 8 ? 'eight' : 'stripe');
+  return {
+    id,
+    group: g,
+    x,
+    y,
+    vx,
+    vy,
+    pocketed: false,
+    sinkProgress: 0,
+    rollPhase: 0,
+    rollAngle: 0,
+  };
+}
+
+function settled(balls: readonly Ball[]): boolean {
+  return balls.every(
+    (b) =>
+      b.pocketed ||
+      (b.vx === 0 && b.vy === 0 && (b.z ?? 0) === 0 && (b.vz ?? 0) === 0)
+  );
+}
+
+interface StepOpts {
+  cushionDeviationDeg?: number;
+  ghostPassGroup?: 'solid' | 'stripe' | 'red' | 'color' | null;
+  ghostPassEight?: boolean;
+  shockwaveState?: ShockwaveTriggerState;
+  railWarpState?: RailWarpState;
+  ghostConductionState?: GhostConductionState;
+  rezeCtx?: RezePhysicsContext;
+  pocketScale?: number;
+  conveyorCtx?: ConveyorPhysicsContext;
+}
+
+function stepOnce(balls: Ball[], telemetry: ShotTelemetry, o: StepOpts = {}) {
+  return stepPhysics(
+    balls,
+    DT,
+    telemetry,
+    TABLE_GEOMETRY,
+    o.cushionDeviationDeg ?? 0,
+    () => 0.5,
+    o.ghostPassGroup ?? null,
+    o.ghostPassEight ?? false,
+    o.shockwaveState,
+    o.railWarpState,
+    o.ghostConductionState,
+    undefined,
+    o.rezeCtx,
+    o.pocketScale ?? 1,
+    o.conveyorCtx
+  );
+}
+
+function settle(balls: Ball[], telemetry: ShotTelemetry, o: StepOpts = {}, maxFrames = 900): void {
+  for (let f = 0; f < maxFrames; f++) {
+    stepOnce(balls, telemetry, o);
+    if (settled(balls)) return;
+  }
+}
+
+function influenced(telemetry: ShotTelemetry, character: SkillPotCharacter): number[] {
+  return telemetry.skillInfluencedBallIds?.[character] ?? [];
+}
+
+function unitTo(from: { x: number; y: number }, to: { x: number; y: number }) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  return { x: dx / len, y: dy / len, len };
+}
+
+function at(from: { x: number; y: number }, u: { x: number; y: number }, dist: number) {
+  return { x: from.x + u.x * dist, y: from.y + u.y * dist };
+}
+
+// ---------------------------------------------------------------------------
+// Shared gates: active flag alone never attributes, unrelated influence ignored
+// ---------------------------------------------------------------------------
+
+check('inactive active-only skills never attribute, even with recorded influence', () => {
+  const activeOnly: SkillPotCharacter[] = ['lawrence', 'jebson', 'yun', 'rudeus', 'mikasa'];
+  for (const character of activeOnly) {
+    const telemetry = createEmptyShotTelemetry();
+    telemetry.skillInfluencedBallIds = { [character]: [3] };
+    assert.equal(findSkillPot(character, false, [3], telemetry), null, character);
+    assert.equal(findSkillPot(character, true, [3], telemetry), 3, character);
+  }
+});
+
+check('active skill with no real recorded influence cannot attribute a pot', () => {
+  const all: CharacterId[] = [
+    'lawrence',
+    'jebson',
+    'yun',
+    'rudeus',
+    'reze',
+    'mikasa',
+    'celeste',
+  ];
+  for (const character of all) {
+    const empty = createEmptyShotTelemetry();
+    assert.equal(findSkillPot(character, true, [1, 2], empty), null, `${character} empty`);
+    const otherBall = createEmptyShotTelemetry();
+    otherBall.skillInfluencedBallIds = { [character]: [9] };
+    assert.equal(
+      findSkillPot(character, true, [1, 2], otherBall),
+      null,
+      `${character} unrelated ball`
+    );
+  }
+});
+
+check('esdeath is never attributed; scored order returns the first influenced ball', () => {
+  const telemetry = createEmptyShotTelemetry();
+  telemetry.skillInfluencedBallIds = { lawrence: [4, 5], reze: [5] };
+  (telemetry.skillInfluencedBallIds as Record<string, number[]>).esdeath = [5];
+  assert.equal(findSkillPot('esdeath', true, [5], telemetry), null);
+  assert.equal(findSkillPot('lawrence', true, [1, 5, 4], telemetry), 5);
+  assert.equal(findSkillPot('lawrence', true, [1, 3], telemetry), null);
+});
+
+// ---------------------------------------------------------------------------
+// Lawrence: powered first contact, shockwave push, enlarged pocket drop
+// ---------------------------------------------------------------------------
+
+check('Lawrence first-contact shockwave marks pushed ball and credits the real pot', () => {
+  const balls = [makeBall(0, 160, 60, -900, 0), makeBall(1, 60, 60), makeBall(2, 20, 20)];
+  const telemetry = createEmptyShotTelemetry();
+  settle(balls, telemetry, { shockwaveState: { armed: true } });
+  const ids = influenced(telemetry, 'lawrence');
+  assert.ok(ids.includes(1), `first-contact seed missing: ${ids}`);
+  assert.ok(ids.includes(2), `shockwave seed missing: ${ids}`);
+  assert.ok(telemetry.pocketedBallIds.includes(2), `ball 2 should be potted: ${telemetry.pocketedBallIds}`);
+  assert.equal(findSkillPot('lawrence', true, [2], telemetry), 2);
+  assert.equal(findSkillPot('lawrence', false, [2], telemetry), null);
+});
+
+check('Lawrence without armed shockwave neither pushes nor attributes the same rim ball', () => {
+  const balls = [makeBall(0, 160, 60, -900, 0), makeBall(1, 60, 60), makeBall(2, 20, 20)];
+  const telemetry = createEmptyShotTelemetry();
+  settle(balls, telemetry);
+  assert.ok(!telemetry.pocketedBallIds.includes(2));
+  assert.equal(influenced(telemetry, 'lawrence').length, 0);
+  assert.equal(findSkillPot('lawrence', true, [2], telemetry), null);
+});
+
+check('Lawrence enlarged pocket credits a ball captured only outside the base mouth radius', () => {
+  const balls = [makeBall(2, 20, 20, 20, 0)];
+  const telemetry = createEmptyShotTelemetry();
+  stepOnce(balls, telemetry, { pocketScale: GAME_CONFIG.skills.lawrence.pocketScaleMax });
+  assert.ok(balls[0].pocketed, 'scaled capture radius should have potted the rim ball');
+  assert.ok(influenced(telemetry, 'lawrence').includes(2));
+  assert.equal(findSkillPot('lawrence', true, [2], telemetry), 2);
+});
+
+check('the same rim ball without pocket enlargement is not captured or credited', () => {
+  const balls = [makeBall(2, 20, 20, 20, 0)];
+  const telemetry = createEmptyShotTelemetry();
+  for (let i = 0; i < 12; i++) stepOnce(balls, telemetry, { pocketScale: 1 });
+  assert.equal(balls[0].pocketed, false);
+  assert.equal(influenced(telemetry, 'lawrence').length, 0);
+  assert.equal(findSkillPot('lawrence', true, [2], telemetry), null);
+});
+
+// ---------------------------------------------------------------------------
+// Rudeus: only a phantom clone's real contact seeds attribution
+// ---------------------------------------------------------------------------
+
+check('Rudeus clone contact seeds the struck ball and credits its real pot', () => {
+  const cue = makeBall(0, 530, 400, 0, -900);
+  const balls = [cue];
+  spawnRudeusClones(balls, -Math.PI / 2);
+  const leftClone = balls.find((b) => b.id === -1);
+  assert.ok(leftClone && Math.abs(leftClone.x - 500) < 1e-6);
+  balls.push(makeBall(3, 500, 200));
+  const telemetry = createEmptyShotTelemetry();
+  settle(balls, telemetry);
+  const ids = influenced(telemetry, 'rudeus');
+  assert.ok(ids.includes(3), `clone contact seed missing: ${ids}`);
+  assert.ok(!ids.includes(0), 'real cue ball contact must not seed rudeus');
+  assert.ok(telemetry.pocketedBallIds.includes(3), `ball 3 should be potted: ${telemetry.pocketedBallIds}`);
+  assert.equal(findSkillPot('rudeus', true, [3], telemetry), 3);
+  assert.equal(findSkillPot('rudeus', false, [3], telemetry), null);
+});
+
+check('the real cue ball potting the same ball without clones is not a Rudeus skill pot', () => {
+  const balls = [makeBall(0, 500, 400, 0, -900), makeBall(3, 500, 200)];
+  const telemetry = createEmptyShotTelemetry();
+  settle(balls, telemetry);
+  assert.ok(telemetry.pocketedBallIds.includes(3), `ball 3 should be potted: ${telemetry.pocketedBallIds}`);
+  assert.equal(influenced(telemetry, 'rudeus').length, 0);
+  assert.equal(findSkillPot('rudeus', true, [3], telemetry), null);
+});
+
+// ---------------------------------------------------------------------------
+// Jebson: precise real-cushion bank only (no jaw/ice, no plain pot)
+// ---------------------------------------------------------------------------
+
+check('Jebson real-cushion bank that pots is credited only while active', () => {
+  // Hits the top-right main rail at ~(600,14), rebounds steeply down-left into the bottom-mid pocket.
+  const balls = [makeBall(3, 650, 320, -200, -1224)];
+  const telemetry = createEmptyShotTelemetry();
+  settle(balls, telemetry);
+  assert.ok(
+    telemetry.cushionCollisions.some((c) => c.ballId === 3 && !c.isJaw && c.segmentId === 'top-right-rail'),
+    'expected a real top-right rail hit'
+  );
+  assert.ok(telemetry.pocketedBallIds.includes(3), `ball 3 should be potted: ${telemetry.pocketedBallIds}`);
+  assert.ok(influenced(telemetry, 'jebson').includes(3));
+  assert.equal(findSkillPot('jebson', true, [3], telemetry), 3);
+  assert.equal(findSkillPot('jebson', false, [3], telemetry), null);
+});
+
+check('Jebson active but a plain pot with no real cushion contact is not credited', () => {
+  const balls = [makeBall(3, 500, 120, 0, -420)];
+  const telemetry = createEmptyShotTelemetry();
+  settle(balls, telemetry);
+  assert.ok(telemetry.pocketedBallIds.includes(3), `ball 3 should be potted: ${telemetry.pocketedBallIds}`);
+  assert.equal(influenced(telemetry, 'jebson').length, 0);
+  assert.equal(findSkillPot('jebson', true, [3], telemetry), null);
+});
+
+check('Jebson jaw contact alone is not a real cushion bank', () => {
+  const balls = [makeBall(3, 470, -20, 60, 0)];
+  const telemetry = createEmptyShotTelemetry();
+  for (let i = 0; i < 6; i++) stepOnce(balls, telemetry);
+  assert.ok(
+    telemetry.cushionCollisions.some((c) => c.ballId === 3 && c.isJaw),
+    `expected a jaw hit: ${JSON.stringify(telemetry.cushionCollisions)}`
+  );
+  assert.equal(influenced(telemetry, 'jebson').length, 0);
+  assert.equal(findSkillPot('jebson', true, [3], telemetry), null);
+});
+
+// ---------------------------------------------------------------------------
+// Yun: ghosting needs true spatial overlap; rail warp seeds the real cue
+// ---------------------------------------------------------------------------
+
+check('Yun ghost overlap records the real overlap and credits the potted target', () => {
+  const cueStart = { x: 300, y: 250 };
+  const u = unitTo(cueStart, PK[0]);
+  const solid = at(cueStart, u, 100);
+  const own = at(cueStart, u, u.len - 45);
+  const balls = [
+    makeBall(0, cueStart.x, cueStart.y, u.x * 500, u.y * 500),
+    makeBall(4, solid.x, solid.y, 0, 0, 'solid'),
+    makeBall(5, own.x, own.y, 0, 0, 'stripe'),
+  ];
+  const telemetry = createEmptyShotTelemetry();
+  settle(balls, telemetry, { ghostPassGroup: 'solid', ghostPassEight: false });
+  const ids = influenced(telemetry, 'yun');
+  assert.ok(ids.includes(0), `cue ghost overlap seed missing: ${ids}`);
+  assert.ok(!ids.includes(4), 'the phased-through solid ball was never moved');
+  assert.ok(ids.includes(5), `collision propagation to the target missing: ${ids}`);
+  assert.equal(balls[1].vx, 0, 'solid ball should have been ghosted through');
+  assert.ok(telemetry.pocketedBallIds.includes(5), `ball 5 should be potted: ${telemetry.pocketedBallIds}`);
+  assert.equal(findSkillPot('yun', true, [5], telemetry), 5);
+  assert.equal(findSkillPot('yun', false, [5], telemetry), null);
+});
+
+check('Yun ghost mode on but no real spatial overlap does not credit the same pot', () => {
+  const cueStart = { x: 300, y: 250 };
+  const u = unitTo(cueStart, PK[0]);
+  const own = at(cueStart, u, u.len - 45);
+  const balls = [
+    makeBall(0, cueStart.x, cueStart.y, u.x * 500, u.y * 500),
+    makeBall(4, 300, 100, 0, 0, 'solid'),
+    makeBall(5, own.x, own.y, 0, 0, 'stripe'),
+  ];
+  const telemetry = createEmptyShotTelemetry();
+  settle(balls, telemetry, { ghostPassGroup: 'solid', ghostPassEight: false });
+  assert.ok(telemetry.pocketedBallIds.includes(5), `ball 5 should be potted: ${telemetry.pocketedBallIds}`);
+  assert.equal(influenced(telemetry, 'yun').length, 0);
+  assert.equal(findSkillPot('yun', true, [5], telemetry), null);
+});
+
+check('Yun rail warp seeds the cue ball and later real collisions propagate forward', () => {
+  const balls = [makeBall(0, 700, 250, 800, 0), makeBall(5, 240, 250, 0, 0, 'stripe')];
+  const telemetry = createEmptyShotTelemetry();
+  const railWarpState: RailWarpState = { remainingWarps: 1 };
+  settle(balls, telemetry, { railWarpState });
+  const ids = influenced(telemetry, 'yun');
+  assert.ok(ids.includes(0), `rail warp seed missing: ${ids}`);
+  assert.ok(ids.includes(5), `post-warp real collision should propagate: ${ids}`);
+  assert.equal(findSkillPot('yun', true, [5], telemetry), 5);
+  assert.equal(findSkillPot('yun', false, [5], telemetry), null);
+});
+
+// ---------------------------------------------------------------------------
+// Reze: blast impulse counts (including passive bombs), direct burns excluded
+// ---------------------------------------------------------------------------
+
+check('Reze missile shockwave credits the pushed pot but never the directly burned ball', () => {
+  const blast = { x: 400, y: 250 };
+  const toPocket = unitTo(blast, PK[0]);
+  const pushed = at(blast, toPocket, 110);
+  const balls = [
+    makeBall(0, 200, 250, 700, 0),
+    makeBall(1, 400, 250),
+    makeBall(2, pushed.x, pushed.y),
+  ];
+  const telemetry = createEmptyShotTelemetry();
+  const rezeCtx: RezePhysicsContext = {
+    missileArmed: true,
+    bombs: [],
+    isOwnersBall: () => false,
+  };
+  settle(balls, telemetry, { rezeCtx });
+  const ids = influenced(telemetry, 'reze');
+  assert.ok(ids.includes(2), `shockwave seed missing: ${ids}`);
+  assert.ok(!ids.includes(1), 'directly burned first ball must not be seeded');
+  assert.deepEqual(telemetry.rezeBurnedBallIds, [1]);
+  assert.ok(telemetry.pocketedBallIds.includes(2), `pushed ball should pot: ${telemetry.pocketedBallIds}`);
+  assert.equal(findSkillPot('reze', true, [1], telemetry), null);
+  assert.equal(findSkillPot('reze', true, [2], telemetry), 2);
+  assert.equal(findSkillPot('reze', true, [1, 2], telemetry), 2);
+});
+
+check('Reze passive bomb blast credits its pot even without an active missile shot', () => {
+  const bomb: RezeBombState = {
+    id: 1,
+    owner: 1,
+    x: 70,
+    y: 70,
+    radius: GAME_CONFIG.skills.reze.bombRadius,
+  };
+  const balls = [makeBall(0, 700, 250, 30, 0), makeBall(2, 55, 55)];
+  const telemetry = createEmptyShotTelemetry();
+  const rezeCtx: RezePhysicsContext = {
+    missileArmed: false,
+    bombs: [bomb],
+    isOwnersBall: () => false,
+  };
+  settle(balls, telemetry, { rezeCtx });
+  assert.equal(rezeCtx.bombs.length, 0, 'bomb should have been consumed');
+  const ids = influenced(telemetry, 'reze');
+  assert.ok(ids.includes(2), `passive blast seed missing: ${ids}`);
+  assert.ok(telemetry.pocketedBallIds.includes(2), `ball 2 should be potted: ${telemetry.pocketedBallIds}`);
+  assert.equal(findSkillPot('reze', false, [2], telemetry), 2);
+  assert.equal(findSkillPot('reze', true, [2], telemetry), 2);
+});
+
+check('Reze passive own-ball burn is a direct incineration and never attributed', () => {
+  const bomb: RezeBombState = {
+    id: 1,
+    owner: 1,
+    x: 70,
+    y: 70,
+    radius: GAME_CONFIG.skills.reze.bombRadius,
+  };
+  const balls = [makeBall(0, 700, 250, 30, 0), makeBall(2, 55, 55)];
+  const telemetry = createEmptyShotTelemetry();
+  const rezeCtx: RezePhysicsContext = {
+    missileArmed: false,
+    bombs: [bomb],
+    isOwnersBall: (ball) => ball.id === 2,
+  };
+  settle(balls, telemetry, { rezeCtx });
+  assert.ok(telemetry.pocketedBallIds.includes(2));
+  assert.ok(telemetry.rezeBurnedBallIds?.includes(2));
+  assert.equal(influenced(telemetry, 'reze').length, 0);
+  assert.equal(findSkillPot('reze', true, [2], telemetry), null);
+  assert.equal(findSkillPot('reze', false, [2], telemetry), null);
+});
+
+check('Reze direct-burn exclusion also wins over recorded influence for both burn fields', () => {
+  const telemetry = createEmptyShotTelemetry();
+  telemetry.skillInfluencedBallIds = { reze: [1, 2] };
+  telemetry.rezeBurnedBallIds = [1];
+  assert.equal(findSkillPot('reze', true, [1], telemetry), null);
+  assert.equal(findSkillPot('reze', true, [1, 2], telemetry), 2);
+  telemetry.rezeMissileBurnedBallId = 2;
+  assert.equal(findSkillPot('reze', true, [1, 2], telemetry), null);
+});
+
+// ---------------------------------------------------------------------------
+// Mikasa: surface grapple pull knocks balls; grace-protected trigger and airborne mode do not
+// ---------------------------------------------------------------------------
+
+function makeSurfaceGrapple(overrides: Partial<MikasaGrappleState> = {}): MikasaGrappleState {
+  return {
+    active: true,
+    mode: 'surface',
+    phase: 'reeling',
+    cableProgress: 1,
+    anchorPoint: { x: 77, y: 0 },
+    stopPoint: { x: 77, y: 15 },
+    startPoint: { x: 77, y: 77 },
+    totalDist: 62,
+    dir: { x: 0, y: -1 },
+    reelSpeed: 1360,
+    draggedBallIds: [],
+    ...overrides,
+  };
+}
+
+check('Mikasa surface grapple knock seeds the struck ball and credits its real pot', () => {
+  const cue = makeBall(0, 77, 77);
+  const target = makeBall(2, 60, 60);
+  const balls = [cue, target];
+  const telemetry = createEmptyShotTelemetry();
+  const grapple = makeSurfaceGrapple();
+  let finished = false;
+  for (let f = 0; f < 120; f++) {
+    const res = stepMikasaGrapple(balls, grapple, DT, telemetry);
+    if (res.finished) {
+      finished = true;
+      break;
+    }
+  }
+  assert.ok(finished, 'grapple should reach its planted anchor');
+  settle(balls, telemetry);
+  const ids = influenced(telemetry, 'mikasa');
+  assert.ok(ids.includes(2), `grapple knock seed missing: ${ids}`);
+  assert.ok(target.pocketed, 'knocked ball should be potted');
+  assert.ok(telemetry.pocketedBallIds.includes(2));
+  assert.equal(findSkillPot('mikasa', true, [2], telemetry), 2);
+  assert.equal(findSkillPot('mikasa', false, [2], telemetry), null);
+});
+
+check('Mikasa grace-protected trigger ball is not knocked or attributed', () => {
+  const balls = [makeBall(0, 77, 77), makeBall(2, 60, 60)];
+  const telemetry = createEmptyShotTelemetry();
+  const grapple = makeSurfaceGrapple({ triggerBallId: 2, triggerGraceTimer: 0.05 });
+  for (let f = 0; f < 120; f++) {
+    const res = stepMikasaGrapple(balls, grapple, DT, telemetry);
+    if (res.finished) break;
+  }
+  settle(balls, telemetry);
+  assert.equal(balls[1].pocketed, false);
+  assert.equal(influenced(telemetry, 'mikasa').length, 0);
+  assert.equal(findSkillPot('mikasa', true, [2], telemetry), null);
+});
+
+check('Mikasa airborne grapple passes over balls without knocking or attributing', () => {
+  const balls = [makeBall(0, 77, 77), makeBall(2, 60, 60)];
+  const telemetry = createEmptyShotTelemetry();
+  const grapple = makeSurfaceGrapple({ mode: 'airborne' });
+  for (let f = 0; f < 120; f++) {
+    const res = stepMikasaGrapple(balls, grapple, DT, telemetry);
+    if (res.finished) break;
+  }
+  assert.equal(balls[1].vx, 0);
+  assert.equal(balls[1].vy, 0);
+  assert.equal(balls[1].pocketed, false);
+  assert.equal(influenced(telemetry, 'mikasa').length, 0);
+  assert.equal(findSkillPot('mikasa', true, [2], telemetry), null);
+});
+
+// ---------------------------------------------------------------------------
+// Madeline (celeste): real belt mechanics
+// ---------------------------------------------------------------------------
+
+function makeConveyorCtx(
+  belt: ReturnType<typeof createConveyorBelt>
+): ConveyorPhysicsContext {
+  return {
+    belts: [belt],
+    entryImpulseGranted: new Map(),
+    cueHitBallIds: new Set(),
+  };
+}
+
+check('celeste untouched ball resting on the belt centerline is not accelerated or credited', () => {
+  const belt = createConveyorBelt(1, 1, { x: 500, y: 250 }, 0);
+  const balls = [makeBall(0, 100, 100, 30, 0), makeBall(3, 500, 250)];
+  const telemetry = createEmptyShotTelemetry();
+  const conveyorCtx = makeConveyorCtx(belt);
+  for (let i = 0; i < 12; i++) stepOnce(balls, telemetry, { conveyorCtx });
+  assert.equal(balls[1].vx, 0);
+  assert.equal(balls[1].vy, 0);
+  assert.equal(influenced(telemetry, 'celeste').length, 0);
+  assert.equal(findSkillPot('celeste', true, [3], telemetry), null);
+  assert.equal(findSkillPot('celeste', false, [3], telemetry), null);
+});
+
+check('celeste off-center untouched ball only gets centerline pull and is credited', () => {
+  const belt = createConveyorBelt(1, 1, { x: 500, y: 250 }, 0);
+  const balls = [makeBall(0, 100, 100, 30, 0), makeBall(3, 500, 270)];
+  const telemetry = createEmptyShotTelemetry();
+  const conveyorCtx = makeConveyorCtx(belt);
+  for (let i = 0; i < 3; i++) stepOnce(balls, telemetry, { conveyorCtx });
+  assert.equal(balls[1].vx, 0, 'other tier gets no along-arrow drive');
+  assert.ok(balls[1].vy < 0, 'off-center ball should be pulled toward the centerline');
+  assert.ok(influenced(telemetry, 'celeste').includes(3));
+  assert.equal(findSkillPot('celeste', true, [3], telemetry), 3);
+  assert.equal(findSkillPot('celeste', false, [3], telemetry), 3);
+});
+
+check('celeste belt drives the cue into its target and credits the real pot', () => {
+  const cueStart = { x: 400, y: 200 };
+  const u = unitTo(cueStart, PK[0]);
+  const belt = createConveyorBelt(1, 1, cueStart, Math.atan2(u.y, u.x));
+  const targetStart = at(cueStart, u, 80);
+  const balls = [
+    makeBall(0, cueStart.x, cueStart.y),
+    makeBall(2, targetStart.x, targetStart.y),
+  ];
+  const telemetry = createEmptyShotTelemetry();
+  const conveyorCtx = makeConveyorCtx(belt);
+  settle(balls, telemetry, { conveyorCtx }, 1200);
+  const ids = influenced(telemetry, 'celeste');
+  assert.ok(ids.includes(0), `belt-driven cue seed missing: ${ids}`);
+  assert.ok(ids.includes(2), `cue-hit target should be marked via belt/collision: ${ids}`);
+  assert.ok(telemetry.pocketedBallIds.includes(2), `ball 2 should be potted: ${telemetry.pocketedBallIds}`);
+  assert.equal(findSkillPot('celeste', true, [2], telemetry), 2);
+  // Persistent belt: the actual physical influence is credited even on a later shot without a new cast.
+  assert.equal(findSkillPot('celeste', false, [2], telemetry), 2);
+});
+
+// ---------------------------------------------------------------------------
+// Propagation direction rules (forward only, moving source only)
+// ---------------------------------------------------------------------------
+
+check('propagation: a moving marked ball marks its real collision partner', () => {
+  const balls = [makeBall(2, 500, 250, 400, 0), makeBall(3, 560, 250)];
+  const telemetry = createEmptyShotTelemetry();
+  telemetry.skillInfluencedBallIds = { lawrence: [2] };
+  for (let i = 0; i < 40; i++) stepOnce(balls, telemetry);
+  assert.ok(telemetry.ballCollisions.length > 0);
+  assert.ok(influenced(telemetry, 'lawrence').includes(3));
+});
+
+check('propagation: an unrelated moving ball striking a stationary marked ball is not marked', () => {
+  const balls = [makeBall(3, 400, 250, 500, 0), makeBall(2, 500, 250)];
+  const telemetry = createEmptyShotTelemetry();
+  telemetry.skillInfluencedBallIds = { lawrence: [2] };
+  for (let i = 0; i < 40; i++) stepOnce(balls, telemetry);
+  assert.ok(telemetry.ballCollisions.length > 0);
+  assert.deepEqual(influenced(telemetry, 'lawrence'), [2]);
+});
+
+check('propagation never runs backwards to an earlier collision when a ghost seed appears later', () => {
+  const balls = [makeBall(0, 300, 250, 300, 0), makeBall(2, 400, 250)];
+  const telemetry = createEmptyShotTelemetry();
+  settle(balls, telemetry);
+  assert.ok(
+    telemetry.ballCollisions.some(
+      (c) => (c.ballAId === 0 && c.ballBId === 2) || (c.ballAId === 2 && c.ballBId === 0)
+    ),
+    'cue must really collide with ball 2 before any ghost seed exists'
+  );
+  // Stage a later ghost overlap: park ball 2 away, send the cue through a solid ball.
+  balls[0].x = 300;
+  balls[0].y = 250;
+  balls[0].vx = 400;
+  balls[0].vy = 0;
+  balls[1].x = 900;
+  balls[1].y = 450;
+  balls[1].vx = 0;
+  balls[1].vy = 0;
+  balls.push(makeBall(4, 350, 250, 0, 0, 'solid'));
+  let seeded = false;
+  for (let i = 0; i < 60; i++) {
+    stepOnce(balls, telemetry, { ghostPassGroup: 'solid' });
+    if (influenced(telemetry, 'yun').includes(0)) {
+      seeded = true;
+      break;
+    }
+  }
+  assert.ok(seeded, 'late ghost overlap should seed the cue ball');
+  assert.ok(!influenced(telemetry, 'yun').includes(2), 'earlier collision partner must not be back-filled');
+});
+
+check('an opposing bomb still moves and pots the ball without earning BOOM', () => {
+  const telemetry = createEmptyShotTelemetry();
+  telemetry.shooterId = 2;
+  settle([makeBall(0, 700, 250, 30, 0), makeBall(2, 55, 55)], telemetry, {
+    rezeCtx: {
+      missileArmed: false,
+      bombs: [{ id: 1, owner: 1, x: 70, y: 70, radius: GAME_CONFIG.skills.reze.bombRadius }],
+      isOwnersBall: () => false,
+    },
+  });
+  assert.ok(telemetry.pocketedBallIds.includes(2));
+  assert.equal(findSkillPot('reze', true, [2], telemetry), null);
+});
+
+check('an opposing conveyor moves the ball without earning BOOST', () => {
+  const telemetry = createEmptyShotTelemetry();
+  telemetry.shooterId = 2;
+  const conveyorCtx = makeConveyorCtx(createConveyorBelt(1, 1, { x: 500, y: 250 }, 0));
+  const balls = [makeBall(0, 100, 100, 30, 0), makeBall(3, 500, 270)];
+  stepOnce(balls, telemetry, { conveyorCtx });
+  assert.ok(balls[1].vy < 0);
+  assert.equal(findSkillPot('celeste', true, [3], telemetry), null);
+});
+
+console.log(`\n${passed} skill-pot checks passed`);

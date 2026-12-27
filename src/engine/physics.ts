@@ -24,6 +24,7 @@ import type {
   RezeMissileDetonationEvent,
   ShotMode,
   ShotTelemetry,
+  SkillPotCharacter,
   TableGeometry,
   Vec2,
 } from '../types/game';
@@ -44,7 +45,45 @@ export function createEmptyShotTelemetry(): ShotTelemetry {
     rezeBurnedBallIds: [],
     rezeMissileBurnedBallId: null,
     rezeMissileDetonated: false,
+    skillInfluencedBallIds: {},
   };
+}
+
+/** Records a ball whose motion (or pocket drop) was actually changed by `skill`. */
+function markSkillInfluence(
+  telemetry: ShotTelemetry | undefined,
+  skill: SkillPotCharacter,
+  ballId: number,
+  owner?: PlayerId
+): void {
+  if (!telemetry) return;
+  if (owner !== undefined && telemetry.shooterId !== undefined && telemetry.shooterId !== owner) return;
+  const bySkill = (telemetry.skillInfluencedBallIds ??= {});
+  const ids = (bySkill[skill] ??= []);
+  if (!ids.includes(ballId)) ids.push(ballId);
+}
+
+/**
+ * Forward-only attribution propagation on a real ball-ball collision:
+ * if a marked ball was moving into the collision, its partner becomes marked for that skill too.
+ * A stationary marked ball being struck by an unrelated moving ball does not mark the striker.
+ */
+function propagateSkillInfluence(
+  telemetry: ShotTelemetry | undefined,
+  aId: number,
+  bId: number,
+  aWasMoving: boolean,
+  bWasMoving: boolean
+): void {
+  const bySkill = telemetry?.skillInfluencedBallIds;
+  if (!bySkill) return;
+  for (const ids of Object.values(bySkill)) {
+    if (!ids || ids.length === 0) continue;
+    const hasA = ids.includes(aId);
+    const hasB = ids.includes(bId);
+    if (hasA && !hasB && aWasMoving) ids.push(bId);
+    else if (hasB && !hasA && bWasMoving) ids.push(aId);
+  }
 }
 
 /**
@@ -967,12 +1006,12 @@ export function stepPhysics(
   const subSteps = Math.max(minSubSteps, Math.min(maxSubSteps, neededSteps));
   const subDt = dt / subSteps;
 
+  const { jumpGravity, jumpBounceRestitution, jumpAirDrag } = GAME_CONFIG.physics;
   // Exponential drag multiplier per sub-step
   const dragFactor = Math.exp(-linearDrag * subDt);
-  const airDragFactor = Math.exp(-0.08 * subDt);
+  const airDragFactor = Math.exp(-jumpAirDrag * subDt);
   const curveDecayFactor = Math.exp(-GAME_CONFIG.physics.curveSpinDecay * subDt);
   const linearDecel = rollingFriction * subDt;
-  const { jumpGravity, jumpBounceRestitution } = GAME_CONFIG.physics;
   const {
     iceFrictionMultiplier,
     icePathWidthRatio,
@@ -1065,12 +1104,14 @@ export function stepPhysics(
             if (boostDelta > 0) {
               b.vx += belt.dirX * boostDelta;
               b.vy += belt.dirY * boostDelta;
+              markSkillInfluence(telemetry, 'celeste', b.id, belt.owner);
             }
             const alongSpeed = b.vx * belt.dirX + b.vy * belt.dirY;
             if (params.alongAccel > 0 && alongSpeed < params.maxSpeed) {
               const dv = Math.min(maxAlongDelta, params.maxSpeed - alongSpeed);
               b.vx += belt.dirX * dv;
               b.vy += belt.dirY * dv;
+              if (dv !== 0) markSkillInfluence(telemetry, 'celeste', b.id, belt.owner);
             }
             // Lateral axis uses the right-hand normal n = (-dirY, dirX):
             // acrossOffset > 0 means the ball sits on the n side of the centerline.
@@ -1084,6 +1125,7 @@ export function stepPhysics(
               // Change the n-component of velocity by dv (no effect on along-arrow speed).
               b.vx -= belt.dirY * dv;
               b.vy += belt.dirX * dv;
+              if (dv !== 0) markSkillInfluence(telemetry, 'celeste', b.id, belt.owner);
             }
           }
         }
@@ -1151,6 +1193,10 @@ export function stepPhysics(
         const dy = b.y - pocket.y;
         const effCaptureR = pocket.captureRadius * pocketScale;
         if (dx * dx + dy * dy <= effCaptureR * effCaptureR) {
+          // Recording only: captured outside the base mouth radius solely because Lawrence widened it.
+          if (dx * dx + dy * dy > pocket.captureRadius * pocket.captureRadius) {
+            markSkillInfluence(telemetry, 'lawrence', b.id);
+          }
           b.pocketed = true;
           b.vx = 0;
           b.vy = 0;
@@ -1213,10 +1259,21 @@ export function stepPhysics(
               (ghostPassEight && b.group === 'eight');
 
             if ((aIsGhost && bIsPhasable) || (bIsGhost && aIsPhasable)) {
+              // Recording only: credit Yun's ghosting only when the spheres really overlap in space.
+              const gdx = b.x - a.x;
+              const gdy = b.y - a.y;
+              const gdz = (b.z ?? 0) - (a.z ?? 0);
+              const minGhostDist = ballRadius * 2;
+              if (gdx * gdx + gdy * gdy + gdz * gdz < minGhostDist * minGhostDist) {
+                if (aIsGhost) markSkillInfluence(telemetry, 'yun', a.id);
+                if (bIsGhost) markSkillInfluence(telemetry, 'yun', b.id);
+              }
               continue;
             }
           }
 
+          const aWasMoving = a.vx !== 0 || a.vy !== 0;
+          const bWasMoving = b.vx !== 0 || b.vy !== 0;
           const col = resolveBallBall(a, b, ballRadius, subDt);
           if (col) {
             // Celeste: remember which object balls the REAL cue ball struck this shot.
@@ -1247,6 +1304,18 @@ export function stepPhysics(
               }
             }
 
+            // Recording only: Rudeus's phantom clone striking an object ball.
+            if (
+              (col.ballAId < 0 && col.ballBId > 0) ||
+              (col.ballBId < 0 && col.ballAId > 0)
+            ) {
+              markSkillInfluence(
+                telemetry,
+                'rudeus',
+                col.ballAId < 0 ? col.ballBId : col.ballAId
+              );
+            }
+
             // Yun Ghost Conduction: first object ball struck by cue ball enters Ghost state for this shot
             if (
               ghostConductionState?.active &&
@@ -1264,6 +1333,11 @@ export function stepPhysics(
             ) {
               shockwaveState.armed = false;
               shockwavePoint = { x: col.point.x, y: col.point.y };
+              markSkillInfluence(
+                telemetry,
+                'lawrence',
+                col.ballAId === 0 ? col.ballBId : col.ballAId
+              );
               const { shockwaveRadius, shockwaveMaxImpulse } = GAME_CONFIG.skills.lawrence;
               for (const other of balls) {
                 if (other.id === 0 || other.pocketed) continue;
@@ -1275,6 +1349,7 @@ export function stepPhysics(
                   const push = shockwaveMaxImpulse * falloff;
                   other.vx += (sdx / sDist) * push;
                   other.vy += (sdy / sDist) * push;
+                  markSkillInfluence(telemetry, 'lawrence', other.id);
                 }
               }
             }
@@ -1338,6 +1413,7 @@ export function stepPhysics(
                     (missileShockwaveMaxImpulse - missileShockwaveMinImpulse) * falloff;
                   other.vx += (sdx / sDist) * push;
                   other.vy += (sdy / sDist) * push;
+                  markSkillInfluence(telemetry, 'reze', other.id);
                 }
               }
 
@@ -1346,6 +1422,8 @@ export function stepPhysics(
                 incineratedBallId: canIncinerate ? hitBall.id : null,
               };
             }
+            // Forward-only propagation across every skill set after this collision's direct seeds.
+            propagateSkillInfluence(telemetry, col.ballAId, col.ballBId, aWasMoving, bWasMoving);
           }
         }
       }
@@ -1384,6 +1462,9 @@ export function stepPhysics(
             // Cue ball touching bomb: +20% speed boost keeping direction unchanged
             triggeredBall.vx *= bombCueSpeedMultiplier;
             triggeredBall.vy *= bombCueSpeedMultiplier;
+            if (triggeredBall.vx !== 0 || triggeredBall.vy !== 0) {
+              markSkillInfluence(telemetry, 'reze', triggeredBall.id, bomb.owner);
+            }
             rezeBombTriggers.push({
               point: blastPoint,
               kind: 'cue_boost',
@@ -1443,6 +1524,7 @@ export function stepPhysics(
                   (bombSmallShockwaveMaxImpulse - bombSmallShockwaveMinImpulse) * falloff;
                 other.vx += nx * push;
                 other.vy += ny * push;
+                markSkillInfluence(telemetry, 'reze', other.id, bomb.owner);
               }
             }
             rezeBombTriggers.push({
@@ -1511,6 +1593,7 @@ export function stepPhysics(
             const warped = tryTriggerRailWarp(b, seg, ballRadius, subDt, railWarpState);
             if (warped) {
               railWarpEvent = warped;
+              markSkillInfluence(telemetry, 'yun', b.id);
               if (telemetry) {
                 telemetry.cushionHitCount++;
                 if (telemetry.firstContactBallId !== null) {
@@ -1532,6 +1615,8 @@ export function stepPhysics(
           if (cCol) {
             b.curveAccel = 0;
             stepCushionCollisions.push(cCol);
+            // Jebson candidates: only flat main cushions count as "real" banks (jaws/ice excluded).
+            if (!seg.isJaw) markSkillInfluence(telemetry, 'jebson', b.id);
             if (telemetry) {
               telemetry.cushionCollisions.push(cCol);
               telemetry.cushionHitCount++;
@@ -1898,6 +1983,7 @@ export function stepMikasaGrapple(
             relAlongNormal < 0 ? Math.max(knockSpeed, -relAlongNormal * 0.92) : knockSpeed * 0.55;
           b.vx += nx * impulse;
           b.vy += ny * impulse;
+          markSkillInfluence(telemetry, 'mikasa', b.id);
           if (impulse > maxBallImpact) maxBallImpact = impulse;
         }
       }
@@ -1967,9 +2053,14 @@ export function stepMikasaGrapple(
         for (let j = i + 1; j < balls.length; j++) {
           const b = balls[j];
           if (b.id <= 0 || b.pocketed) continue;
+          const aWasMoving = a.vx !== 0 || a.vy !== 0;
+          const bWasMoving = b.vx !== 0 || b.vy !== 0;
           const col = resolveBallBall(a, b, r, subDt);
-          if (col && col.impactSpeed > maxBallImpact) {
-            maxBallImpact = col.impactSpeed;
+          if (col) {
+            propagateSkillInfluence(telemetry, col.ballAId, col.ballBId, aWasMoving, bWasMoving);
+            if (col.impactSpeed > maxBallImpact) {
+              maxBallImpact = col.impactSpeed;
+            }
           }
         }
       }

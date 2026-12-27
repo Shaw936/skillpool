@@ -77,12 +77,21 @@ export const GAME_CONFIG = {
     maxPullDistance: 170,
     /** Spacebar hold-to-charge rate (normalized power per second; clamps at 1.0) */
     spaceChargeRate: 0.62,
-    /** Jump shot (W) physics parameters */
-    jumpHorizontalScale: 0.84,
+    /**
+     * Jump shot (W) physics parameters.
+     * Lifting the cue ball off the felt costs power, so a jump keeps only this share of a
+     * normal shot's horizontal speed. 0.42 halves the old 0.84: at full power, first-landing
+     * distance (935 -> 467 px) and landing speed (1227 -> 614 px/s) both drop ~50%.
+     */
+    jumpHorizontalScale: 0.42,
     jumpMinVz: 290,
     jumpMaxVz: 610,
     jumpGravity: 1650,
     jumpBounceRestitution: 0.28,
+    /** Air drag coefficient (1/s) while a jump ball is airborne */
+    jumpAirDrag: 0.08,
+    /** Normal-jump landing halo diameter grows with flight distance, capped at +50% (150%) */
+    jumpLandingGlowMaxGrowth: 0.5,
     /** Minimum normalized charge power required to clear a full blocking ball */
     jumpMinEffectivePower: 0.32,
     /** Curve / Massé shot (E) physics parameters */
@@ -99,6 +108,7 @@ export const GAME_CONFIG = {
       maxTargetBounces: 0,
       targetGuideMaxLength: 0,
       cueDeflectionMaxLength: 28,
+      limitByPower: false,
     } satisfies TrajectoryPreviewOptions,
     /** Jebson skill preview: multi-cushion full trajectory */
     jebsonPreview: {
@@ -106,6 +116,7 @@ export const GAME_CONFIG = {
       maxTargetBounces: 1,
       targetGuideMaxLength: 1400,
       cueDeflectionMaxLength: 260,
+      limitByPower: true,
     } satisfies TrajectoryPreviewOptions,
     /** Yun skill preview: ghost pass-through + 1 rail warp (no target-ball yellow guide) */
     yunPreview: {
@@ -113,6 +124,7 @@ export const GAME_CONFIG = {
       maxTargetBounces: 0,
       targetGuideMaxLength: 0,
       cueDeflectionMaxLength: 28,
+      limitByPower: false,
     } satisfies TrajectoryPreviewOptions,
   },
 

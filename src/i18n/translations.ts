@@ -1,6 +1,24 @@
-import type { AssignedGroup, FoulReason } from '../types/game';
+import type {
+  AssignedGroup,
+  CharacterId,
+  FoulReason,
+  RuleMode,
+} from '../types/game';
 
 export type Locale = 'zh' | 'en';
+
+/** Text shown on the character select cards. Bullets may contain "## " subheading rows. */
+export interface CharacterSelectCopy {
+  roleTag: string;
+  skillName: string;
+  summary: string;
+  bullets: string[];
+  /** Optional Snooker overrides; omitted fields fall back to the 8-ball copy. */
+  snooker?: {
+    summary?: string;
+    bullets?: string[];
+  };
+}
 
 export const DEFAULT_PLAYER_NAMES: Record<Locale, { 1: string; 2: string }> = {
   zh: { 1: '玩家 1', 2: '玩家 2' },
@@ -25,62 +43,14 @@ export interface Translations {
     startMatch: (p1Char: string, p2Char: string) => string;
     ruleEightBall: string;
     ruleSnooker: string;
-    lawrence: {
-      roleTag: string;
-      shortTag: string;
-      skillName: string;
-      summary: string;
-      bullets: string[];
-    };
-    jebson: {
-      roleTag: string;
-      shortTag: string;
-      skillName: string;
-      summary: string;
-      bullets: string[];
-    };
-    yun: {
-      roleTag: string;
-      shortTag: string;
-      skillName: string;
-      summary: string;
-      bullets: string[];
-    };
-    rudeus: {
-      roleTag: string;
-      shortTag: string;
-      skillName: string;
-      summary: string;
-      bullets: string[];
-    };
-    esdeath: {
-      roleTag: string;
-      shortTag: string;
-      skillName: string;
-      summary: string;
-      bullets: string[];
-    };
-    reze: {
-      roleTag: string;
-      shortTag: string;
-      skillName: string;
-      summary: string;
-      bullets: string[];
-    };
-    mikasa: {
-      roleTag: string;
-      shortTag: string;
-      skillName: string;
-      summary: string;
-      bullets: string[];
-    };
-    celeste: {
-      roleTag: string;
-      shortTag: string;
-      skillName: string;
-      summary: string;
-      bullets: string[];
-    };
+    lawrence: CharacterSelectCopy;
+    jebson: CharacterSelectCopy;
+    yun: CharacterSelectCopy;
+    rudeus: CharacterSelectCopy;
+    esdeath: CharacterSelectCopy;
+    reze: CharacterSelectCopy;
+    mikasa: CharacterSelectCopy;
+    celeste: CharacterSelectCopy;
   };
   hud: {
     turnTitle: (turn: number) => string;
@@ -324,7 +294,12 @@ export interface Translations {
     celesteFired: string;
     celesteCancelled: string;
     rezeBurnNoStreak: (shooterName: string, oppName: string) => string;
-    snookerRezeBurnNoStreak: (shooterName: string, pts: number, oppName: string) => string;
+    snookerRezeBurnNoStreak: (
+      shooterName: string,
+      pts: number,
+      oppName: string,
+      nextTargetLabel: string
+    ) => string;
     breakEightRespot: (name: string) => string;
     breakFoul: (reason: string, oppName: string) => string;
     breakPocketContinue: (name: string, count: number) => string;
@@ -349,15 +324,22 @@ export interface Translations {
       reason: string,
       oppName: string,
       penalty: number,
-      scratched: boolean
+      scratched: boolean,
+      nextTargetLabel: string
     ) => string;
-    snookerPotRed: (name: string, count: number, currentBreak: number) => string;
+    snookerPotRed: (
+      name: string,
+      count: number,
+      currentBreak: number,
+      nextTargetLabel: string
+    ) => string;
     snookerPotColor: (
       name: string,
       colorName: string,
       pts: number,
       currentBreak: number,
-      toEndgame: boolean
+      toEndgame: boolean,
+      nextTargetLabel: string
     ) => string;
     snookerEndgamePot: (
       name: string,
@@ -373,111 +355,149 @@ export interface Translations {
 
 export const TRANSLATIONS: Record<Locale, Translations> = {
   zh: {
-    documentTitle: '技能美式八球 · 2D 8-Ball Skill Pool',
+    documentTitle: '超能台球 · 2D 8-Ball & Snooker Skill Pool',
     select: {
-      badge: '本地双人技能台球 · Standard 8-Ball Pool',
-      title: '技能美式八球',
-      subtitle:
-        '两位玩家各自选择出战角色（支持互选或镜像对局）。采用标准美式八球规则：开放球台锁定全色/花色、犯规授予全场自由球、清台后合法打进 8 号黑八获胜。',
+      badge: '本地双人超能台球 · 美式八球 / 斯诺克',
+      title: '超能台球',
+      subtitle: '选择你喜欢的角色，用独特的技能打出自己的风格！',
       breaksFirst: '先手开球',
-      secondTurn: '后手迎战',
+      secondTurn: '后手',
       playerNameAria: (pid) => `玩家 ${pid} 名称`,
-      controlsPower: '左键拖拽 / 按住 Space 蓄力',
-      controlsSkill: '按 Q 开关专属技能',
+      controlsPower: '拖动鼠标或按住 Space 蓄力',
+      controlsSkill: 'Q 使用技能',
       controlsFine: 'Shift 微调 · 右键 / Esc 取消',
-      touchControlsAim: '台面滑动瞄准 · 右侧蓄力杆下拉后松手击球',
-      touchControlsSkill: '左侧悬浮按钮：技能、微调与杆法',
-      touchControlsMenu: '轻点台面显示菜单 · 点空白处收起',
-      startMatch: (p1Char, p2Char) => `开始双人对战（${p1Char} VS ${p2Char}）`,
+      touchControlsAim: '滑动台面瞄准，下拉蓄力杆，松手击球。',
+      touchControlsSkill: '悬浮按钮：技能、微调与杆法',
+      touchControlsMenu: '轻点台面展开菜单。',
+      startMatch: (p1Char, p2Char) => `开始对战（${p1Char} VS ${p2Char}）`,
       ruleEightBall: '美式八球',
       ruleSnooker: '斯诺克',
       lawrence: {
-        roleTag: '力量型 · 重击与扩袋',
-        shortTag: '重击·扩袋',
+        roleTag: '力量型',
         skillName: '狂暴重击',
-        summary: '这一杆打得更重、袋口更大；母球进袋也不犯规。',
+        summary: '大力出奇迹！这一杆，连袋口都会变大。',
         bullets: [
-          '用法：开启后本杆生效。',
-          '效果：蓄力越满，袋口越大；第一下撞球还会震开周围球。',
-          '额外：母球进袋不犯规，会在袋边重生；打进己方球可刷新冷却。',
+          '开启后本杆球速翻倍；蓄力越满袋口越大，首次撞球还会震开周围球。',
+          '本杆母球进袋不算犯规，会在袋边重新出现；其他犯规照常判。',
+          '本杆合法打进己方球，技能立即刷新。',
         ],
+        snooker: {
+          bullets: [
+            '开启后本杆球速翻倍；蓄力越满袋口越大，首次撞球还会震开周围球。',
+            '本杆母球进袋不算犯规，会在袋边重新出现；其他犯规照常判。',
+            '本杆误进非目标球不罚分，球会重新摆回；合法得分后技能立即刷新。',
+          ],
+        },
       },
       jebson: {
-        roleTag: '策略型 · 预判走位',
-        shortTag: '轨迹·零偏差',
+        roleTag: '策略型',
         skillName: '轨迹洞察',
-        summary: '这一杆提前画出完整走位，碰库不再偏。',
+        summary: '出杆之前，就知道球会怎么走。',
         bullets: [
-          '用法：开启后锁定本杆。',
-          '效果：提前看到母球多次碰库、目标球反弹和分离方向。',
-          '注意：开启后不能取消；出杆后进入冷却。',
+          '开启后本杆，提前看到母球最多 2 次、目标球最多 1 次的碰库路线，以及母球撞击后的分离方向。',
+          '本杆碰库不再产生偏差。',
+          '技能一旦开启便不能取消。',
         ],
       },
       yun: {
-        roleTag: '幻影型 · 穿透与折跃',
-        shortTag: '穿球·穿库',
+        roleTag: '穿透型',
         skillName: '幽灵母球',
-        summary: '母球能穿过对手球和黑八，第一次撞库还会从对面穿出。',
+        summary: '被对手的球挡住了？直接穿过去。',
         bullets: [
-          '用法：开启后本杆生效。',
-          '效果：母球和第一颗被它撞到的球能穿过对手球与黑八；母球首次撞库会从对面同位置穿出。',
-          '注意：进袋仍算犯规；出杆后进入冷却。',
+          '开启后本杆，母球和它撞到的第一颗球能穿过对手花色；还没轮到打黑八时，也能穿过黑八。',
+          '母球本杆第一次撞到主库边时，会从对面对应的位置穿出（只触发一次）。',
+          '母球进袋仍然算犯规。',
         ],
+        snooker: {
+          bullets: [
+            '开启后本杆，母球和它撞到的第一颗球能穿过非目标球。',
+            '母球本杆第一次撞到主库边时，会从对面对应的位置穿出（只触发一次）。',
+            '母球进袋仍然算犯规。',
+          ],
+        },
       },
       rudeus: {
-        roleTag: '分身型 · 多球齐发',
-        shortTag: '分身·切本体',
+        roleTag: '分身型',
         skillName: '三重分身',
-        summary: '开技能后，下一杆会同时打出三颗母球，还能挑一颗继续用。',
+        summary: '一颗母球不够用？那就来三颗。',
         bullets: [
-          '用法：开启后下一杆生效。',
-          '效果：母球左右各多一颗分身，三颗球一起出发；分身之间互不碰撞，进袋也不算犯规。',
-          '续用：留下的分身会留到你下次出杆前，可点任意一颗当本体；打进己方球能加快冷却。',
+          '开启后本杆在母球两侧分出最多 2 颗分身，三颗母球一起击出；它们彼此不碰撞，分身进袋也不犯规。',
+          '下次出杆前，从本体和留下的分身中任选一颗作为本体，其余消散。',
+          '合法打进己方球后，每颗球让冷却缩短 1 杆。',
         ],
+        snooker: {
+          bullets: [
+            '开启后本杆在母球两侧分出最多 2 颗分身，三颗母球一起击出；它们彼此不碰撞，分身进袋也不犯规。',
+            '下次出杆前，从本体和留下的分身中任选一颗作为本体，其余消散。',
+            '合法进球得分后，每颗球让冷却缩短 1 杆。',
+          ],
+        },
       },
       esdeath: {
-        roleTag: '控场型 · 封袋与冰路',
-        shortTag: '封袋·冰路',
+        roleTag: '控场型',
         skillName: '冰霜领域',
-        summary: '封住一个袋口，再铺一条专坑对手的冰路。',
+        summary: '给对手留下一张结冰的球桌。',
         bullets: [
-          '用法：开启后点一个袋口，再出杆。',
-          '效果：你的回合袋口正常；对手回合袋口会结冰，把所有球弹回台面。母球走过的地方会留下打滑冰路。',
-          '时机：封袋和冰路持续到对手回合结束；你自己不受冰路影响，本杆打进己方球可刷新冷却。',
+          '出杆前开启技能并选择一个袋口。自己回合该袋口正常进球；对手回合它会升起冰墙，把球弹回。',
+          '母球经过的地方会留下冰路。对手回合里，经过冰路的球会打滑、滚得更远，你自己不受影响。',
+          '冰霜持续到对手回合结束；本杆合法打进己方球，技能立即刷新。',
         ],
+        snooker: {
+          bullets: [
+            '出杆前开启技能并选择一个袋口。自己回合该袋口正常进球；对手回合它会升起冰墙，把球弹回。',
+            '母球经过的地方会留下冰路。对手回合里，经过冰路的球会打滑、滚得更远，你自己不受影响。',
+            '冰霜持续到对手回合结束；本杆合法进球得分，技能立即刷新。',
+          ],
+        },
       },
       reze: {
-        roleTag: '爆破型 · 导弹与炸弹',
-        shortTag: '导弹·炸弹',
+        roleTag: '爆破型',
         skillName: '炸弹导弹',
-        summary: '把母球变成导弹，炸飞第一颗撞到的球；平时得分还会在台面留下炸弹。',
+        summary: '有些球，不一定非要打进袋里。',
         bullets: [
-          '用法：开启后本杆发射导弹，用完进入冷却。',
-          '效果：导弹烧毁第一颗撞到的球（黑八除外），不算连击，并震开周围球。',
-          '炸弹：合法进球会留下炸弹；母球碰到加速，己方球碰到直接得分，对手球碰到会被炸开。',
+          '## 主动技能',
+          '开启后本杆发射导弹：母球烧毁第一颗撞到的球（黑八除外）并震开周围球，这次烧毁不计入连击。',
+          '## 被动技能',
+          '合法打进己方球后留下 1 颗炸弹（最多 3 颗，不随换手消失）。',
+          '母球碰到炸弹会加速；己方球碰到会烧毁计分并计入连击；对手球碰到只触发小范围冲击，震开附近球。',
         ],
+        snooker: {
+          bullets: [
+            '## 主动技能',
+            '开启后本杆发射导弹：母球烧毁第一颗撞到的球并震开周围球，这次烧毁不计入连击。',
+            '## 被动技能',
+            '合法得分后留下 1 颗炸弹（最多 3 颗，不随换手消失）。',
+            '母球碰到炸弹会加速；自己回合里，任意目标球碰到都会烧毁计分并计入连击；对手回合里，任何球碰到都只触发小范围冲击。',
+          ],
+        },
       },
       mikasa: {
-        roleTag: '机动型 · 钩索位移',
-        shortTag: '锚点·双态拉回',
+        roleTag: '机动型',
         skillName: '立体机动钩索',
-        summary: '在库边钉个落点：可以直接飞过去，也可以击球后把自己拉过去。',
+        summary: '用钩索改变母球的位置，创造新的击球机会。',
         bullets: [
-          '用法：开启技能会朝瞄准方向的库边钉下钩索。',
-          '空中拉回：再开一次技能，飞过所有球落到锚点；不碰球，也不算一次出杆。',
-          '首撞拉回：直接正常出杆，母球撞到第一颗球后会沿台面拉向锚点，撞开路上的球。',
-          '刷新：合法打进己方球，就能随时刷新冷却。',
+          '开启技能，在瞄准方向的库边放置钩索锚点，随后有两种用法：',
+          '直接飞过去：再次使用技能，母球越过其他球抵达锚点，不消耗出杆机会（但仍会用掉技能）。',
+          '击球后拉回：正常出杆，首次撞球后母球沿台面拉向锚点，撞开沿途的球。',
+          '任意一杆合法打进己方球，都会立即刷新技能。',
         ],
+        snooker: {
+          bullets: [
+            '开启技能，在瞄准方向的库边放置钩索锚点，随后有两种用法：',
+            '直接飞过去：再次使用技能，母球越过其他球抵达锚点，不消耗出杆机会（但仍会用掉技能）。',
+            '击球后拉回：正常出杆，首次撞球后母球沿台面拉向锚点，撞开沿途的球。',
+            '任意一杆合法进球得分，都会立即刷新技能。',
+          ],
+        },
       },
       celeste: {
-        roleTag: '控场型 · 加速与吸附',
-        shortTag: '导流·加速',
+        roleTag: '控场型',
         skillName: '定向加速导流带',
-        summary: '在台面放一条导流带：母球和它撞到的球顺着箭头冲，其他球只被吸向中线。',
+        summary: '在球桌上铺一条加速带，让球顺着你想要的方向走。',
         bullets: [
-          '用法：开启后先选位置，再转方向（支持拖动触屏调整）；使用后进入冷却。',
-          '效果：母球和它撞到的球沿箭头加速，其他球只被吸向中线；离带后照常滚。',
-          '持续与缩小：导流带留到下次轮到你；连续用它进球会让带变小，换手时自动恢复满尺寸。',
+          '开启后先选导流带的位置和方向，确认后出杆时生效；放带过程可以取消。',
+          '真母球和本杆被它直接撞到的球沿箭头加速；其他在带上的球只被吸向中线，离带后照常滚动。',
+          '导流带持续到你的下个回合；借它让球落袋会让带子逐级缩小（最多 3 次），换手后恢复原尺寸。',
         ],
       },
     },
@@ -702,10 +722,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       closeMenu: '收起导航栏',
       turnLabel: '回合',
       settingsSensitivityDesc: '调节触屏瞄准、微调按钮和蓄力拉杆的响应速度。',
-      initialBreakHint: (p1) =>
-        `${p1} 开球！单指在台面滑动瞄准，拖动蓄力条后松手击球。`,
-      mikasaAnchorHint: (name) =>
-        `${name} 已在库边钉入钩索锚点！再次点按技能按钮可空中免费拉回，或直接正常击球（首撞后平面拉向锚点）。`,
+      initialBreakHint: (p1) => `${p1} 开球！滑动瞄准，下拉蓄力`,
+      mikasaAnchorHint: (name) => `${name} 已钉入锚点！再点技能键拉回`,
       celestePickPositionPrompt:
         '第 1 步 / 选落点：拖动触屏选择位置（落点可越过台边），松手锁定；点技能按钮可取消',
       celestePickDirectionPrompt:
@@ -714,198 +732,212 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       celesteDeployedShort: '已布置',
     },
     banners: {
-      initialBreak: (p1) => `${p1} 开球！按住左键向后拖拽或按住 Space 蓄力击球。`,
-      cueBallPlaced: (name) => `${name} 已放置自由球，瞄准后蓄力出杆！`,
-      lawrenceFired: (speed) =>
-        `劳伦斯发动【狂暴重击】！200% 爆发力度（${speed} px/s），首撞将释放震撼冲击波！`,
-      lawrenceDominantStreak: (name, count) =>
-        `狂暴连杆！${name} 通过【狂暴重击】击进 ${count} 颗对手彩球且无犯规，保留出杆权继续进攻！`,
-      lawrenceCooldownRefreshed: '重击刷新！【狂暴重击】冷却已立即归零！',
-      jebsonFired: '杰布森发动【轨迹洞察】！本杆碰库零偏差精准出杆！',
-      yunFired: '云发动【幽灵母球 · 穿库折跃】！白球穿透阻碍并在首次撞库时折跃穿出！',
-      rudeusFired: '鲁迪乌斯发动【三重分身】！左右双分身母球与本体等速齐发，存活分身将保留至下回合！',
-      rudeusCooldownRefreshed: '分身就绪！【三重分身】冷却已归零！',
-      rudeusCooldownReduced: (n) => `【三重分身】冷却 -${n}！`,
-      rudeusCueSelected: (name) => `${name} 已选定本体母球，其余分身消散！请瞄准出杆。`,
-      esdeathFired: '艾斯德斯展开【冰霜领域】！寒冰路径凝结中，选定袋口将在对手回合升起冰墙！',
-      esdeathCooldownRefreshed: '冰霜刷新！【冰霜领域】冷却已立即归零！',
-      rezeFired: '蕾塞发动【炸弹导弹】！母球化身爆裂导弹，首撞将直接烧毁目标并引爆巨型冲击波！',
-      mikasaFired: '三笠发动【立体机动钩索】！钢索钉入库边，母球凌空飞跃落至库边！',
-      mikasaAnchorPlanted: (name) =>
-        `${name} 已在库边钉入钩索锚点！再按 Q 空中免费拉回，或直接正常击球（首撞后平面拉向锚点）。`,
-      mikasaGrappleDone: (name) =>
-        `${name} 完成【立体机动钩索】机动位移（不计出杆），请继续瞄准出杆！`,
-      mikasaCooldownRefreshed: '钩索刷新！【立体机动钩索】冷却已立即归零！',
-      celestePlaced: (name) =>
-        `${name} 展开了【定向加速导流带】！带上的球都被吸向中轴，母球和它本杆击中的球还会沿箭头加速，直到 ${name} 的下回合开始才收回！`,
-      celesteFired: '玛德琳的【定向加速导流带】开始运转！带上的球都被吸向中轴，母球和它本杆击中的球还会沿箭头加速！',
-      celesteCancelled: '已取消导流带布置（不消耗冷却）。',
-      rezeBurnNoStreak: (name, opp) =>
-        `${name} 通过【炸弹导弹】烧毁得分（导弹烧毁不触发连击），轮换至 ${opp} 出杆。`,
-      snookerRezeBurnNoStreak: (name, pts, opp) =>
-        `${name} 通过【炸弹导弹】烧毁获得 +${pts} 分（导弹烧毁不触发连击），轮换至 ${opp} 出杆。`,
-      breakEightRespot: (name) =>
-        `${name} 开球直接打进 8 号黑八且无犯规！黑八已重置回置球点，${name} 继续击球（开放球台）。`,
-      breakFoul: (reason, opp) =>
-        `开球犯规（${reason}）！${opp} 获得全场自由球，请点击球台合法位置摆放母球。`,
-      breakPocketContinue: (name, count) =>
-        `${name} 开球合法进袋 ${count} 颗球！进入开放球台，${name} 继续击球以锁定花色。`,
-      breakNoPocket: (opp) =>
-        `开球未进袋，进入开放球台，轮换至 ${opp} 出杆（击打任意非黑八球均合法）。`,
-      earlyEightLoss: (name) =>
-        `${name} 在清光己方花色球前提前打进 8 号黑八，直接判负！`,
-      eightFoulLoss: (name, reason) =>
-        `${name} 击打黑八进袋的同时发生犯规（${reason}），直接判负！`,
-      cleanEightWin: (name) =>
-        `${name} 清光己方目标球后合法打进 8 号黑八，赢得比赛！`,
-      surrenderWinReason: (surrenderer, winner) =>
-        `${surrenderer} 选择投降，${winner} 直接赢得本局比赛！`,
+      initialBreak: (p1) => `${p1} 开球`,
+      cueBallPlaced: (name) => `${name} 已放置自由球`,
+      lawrenceFired: () => '狂暴重击！球速翻倍',
+      lawrenceDominantStreak: (name, count) => `狂暴连杆！${name} 连进 ${count} 球`,
+      lawrenceCooldownRefreshed: '重击就绪',
+      jebsonFired: '轨迹洞察！本杆零偏移',
+      yunFired: '幽灵母球！穿球折跃',
+      rudeusFired: '三重分身！双分身齐发',
+      rudeusCooldownRefreshed: '分身就绪',
+      rudeusCooldownReduced: (n) => `分身冷却 -${n}`,
+      rudeusCueSelected: (name) => `${name} 已选本体`,
+      esdeathFired: '冰霜领域！寒冰路径',
+      esdeathCooldownRefreshed: '冰霜就绪',
+      rezeFired: '炸弹导弹！首撞烧毁',
+      mikasaFired: '立体机动！凌空拉回',
+      mikasaAnchorPlanted: (name) => `${name} 已钉入锚点！按 Q 凌空拉回`,
+      mikasaGrappleDone: (name) => `${name} 机动完成`,
+      mikasaCooldownRefreshed: '钩索就绪',
+      celestePlaced: (name) => `${name} 布置导流带`,
+      celesteFired: '导流带启动',
+      celesteCancelled: '已取消布置',
+      rezeBurnNoStreak: (_name, opp) => `轮换至 ${opp} 出杆！导弹烧毁`,
+      snookerRezeBurnNoStreak: (_name, pts, opp, nextTargetLabel) =>
+        `轮换至 ${opp} 出杆！烧毁 +${pts} 分 · 下一球：${nextTargetLabel}`,
+      breakEightRespot: (name) => `黑八复位！${name} 继续`,
+      breakFoul: (reason, opp) => `开球犯规 · ${reason}！${opp} 自由球`,
+      breakPocketContinue: () => '开球进球！获得连击',
+      breakNoPocket: (opp) => `轮换至 ${opp} 出杆`,
+      earlyEightLoss: (name) => `${name} 提前打进黑八`,
+      eightFoulLoss: (name) => `${name} 黑八进袋犯规`,
+      cleanEightWin: (name) => `${name} 清台并打进黑八`,
+      surrenderWinReason: (surrenderer) => `${surrenderer} 认输`,
       winnerBanner: (winner, reason) => `${winner} 获胜！${reason}`,
-      congratsWinner: (winner) => `恭喜 ${winner} 获胜！`,
-      foulBallInHand: (shooter, reason, opp) =>
-        `${shooter} 犯规（${reason}）！${opp} 获得全场自由球，点击球台合法区域摆放母球。`,
-      openLockCleared: (name, group) =>
-        `${name} 锁定 ${group} 并已清台！下一杆可直接击打 8 号黑八！`,
-      openLockContinue: (name, group) =>
-        `${name} 合法进袋，锁定 ${group}！获得连击机会，继续出杆。`,
-      openNoPocket: (opp) => `开放球台未进球，轮换至 ${opp} 出杆。`,
-      assignedCleared: (name, group) =>
-        `${name} 已清光全部 ${group}！继续出杆击打 8 号黑八决胜！`,
-      assignedStreak: (name, count) =>
-        `${name} 合法打进 ${count} 颗己方目标球，获得连击机会！`,
-      switchTurnTargetEight: (opp) =>
-        `未打进己方目标球，换边至 ${opp} 出杆（目标：8 号黑八）。`,
-      switchTurnTargetGroup: (opp, group) =>
-        `未打进己方目标球，换边至 ${opp} 出杆（目标：${group}）。`,
-      snookerInitialBreak: (p1) =>
-        `斯诺克开局！由 ${p1} 先手开球（目标：红球 1 分，红彩交替得分）。`,
-      snookerFoul: (shooter, reason, opp, penalty, scratched) =>
-        scratched
-          ? `${shooter} 犯规（${reason}），罚 ${penalty} 分给 ${opp}！${opp} 获得自由球摆放母球。`
-          : `${shooter} 犯规（${reason}），罚 ${penalty} 分给 ${opp}！轮换至 ${opp} 出杆。`,
-      snookerPotRed: (name, count, currentBreak) =>
-        `${name} 击进 ${count} 颗红球（+${count} 分，单杆 ${currentBreak}）！下一杆击打任意彩球。`,
-      snookerPotColor: (name, colorName, pts, currentBreak, toEndgame) =>
-        toEndgame
-          ? `${name} 击进${colorName}（+${pts} 分，单杆 ${currentBreak}）！红球已清完，进入黄→黑清彩阶段！`
-          : `${name} 击进${colorName}（+${pts} 分，单杆 ${currentBreak}）！彩球已复位，继续击打红球。`,
-      snookerEndgamePot: (name, pottedColorName, nextColorName, currentBreak) =>
-        `${name} 清彩击进${pottedColorName}（单杆 ${currentBreak}）！继续击打${nextColorName}。`,
-      snookerRespottedBlack: (tiedScore) =>
-        `双方 ${tiedScore} : ${tiedScore} 战平！触发争黑加赛（黑球已复位，打进黑球即绝杀）。`,
+      congratsWinner: (winner) => `${winner} 获胜`,
+      foulBallInHand: (shooter, reason, opp) => `${shooter} 犯规！${reason} · ${opp} 自由球`,
+      openLockCleared: (_name, group) =>
+        `锁定${group.split(' ')[0]}！已清台，下一杆黑八`,
+      openLockContinue: (_name, group) => `获得连击！锁定${group.split(' ')[0]}`,
+      openNoPocket: (opp) => `轮换至 ${opp} 出杆`,
+      assignedCleared: () => '清台成功！下一杆：黑八',
+      assignedStreak: () => '获得连击',
+      switchTurnTargetEight: (opp) => `轮换至 ${opp} 出杆`,
+      switchTurnTargetGroup: (opp) => `轮换至 ${opp} 出杆`,
+      snookerInitialBreak: (p1) => `${p1} 开球！下一球：红球`,
+      snookerFoul: (shooter, _reason, _opp, penalty, _scratched, nextTargetLabel) =>
+        `${shooter} 犯规！罚 ${penalty} 分 · 下一球：${nextTargetLabel}`,
+      snookerPotRed: (_name, _count, _break, nextTargetLabel) =>
+        `获得连击！下一球：${nextTargetLabel}`,
+      snookerPotColor: (_name, _color, _pts, _break, _toEndgame, nextTargetLabel) =>
+        `获得连击！下一球：${nextTargetLabel}`,
+      snookerEndgamePot: (_name, _potted, nextColorName) =>
+        `获得连击！下一球：${nextColorName}`,
+      snookerRespottedBlack: () => '争黑加赛！下一球：黑球',
       snookerFrameWin: (winner, p1Score, p2Score) =>
-        `${winner} 以 ${p1Score} : ${p2Score} 赢得本局斯诺克！`,
+        `${winner} 以 ${p1Score} : ${p2Score} 赢得本局`,
       snookerSwitchTurn: (opp, targetLabel) =>
-        `未进球，换边至 ${opp} 出杆（目标：${targetLabel}）。`,
+        `轮换至 ${opp} 出杆！下一球：${targetLabel}`,
     },
   },
 
   en: {
-    documentTitle: '8-Ball Skill Pool · Local 2P Billiards',
+    documentTitle: 'Skill Pool · 2D 8-Ball & Snooker',
     select: {
-      badge: 'Local 2-Player Skill Billiards · Standard 8-Ball Pool',
-      title: '8-Ball Skill Pool',
-      subtitle:
-        'Pick your characters for a local 2-player duel (mirror matchups supported). Standard 8-Ball rules: open table after break, group locking, full-table Ball-in-Hand on fouls, and clear your group to sink the 8-ball.',
+      badge: 'Local 2-Player Skill Pool · 8-Ball & Snooker',
+      title: 'Skill Pool',
+      subtitle: 'Pick your character and discover your own way to play!',
       breaksFirst: 'Breaks First',
-      secondTurn: 'Second Turn',
+      secondTurn: 'Goes Second',
       playerNameAria: (pid) => `Player ${pid} Name`,
-      controlsPower: 'Drag Back / Hold Space to Charge',
-      controlsSkill: 'Press Q to Toggle Skill',
-      controlsFine: 'Shift Fine Aim · Right-Click / Esc Cancel',
-      touchControlsAim: 'Drag on the table to aim · Pull down the right power bar to shoot',
-      touchControlsSkill: 'Left-side buttons: Skill, Fine Aim & shot modes',
-      touchControlsMenu: 'Tap the table for the menu · Tap outside to close',
+      controlsPower: 'Drag back or hold Space to charge',
+      controlsSkill: 'Q to use skill',
+      controlsFine: 'Shift to fine-tune aim · Right-click / Esc to cancel',
+      touchControlsAim: 'Drag on the table to aim. Pull down the power bar and release to shoot.',
+      touchControlsSkill: 'Floating buttons: skill, fine aim and shot modes',
+      touchControlsMenu: 'Tap the table to open the menu.',
       startMatch: (p1Char, p2Char) => `Start Match (${p1Char} VS ${p2Char})`,
-      ruleEightBall: '8-Ball Pool',
+      ruleEightBall: '8-Ball',
       ruleSnooker: 'Snooker',
       lawrence: {
-        roleTag: 'Power · Smash & Wide Pockets',
-        shortTag: 'Smash · Blast',
+        roleTag: 'Power',
         skillName: 'Power Smash',
-        summary: 'A heavier shot with bigger pockets and no scratch foul.',
+        summary: 'Hit harder. Even the pockets get bigger.',
         bullets: [
-          'Use: Arm it for this shot.',
-          'Effect: More charge widens the pockets; the first hit blasts nearby balls away.',
-          'Safety: Scratching is not a foul and the cue ball respawns by the pocket. Potting your own ball refreshes the cooldown.',
+          'On this shot, your cue ball launches at double speed. More charge widens the pockets, and your first hit blasts nearby balls away.',
+          'On this shot, pocketing the cue ball is not a foul; it reappears beside the pocket. Other fouls still count.',
+          'Legally pot one of your own balls on this shot to refresh the skill immediately.',
         ],
+        snooker: {
+          bullets: [
+            'On this shot, your cue ball launches at double speed. More charge widens the pockets, and your first hit blasts nearby balls away.',
+            'On this shot, pocketing the cue ball is not a foul; it reappears beside the pocket. Other fouls still count.',
+            'Pocketing non-target balls on this shot is not a foul and they are respotted; score legally to refresh the skill immediately.',
+          ],
+        },
       },
       jebson: {
-        roleTag: 'Tactical · Path Preview',
-        shortTag: 'Path · Insight',
+        roleTag: 'Tactical',
         skillName: 'Trajectory Insight',
-        summary: 'See the whole shot before you take it, with no cushion drift.',
+        summary: 'See where the balls will go before you even shoot.',
         bullets: [
-          'Use: Arm it to lock the preview for this shot.',
-          'Effect: See the cue ball’s banks, the target’s bounce, and where they separate.',
-          'Note: It cannot be cancelled once armed; cooldown starts after you shoot.',
+          'On this shot, preview the cue ball’s path through up to 2 cushion rebounds, the target ball’s path through up to 1, and the cue ball’s separation after impact.',
+          'Cushion rebounds have no deviation on this shot.',
+          'Once activated, the skill cannot be cancelled.',
         ],
       },
       yun: {
-        roleTag: 'Phantom · Phase & Rail Warp',
-        shortTag: 'Phase · Warp',
+        roleTag: 'Phasing',
         skillName: 'Ghost Cue',
-        summary: 'Send the cue ball through blockers and straight across the table on its first rail hit.',
+        summary: 'Opponent blocking your shot? Go straight through.',
         bullets: [
-          'Use: Arm it for this shot.',
-          'Effect: The cue ball and the first ball it hits phase through opponent balls and the black eight. Its first rail hit exits from the opposite cushion.',
-          'Note: Scratching still fouls; the skill cools down after you shoot.',
+          'On this shot, the cue ball and the first ball it hits can pass through opposing balls; they can also pass through the 8-ball until you are on it.',
+          'On the cue ball’s first hit on a flat cushion this shot, it emerges from the matching spot on the opposite cushion (once per shot).',
+          'Pocketing the cue ball still counts as a foul.',
         ],
+        snooker: {
+          bullets: [
+            'On this shot, the cue ball and the first ball it hits can pass through non-target balls.',
+            'On the cue ball’s first hit on a flat cushion this shot, it emerges from the matching spot on the opposite cushion (once per shot).',
+            'Pocketing the cue ball still counts as a foul.',
+          ],
+        },
       },
       rudeus: {
-        roleTag: 'Clone · Multi-Cue',
-        shortTag: 'Split · Pick',
+        roleTag: 'Cloning',
         skillName: 'Triple Split',
-        summary: 'Arm it and fire three cue balls at once, then keep whichever one you like best.',
+        summary: 'Why shoot one cue ball when you can shoot three?',
         bullets: [
-          'Use: Arm it for your next shot.',
-          'Effect: A clone appears on each side of the cue ball and all three launch together; clones pass through each other and never foul on a scratch.',
-          'Keep: Unpocketed clones stay until your next turn. Tap any one to make it the real cue ball; potting your own ball speeds up the cooldown.',
+          'On this shot, split up to 2 clones beside the cue ball and launch all three together. They do not collide with one another, and pocketing a clone is not a foul.',
+          'Before your next shot, pick the original or any surviving clone as your cue ball; the rest vanish.',
+          'Each own ball you legally pot reduces the cooldown by 1 shot.',
         ],
+        snooker: {
+          bullets: [
+            'On this shot, split up to 2 clones beside the cue ball and launch all three together. They do not collide with one another, and pocketing a clone is not a foul.',
+            'Before your next shot, pick the original or any surviving clone as your cue ball; the rest vanish.',
+            'Each ball you legally score reduces the cooldown by 1 shot.',
+          ],
+        },
       },
       esdeath: {
-        roleTag: 'Control · Seal & Ice',
-        shortTag: 'Seal · Ice',
+        roleTag: 'Control',
         skillName: 'Frost Domain',
-        summary: 'Seal a pocket and leave an ice trail that trips up your opponent.',
+        summary: 'Leave your opponent a frozen battlefield.',
         bullets: [
-          'Use: Arm it, pick a pocket, then shoot.',
-          'Effect: Your pocket stays open; on your opponent’s turn it freezes and bounces every ball back. Your cue ball leaves a slippery ice trail.',
-          'Timing: Both last through your opponent’s turn. You ignore your own ice; potting your own ball on this shot refreshes the cooldown.',
+          'Arm the skill and choose a pocket before shooting. It works normally on your turn; on your opponent’s turn, an ice wall rises and bounces every ball back.',
+          'Your cue ball leaves an ice trail. On your opponent’s turn, balls crossing it slip and roll farther; you are unaffected.',
+          'The frost lasts until your opponent’s turn ends. Legally pot one of your own balls on this shot to refresh the skill immediately.',
         ],
+        snooker: {
+          bullets: [
+            'Arm the skill and choose a pocket before shooting. It works normally on your turn; on your opponent’s turn, an ice wall rises and bounces every ball back.',
+            'Your cue ball leaves an ice trail. On your opponent’s turn, balls crossing it slip and roll farther; you are unaffected.',
+            'The frost lasts until your opponent’s turn ends. Score legally on this shot to refresh the skill immediately.',
+          ],
+        },
       },
       reze: {
-        roleTag: 'Demolition · Missile & Bombs',
-        shortTag: 'Missile · Bombs',
+        roleTag: 'Demolition',
         skillName: 'Bomb Missile',
-        summary: 'Turn the cue ball into a missile, and leave bombs on the table when you score.',
+        summary: 'Not every ball needs to go into a pocket.',
         bullets: [
-          'Use: Arm it to launch the missile on this shot; it then goes on cooldown.',
-          'Effect: The missile burns the first ball it hits (not the black eight), does not count as a streak, and blasts nearby balls away.',
-          'Bombs: Legal pots leave a bomb. The cue ball speeds up on contact, one of your balls burns for a score, and an opponent’s ball is blasted away.',
+          '## Active',
+          'This shot, turn the cue ball into a missile: it burns the first ball it hits (except the 8-ball) and blasts nearby balls away. The burn does not count toward your streak.',
+          '## Passive',
+          'Legally potting one of your own balls leaves 1 bomb on the table (max 3; persists after the turn changes).',
+          'Bombs boost the cue ball.',
+          'An own ball that touches a bomb burns for a score and keeps your streak. An opponent’s ball only sets off a small blast that pushes nearby balls away.',
         ],
+        snooker: {
+          bullets: [
+            '## Active',
+            'Activate on a shot to turn the cue ball into a missile: it burns the first ball it hits and blasts nearby balls away. The burn does not count toward your streak.',
+            '## Passive',
+            'Legally scoring leaves 1 bomb on the table (max 3; persists after the turn changes).',
+            'Bombs boost the cue ball.',
+            'On your turn, any object ball touching a bomb burns for a score and keeps your streak. On your opponent’s turn, any ball only sets off a small push on nearby balls.',
+          ],
+        },
       },
       mikasa: {
-        roleTag: 'Mobility · Grapple Moves',
-        shortTag: 'Anchor · Fly / Pull',
+        roleTag: 'Mobility',
         skillName: 'ODM Grapple',
-        summary: 'Plant an anchor on the rail: fly to it directly, or shoot and pull yourself to it.',
+        summary: 'Reposition the cue ball and open up new shots.',
         bullets: [
-          'Use: Arm the skill to fire a grapple at the rail in your aim direction.',
-          'Airborne: Activate the skill again to fly over all balls and land at the anchor; you touch no balls and it does not count as a shot.',
-          'After hit: Shoot normally. After the cue ball hits its first ball, it zips along the felt to the anchor, knocking balls aside.',
-          'Refresh: Pocket any of your balls legally to refresh the cooldown at any time.',
+          'Activate the skill to plant a grapple anchor on the cushion in your aim direction. It has two uses:',
+          'Fly directly: Activate the skill again to arc over other balls and land at the anchor without using up a shot (the skill is still consumed).',
+          'Shoot and pull: Shoot normally. After the cue ball hits its first ball, it is pulled along the felt to the anchor, knocking balls aside.',
+          'Any legal pot of one of your own balls on any shot immediately refreshes the skill.',
         ],
+        snooker: {
+          bullets: [
+            'Activate the skill to plant a grapple anchor on the cushion in your aim direction. It has two uses:',
+            'Fly directly: Activate the skill again to arc over other balls and land at the anchor without using up a shot (the skill is still consumed).',
+            'Shoot and pull: Shoot normally. After the cue ball hits its first ball, it is pulled along the felt to the anchor, knocking balls aside.',
+            'Any legal score on any shot immediately refreshes the skill.',
+          ],
+        },
       },
       celeste: {
-        roleTag: 'Control · Boost & Pull',
-        shortTag: 'Pull · Boost',
+        roleTag: 'Control',
         skillName: 'Acceleration Guide Belt',
-        summary: 'Lay a guide belt: your cue ball and the balls it hits race along the arrow, while other balls only drift toward the center.',
+        summary: 'Lay down a boost strip and send balls in the direction you choose.',
         bullets: [
-          'Use: Arm it, pick a spot, then turn the arrow (drag on touch screens to adjust); it then goes on cooldown.',
-          'Effect: The cue ball and balls it strikes speed up along the arrow. Other balls are only pulled toward the centerline and roll normally after leaving.',
-          'Upkeep: The belt lasts until your next turn. Using it to pot shrinks it; it recharges to full size whenever the turn passes.',
+          'Activate to place the belt: pick a position, then aim its direction. You can cancel before confirming; it takes effect when you shoot.',
+          'The cue ball and any ball it directly strikes this shot accelerate along the arrow. Other balls on the belt are only pulled toward the centerline and roll normally after leaving.',
+          'The belt lasts until your next turn; each belt-assisted pot shrinks it by one step (max 3), and it returns to full size when the turn changes.',
         ],
       },
     },
@@ -1131,10 +1163,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       turnLabel: 'TURN',
       settingsSensitivityDesc:
         'Adjusts touch aiming, Fine Aim button speed, and power-bar pull response.',
-      initialBreakHint: (p1) =>
-        `${p1} to break! Swipe on the table to aim, then pull the power bar and release to shoot.`,
-      mikasaAnchorHint: (name) =>
-        `${name} planted an ODM rail anchor! Tap the Skill button again to fly airborne there, or shoot normally (cue zips across felt to anchor after first hit).`,
+      initialBreakHint: (p1) => `${p1} to break! Swipe to aim, pull to shoot`,
+      mikasaAnchorHint: (name) => `${name} planted an anchor! Tap Skill to fly`,
       celestePickPositionPrompt:
         'Step 1 / Position: drag on the table to place the belt (it may overhang any edge), then release to lock it; tap the Skill button to cancel',
       celestePickDirectionPrompt:
@@ -1143,92 +1173,82 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       celesteDeployedShort: 'Placed',
     },
     banners: {
-      initialBreak: (p1) => `${p1} to break! Drag back with left-click or hold Space to shoot.`,
-      cueBallPlaced: (name) => `${name} placed the cue ball — aim and shoot!`,
-      lawrenceFired: (speed) =>
-        `Lawrence unleashed [Power Smash]! 200% speed (${speed} px/s) — First-Contact Shockwave armed!`,
-      lawrenceDominantStreak: (name, count) =>
-        `Dominant Streak! ${name} pocketed ${count} opponent ball${count > 1 ? 's' : ''} cleanly with Power Smash and keeps the turn!`,
-      lawrenceCooldownRefreshed: 'Smash Refreshed! Power Smash cooldown reset to 0!',
-      jebsonFired: 'Jebson activated [Trajectory Insight]! Zero cushion drift on this shot.',
-      yunFired: 'Yun activated [Ghost Cue · Rail Warp]! Phasing blockers & warping on first rail hit.',
-      rudeusFired: 'Rudeus unleashed [Triple Split]! Twin clones launch alongside — surviving clones stay for your next turn!',
-      rudeusCooldownRefreshed: 'Split Ready! Triple Split cooldown is now 0!',
-      rudeusCooldownReduced: (n) => `Triple Split cooldown -${n}!`,
-      rudeusCueSelected: (name) => `${name} chose the real cue ball — other clones vanished! Aim and shoot.`,
-      esdeathFired: 'Esdeath unleashed [Frost Domain]! Ice path freezing — sealed pocket wall will rise on opponent’s turn!',
-      esdeathCooldownRefreshed: 'Frost Refreshed! Frost Domain cooldown reset to 0!',
-      rezeFired: 'Reze launched [Bomb Missile]! First ball hit will be incinerated in a massive explosion!',
-      mikasaFired: 'Mikasa fired [ODM Grapple]! Launching airborne over the table to land cleanly at the rail!',
-      mikasaAnchorPlanted: (name) =>
-        `${name} planted an ODM rail anchor! Press Q again to fly airborne there, or shoot normally (cue zips across felt to anchor after first hit).`,
-      mikasaGrappleDone: (name) =>
-        `${name} finished [ODM Grapple] repositioning (free maneuver) — aim and take your shot!`,
-      mikasaCooldownRefreshed: 'Grapple Refreshed! ODM Grapple cooldown reset to 0!',
-      celestePlaced: (name) =>
-        `${name} deployed an [Acceleration Guide Belt]! Balls on it are pulled toward the centerline, and the cue ball plus balls it strikes this shot accelerate along the arrow until ${name}’s next turn begins!`,
-      celesteFired: 'Madeline’s [Acceleration Guide Belt] is live! The cue ball and balls it strikes this shot accelerate along the arrow, while untouched balls are pulled toward the centerline!',
-      celesteCancelled: 'Guide belt placement cancelled (no cooldown spent).',
-      rezeBurnNoStreak: (name, opp) =>
-        `${name} scored via [Bomb Missile] incineration (missile burn does not grant a streak). Turn passes to ${opp}.`,
-      snookerRezeBurnNoStreak: (name, pts, opp) =>
-        `${name} scored +${pts} via [Bomb Missile] incineration (missile burn does not grant a streak). Turn passes to ${opp}.`,
-      breakEightRespot: (name) =>
-        `${name} pocketed the 8-ball cleanly on the break! 8-ball respotted on Foot Spot — ${name} continues (Open Table).`,
-      breakFoul: (reason, opp) =>
-        `Break foul (${reason})! ${opp} gets Ball-in-Hand — click any legal spot on the table.`,
-      breakPocketContinue: (name, count) =>
-        `${name} legally pocketed ${count} ball${count > 1 ? 's' : ''} on the break! Table remains Open — ${name} shoots again.`,
-      breakNoPocket: (opp) =>
-        `No balls pocketed on the break. Open table — turn passes to ${opp}.`,
-      earlyEightLoss: (name) =>
-        `${name} pocketed the 8-ball before clearing their group — instant loss!`,
-      eightFoulLoss: (name, reason) =>
-        `${name} committed a foul (${reason}) while pocketing the 8-ball — instant loss!`,
-      cleanEightWin: (name) =>
-        `${name} cleared their group and legally sank the 8-ball to win the match!`,
-      surrenderWinReason: (surrenderer, winner) =>
-        `${surrenderer} surrendered — ${winner} wins the match!`,
+      initialBreak: (p1) => `${p1} breaks`,
+      cueBallPlaced: (name) => `${name} placed the cue ball`,
+      lawrenceFired: () => 'Power Smash! Double speed',
+      lawrenceDominantStreak: (name, count) => `Dominant Streak! ${name} pots ${count}`,
+      lawrenceCooldownRefreshed: 'Smash ready',
+      jebsonFired: 'Trajectory Insight! No cushion drift',
+      yunFired: 'Ghost Cue! Pass through, warp rails',
+      rudeusFired: 'Triple Split! Two clones launch',
+      rudeusCooldownRefreshed: 'Split ready',
+      rudeusCooldownReduced: (n) => `Split cooldown -${n}`,
+      rudeusCueSelected: (name) => `${name} chose the real cue`,
+      esdeathFired: 'Frost Domain! Ice path set',
+      esdeathCooldownRefreshed: 'Frost ready',
+      rezeFired: 'Bomb Missile! First hit burns',
+      mikasaFired: 'ODM Grapple! Leap to the rail',
+      mikasaAnchorPlanted: (name) => `${name} planted an anchor! Press Q to fly`,
+      mikasaGrappleDone: (name) => `${name} repositioned`,
+      mikasaCooldownRefreshed: 'Grapple ready',
+      celestePlaced: (name) => `${name} placed a Guide Belt`,
+      celesteFired: 'Guide Belt live',
+      celesteCancelled: 'Placement cancelled',
+      rezeBurnNoStreak: (_name, opp) => `Turn to ${opp}! Missile burn`,
+      snookerRezeBurnNoStreak: (_name, pts, opp, nextTargetLabel) =>
+        `Turn to ${opp}! Burn +${pts} · Next: ${nextTargetLabel}`,
+      breakEightRespot: (name) => `8-ball respotted! ${name} shoots again`,
+      breakFoul: (reason, opp) => `Break foul! ${reason} · ${opp} ball-in-hand`,
+      breakPocketContinue: () => 'Break pot! Extra shot',
+      breakNoPocket: (opp) => `Turn to ${opp}`,
+      earlyEightLoss: (name) => `${name} potted the 8-ball early`,
+      eightFoulLoss: (name) => `${name} fouled while potting the 8-ball`,
+      cleanEightWin: (name) => `${name} cleared the table and potted the 8-ball`,
+      surrenderWinReason: (surrenderer) => `${surrenderer} conceded`,
       winnerBanner: (winner, reason) => `${winner} wins! ${reason}`,
-      congratsWinner: (winner) => `Congratulations, ${winner} wins!`,
+      congratsWinner: (winner) => `${winner} wins`,
       foulBallInHand: (shooter, reason, opp) =>
-        `${shooter} fouled (${reason})! ${opp} receives Ball-in-Hand — click a legal spot to place the cue ball.`,
-      openLockCleared: (name, group) =>
-        `${name} locked ${group} and cleared the group! Shoot the 8-ball next to win!`,
-      openLockContinue: (name, group) =>
-        `${name} locked ${group}! Streak continues — shoot again.`,
-      openNoPocket: (opp) => `No balls pocketed on Open Table. Turn passes to ${opp}.`,
-      assignedCleared: (name, group) =>
-        `${name} cleared all ${group}! Keep shooting for the 8-ball victory!`,
-      assignedStreak: (name, count) =>
-        `${name} legally pocketed ${count} target ball${count > 1 ? 's' : ''} — streak continues!`,
-      switchTurnTargetEight: (opp) =>
-        `No target ball pocketed. Turn passes to ${opp} (Target: 8-Ball).`,
-      switchTurnTargetGroup: (opp, group) =>
-        `No target ball pocketed. Turn passes to ${opp} (Target: ${group}).`,
-      snookerInitialBreak: (p1) =>
-        `Snooker frame! ${p1} breaks first (Target: Red 1 pt, then alternate Red & Color).`,
-      snookerFoul: (shooter, reason, opp, penalty, scratched) =>
-        scratched
-          ? `${shooter} fouled (${reason}) — +${penalty} pts to ${opp}! ${opp} gets Ball-in-Hand.`
-          : `${shooter} fouled (${reason}) — +${penalty} pts to ${opp}! Turn passes to ${opp}.`,
-      snookerPotRed: (name, count, currentBreak) =>
-        `${name} potted ${count} Red${count > 1 ? 's' : ''} (+${count}, Break ${currentBreak})! Shoot any Color next.`,
-      snookerPotColor: (name, colorName, pts, currentBreak, toEndgame) =>
-        toEndgame
-          ? `${name} potted ${colorName} (+${pts}, Break ${currentBreak})! All Reds cleared — clear Colors Yellow → Black!`
-          : `${name} potted ${colorName} (+${pts}, Break ${currentBreak})! Color respotted — shoot Red next.`,
-      snookerEndgamePot: (name, pottedColorName, nextColorName, currentBreak) =>
-        `${name} cleared ${pottedColorName} (Break ${currentBreak})! Shoot ${nextColorName} next.`,
-      snookerRespottedBlack: (tiedScore) =>
-        `Tied at ${tiedScore}–${tiedScore}! Re-spotted Black sudden death!`,
+        `${shooter} fouled! ${reason} · ${opp} ball-in-hand`,
+      openLockCleared: (_name, group) =>
+        `Locked ${group.split(' ')[0]}! Table cleared · Next: 8-ball`,
+      openLockContinue: (_name, group) => `Extra shot! Locked ${group.split(' ')[0]}`,
+      openNoPocket: (opp) => `Turn to ${opp}`,
+      assignedCleared: () => 'Table cleared! Next: 8-ball',
+      assignedStreak: () => 'Extra shot',
+      switchTurnTargetEight: (opp) => `Turn to ${opp}`,
+      switchTurnTargetGroup: (opp) => `Turn to ${opp}`,
+      snookerInitialBreak: (p1) => `${p1} breaks! Next: Red`,
+      snookerFoul: (shooter, _reason, _opp, penalty, _scratched, nextTargetLabel) =>
+        `${shooter} fouled! +${penalty} pts · Next: ${nextTargetLabel}`,
+      snookerPotRed: (_name, _count, _break, nextTargetLabel) =>
+        `Extra shot! Next: ${nextTargetLabel}`,
+      snookerPotColor: (_name, _color, _pts, _break, _toEndgame, nextTargetLabel) =>
+        `Extra shot! Next: ${nextTargetLabel}`,
+      snookerEndgamePot: (_name, _potted, nextColorName) =>
+        `Extra shot! Next: ${nextColorName}`,
+      snookerRespottedBlack: () => 'Re-spotted Black! Next: Black',
       snookerFrameWin: (winner, p1Score, p2Score) =>
-        `${winner} wins the Snooker frame ${p1Score}–${p2Score}!`,
+        `${winner} wins the Snooker frame ${p1Score}–${p2Score}`,
       snookerSwitchTurn: (opp, targetLabel) =>
-        `No pot. Turn passes to ${opp} (Target: ${targetLabel}).`,
+        `Turn to ${opp}! Next: ${targetLabel}`,
     },
   },
 };
+
+export function getCharacterSelectCopy(
+  locale: Locale,
+  id: CharacterId,
+  ruleMode: RuleMode = 'eight_ball'
+): CharacterSelectCopy {
+  const base = TRANSLATIONS[locale].select[id];
+  if (ruleMode !== 'snooker' || !base.snooker) return base;
+  return {
+    roleTag: base.roleTag,
+    skillName: base.skillName,
+    summary: base.snooker.summary ?? base.summary,
+    bullets: base.snooker.bullets ?? base.bullets,
+  };
+}
 
 export function formatGroupNameLocalized(
   group: AssignedGroup,
@@ -1251,23 +1271,23 @@ export function formatFoulReasonLocalized(
   if (locale === 'en') {
     switch (reason) {
       case 'scratch':
-        return 'Cue ball scratch';
+        return 'Scratch';
       case 'no_hit':
-        return 'Missed all balls';
+        return 'No hit';
       case 'wrong_first_contact':
         return 'Wrong first contact';
       case 'no_rail_after_contact':
-        return 'No pocket & no rail after contact';
+        return 'No pot or rail';
     }
   }
   switch (reason) {
     case 'scratch':
       return '母球洗袋';
     case 'no_hit':
-      return '空杆未撞击任何球';
+      return '未撞到球';
     case 'wrong_first_contact':
-      return '首撞非目标球';
+      return '首撞错球';
     case 'no_rail_after_contact':
-      return '撞击后无进袋且无球碰库';
+      return '无进袋无碰库';
   }
 }

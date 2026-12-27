@@ -26,6 +26,11 @@ export interface JumpPreview {
   clearanceEnd: Vec2;
   /** Predicted landing position on felt */
   landing: Vec2;
+  /**
+   * Normal-jump landing marker diameter factor (1 .. 1 + max growth), growing with flight
+   * distance. Jebson's precise insight keeps its fixed ring (1).
+   */
+  landingGlowScale: number;
   /** True when current power is below minimum effective jump threshold */
   isLowPower: boolean;
   /** True when Jebson's Trajectory Insight unlocks full precision preview */
@@ -222,12 +227,37 @@ function reflectWithRestitution(
   dir: Vec2,
   normal: Vec2,
   restitution: number
-): Vec2 {
+): { dir: Vec2; speedScale: number } {
   const vn = dir.x * normal.x + dir.y * normal.y;
   const rx = dir.x - (1 + restitution) * vn * normal.x;
   const ry = dir.y - (1 + restitution) * vn * normal.y;
   const len = Math.hypot(rx, ry) || 1;
-  return { x: rx / len, y: ry / len };
+  // |reflect| is the fraction of speed kept when dir is a unit velocity vector.
+  return { dir: { x: rx / len, y: ry / len }, speedScale: len };
+}
+
+/** Rolling distance until the engine's stop threshold (felt deceleration + linear drag). */
+export function computeRollingDistance(speed: number): number {
+  const { rollingFriction: a, linearDrag: k, stopSpeedThreshold: vStop } = GAME_CONFIG.physics;
+  if (speed <= vStop) return 0;
+  return (speed - vStop) / k - (a / (k * k)) * Math.log((speed + a / k) / (vStop + a / k));
+}
+
+/** Speed left after rolling `distance` on felt, or null if the ball stops before covering it. */
+function speedAfterRolling(speed: number, distance: number): number | null {
+  if (distance <= 0) return speed;
+  const remaining = computeRollingDistance(speed) - distance;
+  if (remaining <= 0) return null;
+  const vStop = GAME_CONFIG.physics.stopSpeedThreshold;
+  let low: number = vStop;
+  let high = speed;
+  // computeRollingDistance is strictly increasing in speed; bisect its inverse.
+  for (let i = 0; i < 28; i++) {
+    const mid = (low + high) * 0.5;
+    if (computeRollingDistance(mid) < remaining) low = mid;
+    else high = mid;
+  }
+  return (low + high) * 0.5;
 }
 
 /**
@@ -244,7 +274,9 @@ export function computeTrajectoryPreview(
   geometry: TableGeometry = TABLE_GEOMETRY,
   ghostPassGroup: GhostPassGroup | null = null,
   ghostPassEight = false,
-  railWarpCount = 0
+  railWarpCount = 0,
+  normalizedPower = 1,
+  powerMultiplier = 1
 ): TrajectoryPreview {
   const cuePath: TrajectorySegment[] = [];
   const targetPath: TrajectorySegment[] = [];
@@ -278,6 +310,8 @@ export function computeTrajectoryPreview(
   let currOrigin: Vec2 = { x: cueBall.x, y: cueBall.y };
   let currDir: Vec2 = { x: Math.cos(angleRad), y: Math.sin(angleRad) };
   let remainingWarps = railWarpCount;
+  const limitByPower = options.limitByPower === true;
+  let cueSpeed = computeShotSpeed(normalizedPower, powerMultiplier);
 
   let ghostBall: Vec2 | null = null;
   let hitBallId: number | null = null;
@@ -289,19 +323,28 @@ export function computeTrajectoryPreview(
   let safetyIters = 0;
   while (bounce <= options.maxCueBounces && safetyIters < 8) {
     safetyIters++;
-    const hit = castBallRay(currOrigin, currDir, balls, ignoreCue, maxRayDist, geometry);
+    const travelLeft = limitByPower
+      ? Math.min(maxRayDist, computeRollingDistance(cueSpeed))
+      : maxRayDist;
+    if (travelLeft <= 0.5) break;
+    const hit = castBallRay(currOrigin, currDir, balls, ignoreCue, travelLeft, geometry);
     if (!hit) {
       cuePath.push({
         from: currOrigin,
         to: {
-          x: currOrigin.x + currDir.x * maxRayDist,
-          y: currOrigin.y + currDir.y * maxRayDist,
+          x: currOrigin.x + currDir.x * travelLeft,
+          y: currOrigin.y + currDir.y * travelLeft,
         },
       });
       break;
     }
 
     cuePath.push({ from: currOrigin, to: hit.point });
+    if (limitByPower) {
+      const speedAtHit = speedAfterRolling(cueSpeed, hit.t);
+      if (speedAtHit === null) break;
+      cueSpeed = speedAtHit;
+    }
 
     if (hit.kind === 'ball' && hit.ballId !== undefined) {
       ghostBall = hit.point;
@@ -343,7 +386,9 @@ export function computeTrajectoryPreview(
     const bounceRestitution = hit.isJaw
       ? GAME_CONFIG.physics.jawRestitution
       : GAME_CONFIG.physics.cushionRestitution;
-    currDir = reflectWithRestitution(currDir, hit.normal, bounceRestitution);
+    const reflected = reflectWithRestitution(currDir, hit.normal, bounceRestitution);
+    currDir = reflected.dir;
+    if (limitByPower) cueSpeed *= reflected.speedScale;
     currOrigin = {
       x: hit.point.x + hit.normal.x * 0.05,
       y: hit.point.y + hit.normal.y * 0.05,
@@ -358,6 +403,12 @@ export function computeTrajectoryPreview(
     const tdy = hitTargetBall.y - ghostBall.y;
     const tLen = Math.hypot(tdx, tdy) || 1;
     const targetDir: Vec2 = { x: tdx / tLen, y: tdy / tLen };
+
+    // Target ball impulse from the real equal-mass collision:
+    // v_target = v_cue * (1 + e) / 2 * cos(cut angle). Cut shots therefore get less speed.
+    const dot = impactDir.x * targetDir.x + impactDir.y * targetDir.y;
+    const transfer = 0.5 * (1 + GAME_CONFIG.physics.ballRestitution);
+    let targetSpeed = cueSpeed * transfer * Math.max(0, dot);
 
     // Trace target ball path (supports up to maxTargetBounces cushion bounces + Yun Ghost Conduction)
     let tOrigin: Vec2 = { x: hitTargetBall.x, y: hitTargetBall.y };
@@ -376,13 +427,17 @@ export function computeTrajectoryPreview(
     }
 
     for (let bounce = 0; bounce <= options.maxTargetBounces && remainingLen > 1; bounce++) {
-      const tHit = castBallRay(tOrigin, tDir, balls, ignoreTarget, remainingLen, geometry);
+      const segmentLimit = limitByPower
+        ? Math.min(remainingLen, computeRollingDistance(targetSpeed))
+        : remainingLen;
+      if (segmentLimit <= 1) break;
+      const tHit = castBallRay(tOrigin, tDir, balls, ignoreTarget, segmentLimit, geometry);
       if (!tHit) {
         targetPath.push({
           from: tOrigin,
           to: {
-            x: tOrigin.x + tDir.x * remainingLen,
-            y: tOrigin.y + tDir.y * remainingLen,
+            x: tOrigin.x + tDir.x * segmentLimit,
+            y: tOrigin.y + tDir.y * segmentLimit,
           },
         });
         break;
@@ -390,6 +445,11 @@ export function computeTrajectoryPreview(
 
       targetPath.push({ from: tOrigin, to: tHit.point });
       remainingLen -= tHit.t;
+      if (limitByPower) {
+        const speedAtHit = speedAfterRolling(targetSpeed, tHit.t);
+        if (speedAtHit === null) break;
+        targetSpeed = speedAtHit;
+      }
 
       if (tHit.kind !== 'cushion' || bounce === options.maxTargetBounces) {
         break;
@@ -398,7 +458,9 @@ export function computeTrajectoryPreview(
       const tBounceRestitution = tHit.isJaw
         ? GAME_CONFIG.physics.jawRestitution
         : GAME_CONFIG.physics.cushionRestitution;
-      tDir = reflectWithRestitution(tDir, tHit.normal, tBounceRestitution);
+      const reflected = reflectWithRestitution(tDir, tHit.normal, tBounceRestitution);
+      tDir = reflected.dir;
+      if (limitByPower) targetSpeed *= reflected.speedScale;
       tOrigin = {
         x: tHit.point.x + tHit.normal.x * 0.05,
         y: tHit.point.y + tHit.normal.y * 0.05,
@@ -407,8 +469,6 @@ export function computeTrajectoryPreview(
 
     // Cue ball post-impact deflection direction using exact physics ballRestitution:
     // v_cue_after = v_in - 0.5 * (1 + e_ball) * (v_in · targetDir) * targetDir
-    const dot = impactDir.x * targetDir.x + impactDir.y * targetDir.y;
-    const transfer = 0.5 * (1 + GAME_CONFIG.physics.ballRestitution);
     const defX = impactDir.x - transfer * dot * targetDir.x;
     const defY = impactDir.y - transfer * dot * targetDir.y;
     const defMag = Math.hypot(defX, defY);
@@ -417,19 +477,24 @@ export function computeTrajectoryPreview(
     if (defMag > 0.04 && options.cueDeflectionMaxLength > 0) {
       const defDir: Vec2 = { x: defX / defMag, y: defY / defMag };
       // Scale stub length smoothly by tangent magnitude (longer on thin cuts, shorter on thick hits)
-      const defDist = Math.min(
+      let defDist = Math.min(
         options.cueDeflectionMaxLength,
         options.cueDeflectionMaxLength * Math.min(1, defMag * 1.4)
       );
-      const ignoreForDeflection = new Set<number>([cueBall.id, hitTargetBall.id]);
-      const defHit = castBallRay(ghostBall, defDir, balls, ignoreForDeflection, defDist, geometry);
-      const defEnd = defHit
-        ? defHit.point
-        : {
-            x: ghostBall.x + defDir.x * defDist,
-            y: ghostBall.y + defDir.y * defDist,
-          };
-      cueDeflectionPath.push({ from: ghostBall, to: defEnd });
+      if (limitByPower) {
+        defDist = Math.min(defDist, computeRollingDistance(cueSpeed * defMag));
+      }
+      if (defDist > 0.5) {
+        const ignoreForDeflection = new Set<number>([cueBall.id, hitTargetBall.id]);
+        const defHit = castBallRay(ghostBall, defDir, balls, ignoreForDeflection, defDist, geometry);
+        const defEnd = defHit
+          ? defHit.point
+          : {
+              x: ghostBall.x + defDir.x * defDist,
+              y: ghostBall.y + defDir.y * defDist,
+            };
+        cueDeflectionPath.push({ from: ghostBall, to: defEnd });
+      }
     }
   }
 
@@ -461,7 +526,9 @@ export function computeJumpPreview(
     jumpMinVz,
     jumpMaxVz,
     jumpGravity,
+    jumpAirDrag,
     jumpMinEffectivePower,
+    jumpLandingGlowMaxGrowth,
   } = GAME_CONFIG.physics;
   const { playWidth, playHeight } = GAME_CONFIG.table;
 
@@ -473,6 +540,14 @@ export function computeJumpPreview(
       ? 145 + (p / jumpMinEffectivePower) * 105
       : jumpMinVz + (jumpMaxVz - jumpMinVz) * p;
   const totalTime = (2 * vz0) / jumpGravity;
+  const fullPowerDistance =
+    ((computeShotSpeed(1) * jumpHorizontalScale) / jumpAirDrag) *
+    (1 - Math.exp(-jumpAirDrag * ((2 * jumpMaxVz) / jumpGravity)));
+  const flightDistance =
+    (hSpeed / jumpAirDrag) * (1 - Math.exp(-jumpAirDrag * totalTime));
+  const landingGlowScale = isJebsonEnhanced
+    ? 1
+    : 1 + jumpLandingGlowMaxGrowth * Math.min(1, flightDistance / fullPowerDistance);
   const clearZ = ballRadius * 2;
   const disc = vz0 * vz0 - 2 * jumpGravity * clearZ;
 
@@ -496,7 +571,7 @@ export function computeJumpPreview(
   });
 
   const posAt = (t: number): Vec2 => {
-    const dist = hSpeed * t * (1 - 0.04 * t);
+    const dist = (hSpeed / jumpAirDrag) * (1 - Math.exp(-jumpAirDrag * t));
     return clampPt(cueBall.x + dx * dist, cueBall.y + dy * dist);
   };
 
@@ -506,6 +581,7 @@ export function computeJumpPreview(
     clearanceStart: posAt(tClearStart),
     clearanceEnd: posAt(tClearEnd),
     landing: posAt(totalTime),
+    landingGlowScale,
     isLowPower,
     isJebsonEnhanced,
   };

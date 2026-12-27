@@ -63,6 +63,7 @@ import {
   type Locale,
 } from './i18n/translations';
 import { splitBannerMessage } from './i18n/bannerCallout';
+import { ShotCallout, useShotCallout } from './components/ShotCallout';
 import { readRoomCodeFromUrl, realtimeRoom } from './network/realtimeRoom';
 import {
   MAX_SPECTATORS,
@@ -809,6 +810,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [screen, setScreen] = useState<'select' | 'match'>('select');
   const [matchVersion, setMatchVersion] = useState(0);
+  const highlight = useShotCallout(screen === 'match', matchVersion);
+  const shotCallout = highlight && <ShotCallout key={highlight.id} shot={highlight} />;
   const [muted, setMuted] = useState(false);
   const [characters, setCharacters] = useState<Record<PlayerId, CharacterId>>({
     1: 'lawrence',
@@ -1368,7 +1371,13 @@ export default function App() {
               <span>{title}</span>
             </div>
             {detail && (
-              <div className="mt-0.5 max-w-[34rem] text-[11px] font-medium leading-snug text-slate-300 sm:text-xs">
+              <div
+                className={`mt-0.5 max-w-[34rem] leading-snug ${
+                  /下一球|Next:/.test(detail)
+                    ? 'text-[12px] font-bold text-amber-200 sm:text-sm'
+                    : 'text-[11px] font-medium text-slate-300 sm:text-xs'
+                }`}
+              >
                 {detail}
               </div>
             )}
@@ -1501,6 +1510,7 @@ export default function App() {
       {isMobileUi ? (
         <>
           {/* Fullscreen table layer: HUD and controls float above without shrinking the canvas */}
+          {shotCallout}
           <div className="absolute inset-0 z-0 touch-none">
             <BilliardsCanvas
               matchVersion={matchVersion}
@@ -2197,6 +2207,7 @@ export default function App() {
 
       {/* Main 2D Pool Table Canvas + Floating Skill Highlight Toast */}
       <div className="relative w-full max-w-[1140px] mx-auto">
+        {shotCallout}
         {renderToastBadge()}
         <BilliardsCanvas
           matchVersion={matchVersion}
@@ -2497,7 +2508,7 @@ export default function App() {
       )}
 
       {/* Game Over / Victory Settlement Modal */}
-      {match.phase === 'game_over' && match.winner !== null && (
+      {match.phase === 'game_over' && match.winner !== null && !highlight?.finish && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-slate-900 border border-emerald-400/40 rounded-3xl p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] text-center flex flex-col items-center gap-4">
             <div className="w-16 h-16 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center text-emerald-300 shadow-[0_0_30px_rgba(16,185,129,0.35)]">

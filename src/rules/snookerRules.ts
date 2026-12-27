@@ -100,6 +100,27 @@ export function formatSnookerColorName(id: number, locale: Locale): string {
   }
 }
 
+const SHORT_COLOR_NAMES: Record<Locale, Record<number, string>> = {
+  zh: { 21: '黄球', 22: '绿球', 23: '棕球', 24: '蓝球', 25: '粉球', 26: '黑球' },
+  en: { 21: 'Yellow', 22: 'Green', 23: 'Brown', 24: 'Blue', 25: 'Pink', 26: 'Black' },
+};
+
+/** Colour-only name for the floating event callout (no point value). */
+function formatSnookerColorShort(id: number, locale: Locale): string {
+  return SHORT_COLOR_NAMES[locale][id] ?? (locale === 'zh' ? '彩球' : 'Color');
+}
+
+/** Short "next ball" label for snooker callouts. */
+function formatNextTargetLabel(
+  phase: 'red' | 'color' | 'endgame',
+  colorId: number,
+  locale: Locale
+): string {
+  if (phase === 'red') return locale === 'zh' ? '红球' : 'Red';
+  if (phase === 'color') return locale === 'zh' ? '任意彩球' : 'Any Color';
+  return formatSnookerColorShort(colorId, locale);
+}
+
 /**
  * Creates a full 22-ball Snooker rack (1 Cue Ball + 15 Reds + 6 Colors on official spots).
  */
@@ -352,6 +373,7 @@ export function evaluateSnookerShot(
       nextTargetPhase === 'endgame'
         ? findNextRemainingColorId(balls, pocketedColors, snooker.endgameNextColorId)
         : 21;
+    const nextTargetLabel = formatNextTargetLabel(nextTargetPhase, nextEndgameColor, locale);
 
     return {
       nextState: {
@@ -368,7 +390,14 @@ export function evaluateSnookerShot(
           scores: nextScores,
           currentBreak: 0,
         },
-        bannerText: b.snookerFoul(shooter.name, foulDesc, opponent.name, foulPenalty, scratched),
+        bannerText: b.snookerFoul(
+          shooter.name,
+          foulDesc,
+          opponent.name,
+          foulPenalty,
+          scratched,
+          nextTargetLabel
+        ),
         bannerTone: 'danger',
         eventToast: null,
       },
@@ -413,7 +442,12 @@ export function evaluateSnookerShot(
             scores: nextScores,
             currentBreak: 0,
           },
-          bannerText: b.snookerRezeBurnNoStreak(shooter.name, pts, opponent.name),
+          bannerText: b.snookerRezeBurnNoStreak(
+            shooter.name,
+            pts,
+            opponent.name,
+            formatNextTargetLabel(oppPhase, 21, locale)
+          ),
           bannerTone: 'warning',
           eventToast: null,
         },
@@ -431,6 +465,7 @@ export function evaluateSnookerShot(
 
     const nextTargetPhase: 'red' | 'color' | 'endgame' =
       pocketedReds.length > 0 ? 'color' : remainingRedsCount > 0 ? 'red' : 'endgame';
+    const nextTargetLabel = formatNextTargetLabel(nextTargetPhase, 21, locale);
 
     return {
       nextState: {
@@ -448,13 +483,14 @@ export function evaluateSnookerShot(
         },
         bannerText:
           pocketedReds.length > 0
-            ? b.snookerPotRed(shooter.name, pts, nextBreak)
+            ? b.snookerPotRed(shooter.name, pts, nextBreak, nextTargetLabel)
             : b.snookerPotColor(
                 shooter.name,
                 formatSnookerColorName(pocketedColors[0], locale),
                 pts,
                 nextBreak,
-                nextTargetPhase === 'endgame'
+                nextTargetPhase === 'endgame',
+                nextTargetLabel
               ),
         bannerTone: 'success',
         eventToast: null,
@@ -512,7 +548,12 @@ export function evaluateSnookerShot(
             scores: nextScores,
             currentBreak: 0,
           },
-          bannerText: b.snookerRezeBurnNoStreak(shooter.name, pts, opponent.name),
+          bannerText: b.snookerRezeBurnNoStreak(
+            shooter.name,
+            pts,
+            opponent.name,
+            formatNextTargetLabel(nextTargetPhase, 21, locale)
+          ),
           bannerTone: 'warning',
           eventToast: null,
         },
@@ -527,6 +568,7 @@ export function evaluateSnookerShot(
 
     const nextBreak = snooker.currentBreak + pts;
     nextPlayers[shooterId].streakCount += normalPocketedColors.length;
+    const nextTargetLabel = formatNextTargetLabel(nextTargetPhase, 21, locale);
 
     return {
       nextState: {
@@ -549,9 +591,10 @@ export function evaluateSnookerShot(
                 formatSnookerColorName(primaryCid, locale),
                 pts,
                 nextBreak,
-                nextTargetPhase === 'endgame'
+                nextTargetPhase === 'endgame',
+                nextTargetLabel
               )
-            : b.snookerPotRed(shooter.name, pts, nextBreak),
+            : b.snookerPotRed(shooter.name, pts, nextBreak, nextTargetLabel),
         bannerTone: 'success',
         eventToast: null,
       },
@@ -688,7 +731,12 @@ export function evaluateSnookerShot(
             scores: nextScores,
             currentBreak: 0,
           },
-          bannerText: b.snookerRezeBurnNoStreak(shooter.name, pts, opponent.name),
+          bannerText: b.snookerRezeBurnNoStreak(
+            shooter.name,
+            pts,
+            opponent.name,
+            formatSnookerColorShort(nextColorId, locale)
+          ),
           bannerTone: 'warning',
           eventToast: null,
         },
@@ -717,8 +765,8 @@ export function evaluateSnookerShot(
         },
         bannerText: b.snookerEndgamePot(
           shooter.name,
-          formatSnookerColorName(cid, locale),
-          formatSnookerColorName(nextColorId, locale),
+          formatSnookerColorShort(cid, locale),
+          formatSnookerColorShort(nextColorId, locale),
           nextBreak
         ),
         bannerTone: 'success',
@@ -765,11 +813,7 @@ export function evaluateSnookerShot(
       },
       bannerText: b.snookerSwitchTurn(
         opponent.name,
-        nextTargetPhase === 'red'
-          ? locale === 'zh'
-            ? '红球 (1分)'
-            : 'Red (1)'
-          : formatSnookerColorName(nextColorId, locale)
+        formatNextTargetLabel(nextTargetPhase, nextColorId, locale)
       ),
       bannerTone: 'info',
       eventToast: null,

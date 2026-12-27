@@ -1,0 +1,92 @@
+.shot-callout {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  font-family: "Arial Black", "Segoe UI", Arial, sans-serif;
+  color: var(--ink);
+}
+.shot-cyan { --ink: #53f6ff; --depth: #117694; }
+.shot-orange { --ink: #ffac48; --depth: #b33d12; }
+.shot-violet { --ink: #ceacff; --depth: #6d35ca; }
+.shot-red { --ink: #ff718b; --depth: #bd1738; }
+.shot-gold {
+  --ink: #ffda79;
+  --depth: #a76c24;
+  background: radial-gradient(ellipse, #08081788, transparent 70%);
+}
+.shot-callout svg {
+  max-width: 94vw;
+  overflow: visible;
+  filter: drop-shadow(0 5px 7px #020615b0);
+  animation: shot-hit 1100ms both;
+}
+.shot-gold svg { animation-duration: 1450ms; }
+.shot-streak { animation: shot-slice 380ms ease-out both; }
+.shot-spark { animation: shot-fly 560ms ease-out both; }
+@keyframes shot-hit {
+  0% { opacity: 0; transform: scale(1.36) translateX(-6%); }
+  9% { opacity: 1; transform: scale(.94) rotate(-2deg); }
+  16% { transform: scale(1.04) rotate(-3deg); }
+  26% { transform: scale(1) rotate(-3deg); }
+  76% { opacity: 1; transform: translateY(-4%) rotate(-3deg); }
+  100% { opacity: 0; transform: translate(6%, -18%) scale(.95) rotate(-3deg); }
+}
+@keyframes shot-slice {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+@keyframes shot-fly {
+  from { opacity: 0; transform: translateX(-50px); }
+  25% { opacity: 1; }
+  to { opacity: 0; transform: translateX(105px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shot-callout svg, .shot-streak { animation: none; }
+  .shot-spark { display: none; }
+}
+
+/* The finish keeps its original centered impact. */
+.shot-callout:not(.shot-gold) { overflow: clip; }
+.shot-wake, .shot-glint { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .shot-callout:not(.shot-gold) svg { animation: shot-rush 1100ms linear both; }
+  .shot-callout:not(.shot-gold) .shot-streak { animation: shot-slice 220ms ease-out both; }
+  .shot-callout:not(.shot-gold) .shot-spark { animation-name: shot-scatter; }
+  .shot-callout:not(.shot-gold) .shot-extra { animation: shot-follow 360ms ease-out both; }
+  .shot-wake { animation: shot-wake 1100ms both; }
+  .shot-glint { animation: shot-glint 320ms 175ms both; }
+}
+@keyframes shot-rush {
+  0% { transform: translate(-135%, 26%) rotate(-6deg) scale(1.35,.62); opacity: 0; }
+  6% { opacity: 1; transform: translate(-74%, 13%) rotate(-6deg) scale(1.24,.76); }
+  15% { transform: translate(5%, -2%) rotate(-4deg) scale(.91,1.15); }
+  22% { transform: translate(-3%, 0) rotate(-3deg) scale(1.035,.97); }
+  29% { transform: translate(-2%, 0) rotate(-3deg); }
+  72% { transform: translate(2%, -3%) rotate(-3deg); }
+  81% { opacity: 1; transform: translate(-2%, -2%) rotate(-3deg) scale(.96,1.04); }
+  92% { opacity: .95; transform: translate(63%, -14%) rotate(-5deg) scale(1.2,.82); }
+  100% { opacity: 0; transform: translate(145%, -30%) rotate(-6deg) scale(1.45,.5); }
+}
+@keyframes shot-wake {
+  0%, 82% { opacity: 0; transform: translateX(-60px); }
+  11%, 92% { opacity: .96; transform: translateX(0); }
+  27%, 77%, 100% { opacity: 0; transform: translateX(100px); }
+}
+@keyframes shot-follow {
+  0%, 42% { opacity: 0; transform: translateX(-170px); }
+  78% { opacity: 1; transform: translateX(10px); }
+  100% { transform: translateX(0); }
+}
+@keyframes shot-glint {
+  0% { opacity: 0; clip-path: polygon(0 0,0 0,0 100%,0 100%) fill-box; }
+  30%, 70% { opacity: .88; }
+  100% { opacity: 0; clip-path: polygon(110% 0,135% 0,125% 100%,100% 100%) fill-box; }
+}
+@keyframes shot-scatter {
+  0%, 24% { opacity: 0; transform: translateX(-80px); }
+  34% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(135px); }
+}

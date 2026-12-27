@@ -18,11 +18,16 @@ import {
   Wifi,
   Zap,
 } from 'lucide-react';
-import { DEFAULT_PLAYER_NAMES, TRANSLATIONS, type Locale } from '../i18n/translations';
+import {
+  DEFAULT_PLAYER_NAMES,
+  getCharacterSelectCopy,
+  TRANSLATIONS,
+  type Locale,
+} from '../i18n/translations';
 import type { GameMode } from '../network/types';
 import { formatCharacterName } from '../skills/skillManager';
 import type { CharacterId, PlayerId, RuleMode } from '../types/game';
-import { SkillBulletText } from './SkillBulletText';
+import { SkillBulletList } from './SkillBulletText';
 import {
   OnlineLobbyPanel,
   type OnlineMatchStartConfig,
@@ -73,18 +78,20 @@ export function CharacterSelectScreen({
     id: CharacterId;
     name: string;
     roleTag: string;
-    shortTag: string;
     skillName: string;
     summary: string;
     bullets: string[];
   }> = (
     ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste'] as CharacterId[]
   ).map((id) => {
-    const copy = t[id];
+    const copy = getCharacterSelectCopy(locale, id, ruleMode);
     return {
       id,
       name: formatCharacterName(id, locale),
-      ...copy,
+      roleTag: copy.roleTag,
+      skillName: copy.skillName,
+      summary: copy.summary,
+      bullets: copy.bullets,
     };
   });
 
@@ -413,7 +420,7 @@ export function CharacterSelectScreen({
                             type="button"
                             onClick={() => onSelectCharacter(pid, char.id)}
                             style={isPicked ? { backgroundImage: theme.flowBg } : undefined}
-                            className={`relative overflow-hidden flex flex-col items-center justify-center gap-1.5 py-2.5 px-1 rounded-2xl border transition-all duration-150 cursor-pointer min-h-[76px] ${
+                            className={`relative overflow-hidden flex flex-col items-center justify-center gap-1.5 py-2.5 px-1 rounded-2xl border transition-all duration-150 cursor-pointer min-h-[62px] ${
                               isPicked
                                 ? `${theme.picked} animate-char-flow`
                                 : 'bg-slate-950/60 border-white/10 hover:border-white/25 hover:bg-slate-900/80 opacity-75 hover:opacity-100'
@@ -438,11 +445,8 @@ export function CharacterSelectScreen({
                             >
                               {renderCharIcon(char.id, 'w-5 h-5')}
                             </div>
-                            <span className="relative z-10 text-[11px] font-black text-white leading-tight text-center truncate w-full px-0.5">
+                            <span className="relative z-10 text-[10px] font-black text-white leading-tight text-center truncate w-full px-0">
                               {char.name}
-                            </span>
-                            <span className="relative z-10 text-[9px] font-semibold text-slate-200/90 leading-tight text-center truncate w-full px-0.5">
-                              {char.shortTag}
                             </span>
                           </button>
                         );
@@ -481,16 +485,11 @@ export function CharacterSelectScreen({
                           {activeChar.summary}
                         </p>
 
-                        <ul className="mt-2.5 space-y-1.5 text-xs text-slate-300 leading-relaxed">
-                          {activeChar.bullets.map((line, i) => (
-                            <li key={i} className="flex items-start gap-1.5">
-                              <span
-                                className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${activeTheme.dot}`}
-                              />
-                              <span><SkillBulletText line={line} /></span>
-                            </li>
-                          ))}
-                        </ul>
+                        <SkillBulletList
+                          lines={activeChar.bullets}
+                          dotClass={activeTheme.dot}
+                          className="mt-2.5 space-y-1.5 text-xs text-slate-300 leading-relaxed"
+                        />
                       </div>
                     </div>
                   </section>

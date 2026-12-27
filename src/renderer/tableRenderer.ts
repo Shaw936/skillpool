@@ -1790,8 +1790,16 @@ function drawJumpPreview(
   preview: JumpPreview
 ): void {
   const r = GAME_CONFIG.physics.ballRadius;
-  const { origin, shortEnd, clearanceStart, clearanceEnd, landing, isLowPower, isJebsonEnhanced } =
-    preview;
+  const {
+    origin,
+    shortEnd,
+    clearanceStart,
+    clearanceEnd,
+    landing,
+    landingGlowScale,
+    isLowPower,
+    isJebsonEnhanced,
+  } = preview;
 
   ctx.save();
 
@@ -1830,7 +1838,7 @@ function drawJumpPreview(
   ctx.fillText(badgeText, origin.x, by + 9);
 
   if (isJebsonEnhanced) {
-    // Jebson Trajectory Insight synergy: full jump arc + exact clearance zone + pinpoint landing ring
+    // Jebson Trajectory Insight synergy: full jump arc + exact clearance zone + fixed pinpoint landing ring
     ctx.beginPath();
     ctx.moveTo(origin.x, origin.y);
     ctx.lineTo(landing.x, landing.y);
@@ -1851,7 +1859,7 @@ function drawJumpPreview(
     }
 
     ctx.beginPath();
-    ctx.arc(landing.x, landing.y, r, 0, Math.PI * 2);
+    ctx.arc(landing.x, landing.y, r * landingGlowScale, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(125, 211, 252, 0.95)';
@@ -1870,9 +1878,10 @@ function drawJumpPreview(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Soft fuzzy landing halo (gives approximate range feel without giving away exact hit point)
+    // Soft fuzzy landing halo (gives approximate range feel without giving away exact hit point).
+    // Normal jumps grow it with flight distance (capped at 150% diameter); Jebson's ring stays fixed.
     if (!isLowPower) {
-      const fuzzyR = r * 2.1;
+      const fuzzyR = r * 2.1 * landingGlowScale;
       const fuzzyGrad = ctx.createRadialGradient(
         landing.x,
         landing.y,

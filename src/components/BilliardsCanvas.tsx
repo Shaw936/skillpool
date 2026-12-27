@@ -1,5 +1,7 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import { soundEngine } from '../audio/soundEngine';
+import { findSkillPot } from '../skillPot';
+import { drawSkillPot, type SkillPotMark } from '../renderer/skillPotMark';
 import { pollGuideAudition } from '../audio/guideAudition';
 import {
   GAME_CONFIG,
@@ -71,6 +73,16 @@ import {
   getSnookerColorSpot,
 } from '../rules/snookerRules';
 import {
+  createShotHighlightTracker,
+  emitShotHighlight,
+  getLegallyScoredBallIds,
+  getShotSettlementKey,
+  resetShotHighlightTracker,
+  settleShotHighlights,
+  syncShotHighlights,
+  type ShotHighlightDetail,
+} from '../shotHighlights';
+import {
   computeShotExecutionParams,
   createInitialSkillState,
   disarmAllSkills,
@@ -127,6 +139,11 @@ import type {
 } from '../types/game';
 
 const AIM_THROTTLE_MS = 55;
+
+type TurnSettledPayload = RealtimeBroadcastMap['turn_settled'] & {
+  highlight?: ShotHighlightDetail | null;
+  skillPot?: SkillPotMark;
+};
 
 export interface OnlineCanvasSession {
   roomCode: string;
@@ -516,6 +533,14 @@ export function BilliardsCanvas({
     isPrecisionMode: false,
   });
   const telemetryRef = useRef<ShotTelemetry>(createEmptyShotTelemetry());
+  const highlightGameKeyRef = useRef(
+    `${matchVersion}:${onlineSession?.roomCode ?? 'local'}:${effectiveRuleMode}`
+  );
+  const shotHighlightRef = useRef(
+    createShotHighlightTracker(highlightGameKeyRef.current)
+  );
+  const lastEmittedHighlightKeyRef = useRef<string | null>(null);
+  const skillMarkRef = useRef<(SkillPotMark & { start: number }) | null>(null);
   const showPhysicsDebugRef = useRef(showPhysicsDebug);
   const onHudUpdateRef = useRef(onHudUpdate);
   const lastShotSpeedRef = useRef(0);
@@ -820,6 +845,7 @@ export function BilliardsCanvas({
     }
 
     telemetryRef.current = createEmptyShotTelemetry();
+    telemetryRef.current.shooterId = shooterId;
     if (conveyorBelts !== undefined) {
       celesteBeltsRef.current = cloneConveyorBelts(conveyorBelts);
     }
@@ -1535,6 +1561,24 @@ export function BilliardsCanvas({
       const previousBelts = celesteBeltsRef.current;
       matchRef.current = payload.match;
       skillsRef.current = payload.skills;
+      const syncedHighlight = (payload as TurnSettledPayload).highlight;
+      const skillPot = (payload as TurnSettledPayload).skillPot;
+      if (prevPhase === 'shooting' && skillPot && Number.isFinite(skillPot.x) && Number.isFinite(skillPot.y)) {
+        skillMarkRef.current = { ...skillPot, start: performance.now() };
+      }
+      let highlightToEmit: ShotHighlightDetail | null = null;
+      if (syncedHighlight) {
+        const synced = syncShotHighlights(shotHighlightRef.current, {
+          gameKey: highlightGameKeyRef.current,
+          settlementKey: getShotSettlementKey(payload.match),
+          shooterId: previousPlayer,
+          detail: syncedHighlight,
+        });
+        shotHighlightRef.current = synced.tracker;
+        if (synced.accepted && synced.isHighlight && prevPhase === 'shooting') {
+          highlightToEmit = syncedHighlight;
+        }
+      }
       isLawrenceShotRef.current = false;
       activePocketScaleRef.current = 1;
       lawrenceShockwaveRef.current = { armed: false };
@@ -1625,9 +1669,17 @@ export function BilliardsCanvas({
       awaitingTurnSyncRef.current = false;
 
       if (payload.match.phase === 'game_over' && prevPhase !== 'game_over') {
-        soundEngine.playVictory();
-      } else if (payload.match.lastFoul !== null) {
+        if (!highlightToEmit?.finish) soundEngine.playVictory();
+      } else if (payload.match.lastFoul !== null && !highlightToEmit?.finish) {
         soundEngine.playFoul();
+      }
+      if (highlightToEmit) {
+        const emitKey = `${highlightGameKeyRef.current}|${getShotSettlementKey(payload.match)}`;
+        if (lastEmittedHighlightKeyRef.current !== emitKey) {
+          lastEmittedHighlightKeyRef.current = emitKey;
+          emitShotHighlight(highlightToEmit);
+          soundEngine.playShotHighlight(highlightToEmit);
+        }
       }
 
       if (payload.match.phase === 'ball_in_hand') {
@@ -1826,6 +1878,11 @@ export function BilliardsCanvas({
     awaitingTurnSyncRef.current = false;
     shotRandRef.current = Math.random;
     telemetryRef.current = createEmptyShotTelemetry();
+    const highlightGameKey = `${matchVersion}:${onlineSession?.roomCode ?? 'local'}:${effectiveRuleMode}`;
+    highlightGameKeyRef.current = highlightGameKey;
+    shotHighlightRef.current = resetShotHighlightTracker(highlightGameKey);
+    lastEmittedHighlightKeyRef.current = null;
+    skillMarkRef.current = null;
     lastShotSpeedRef.current = 0;
     lastSubStepsRef.current = 0;
     inputControllerRef.current?.resetCharge();
@@ -1851,6 +1908,7 @@ export function BilliardsCanvas({
     canvas.width = TOTAL_CANVAS_WIDTH * dpr;
     canvas.height = TOTAL_CANVAS_HEIGHT * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     const commitBallInHandPlacement = (rawPos: Vec2) => {
       if (matchRef.current.phase !== 'ball_in_hand' || !isLocalTurn()) return;
@@ -3047,12 +3105,36 @@ export function BilliardsCanvas({
           }
 
           const prevShooterId = matchRef.current.currentPlayer;
+          const character = skillsRef.current[prevShooterId].characterId;
+          // Capture the pocket before snooker colors are respotted or the turn changes.
+          const showSkillPot = (ids: readonly number[]): SkillPotMark | undefined => {
+            if (!ids.length || character === 'esdeath') return;
+            const active = {
+              lawrence: wasLawrenceShot,
+              jebson: isJebsonPrecisionShotRef.current,
+              yun: wasGhostShot,
+              rudeus: wasRudeusShot,
+              mikasa: wasMikasaGrapple,
+              reze: !!telemetryRef.current.rezeMissileDetonated,
+              celeste: celesteBeltsRef.current.some(belt => belt.owner === prevShooterId),
+            }[character];
+            const id = findSkillPot(character, active, ids, telemetryRef.current);
+            if (id === null) return;
+            const pocket = ballsRef.current.find(ball => ball.id === id)?.sinkPocketPos;
+            if (!pocket) return;
+            const mark = { character, x: pocket.x, y: pocket.y };
+            skillMarkRef.current = { ...mark, start: now };
+            return mark;
+          };
           rezeMissileArmedRef.current = false;
           mikasaPendingSurfaceAnchorRef.current = null;
 
           // Mikasa ODM Grapple is a free repositioning/drag maneuver: does NOT count as a stroke;
           // control immediately returns to Mikasa in aiming phase to take her actual shot!
           if (wasMikasaGrapple) {
+            const skillPot = showSkillPot(telemetryRef.current.pocketedBallIds.filter(
+              id => id > 0 && (ruleModeRef.current === 'snooker' || id !== 8)
+            ));
             // Respot 8-ball if accidentally dragged into a pocket during the free maneuver
             if (ruleModeRef.current !== 'snooker' && telemetryRef.current.pocketedBallIds.includes(8)) {
               const eight = ballsRef.current.find((b) => b.id === 8);
@@ -3079,7 +3161,8 @@ export function BilliardsCanvas({
             };
             ballInHandRef.current = null;
             if (sess) {
-              void realtimeRoom.broadcast('turn_settled', {
+              const grapplePayload: TurnSettledPayload = {
+                skillPot,
                 balls: serializeBalls(ballsRef.current),
                 match: matchRef.current,
                 skills: {
@@ -3102,7 +3185,8 @@ export function BilliardsCanvas({
                   2: rudeusSavedClonesRef.current[2].map((p) => ({ ...p })),
                 },
                 conveyorBelts: cloneConveyorBelts(celesteBeltsRef.current),
-              });
+              };
+              void realtimeRoom.broadcast('turn_settled', grapplePayload);
             }
             pushHudSnapshot();
           } else {
@@ -3122,6 +3206,33 @@ export function BilliardsCanvas({
                 localeRef.current,
                 { lawrenceSkillActive: wasLawrenceShot }
               );
+
+          const settlementKey = getShotSettlementKey(evaluation.nextState);
+          const scoredBallIds = getLegallyScoredBallIds({
+            ruleMode: ruleModeRef.current,
+            before: matchRef.current,
+            after: evaluation.nextState,
+            balls: ballsRef.current,
+            telemetry: telemetryRef.current,
+            isFoul: evaluation.isFoul,
+            scoredCount: evaluation.legallyPocketedOwnCount,
+            lawrenceSkillActive: wasLawrenceShot,
+          });
+          const skillPot = showSkillPot(scoredBallIds);
+          const shotSettlement = settleShotHighlights(shotHighlightRef.current, {
+            gameKey: highlightGameKeyRef.current,
+            settlementKey,
+            shooterId: prevShooterId,
+            isFoul: evaluation.isFoul,
+            isGameOver: evaluation.nextState.phase === 'game_over',
+            scoredCount: evaluation.legallyPocketedOwnCount,
+            scoredBallIds,
+            telemetry: telemetryRef.current,
+          });
+          shotHighlightRef.current = shotSettlement.tracker;
+          const shotHighlight = shotSettlement.isHighlight
+            ? shotSettlement.detail
+            : null;
 
           // Belt-assisted pots shrink the belt(s) the successfully potted cue-hit ball
           // actually passed through this stroke. Fouls and the respotted break 8-ball
@@ -3249,7 +3360,7 @@ export function BilliardsCanvas({
           }
 
           if (evaluation.nextState.phase === 'game_over') {
-            soundEngine.playVictory();
+            if (!shotHighlight?.finish) soundEngine.playVictory();
           } else if (evaluation.isFoul) {
             soundEngine.playFoul();
           }
@@ -3480,9 +3591,19 @@ export function BilliardsCanvas({
             ballInHandRef.current = null;
           }
 
+          const emitHighlightKey = `${highlightGameKeyRef.current}|${settlementKey}`;
+          if (
+            shotHighlight &&
+            lastEmittedHighlightKeyRef.current !== emitHighlightKey
+          ) {
+            lastEmittedHighlightKeyRef.current = emitHighlightKey;
+            emitShotHighlight(shotHighlight);
+            soundEngine.playShotHighlight(shotHighlight);
+          }
+
           // Broadcast authoritative turn_settled calibration snapshot to opponent
           if (sess) {
-            void realtimeRoom.broadcast('turn_settled', {
+            const settledPayload: TurnSettledPayload = {
               balls: serializeBalls(ballsRef.current),
               match: matchRef.current,
               skills: {
@@ -3505,7 +3626,10 @@ export function BilliardsCanvas({
                 2: rudeusSavedClonesRef.current[2].map((p) => ({ ...p })),
               },
               conveyorBelts: cloneConveyorBelts(celesteBeltsRef.current),
-            });
+              highlight: shotSettlement.detail,
+              skillPot,
+            };
+            void realtimeRoom.broadcast('turn_settled', settledPayload);
           }
 
             pushHudSnapshot();
@@ -3637,7 +3761,9 @@ export function BilliardsCanvas({
               undefined,
               aimGhostGroup,
               aimGhostEight,
-              isYunArmed ? GAME_CONFIG.skills.yun.maxWarpsPerShot : 0
+              isYunArmed ? GAME_CONFIG.skills.yun.maxWarpsPerShot : 0,
+              previewPower,
+              previewPowerMult
             )
           : null;
 
@@ -3725,6 +3851,11 @@ export function BilliardsCanvas({
         ruleMode: ruleModeRef.current,
       });
 
+      const mark = skillMarkRef.current;
+      if (mark) {
+        if (now - mark.start >= 980) skillMarkRef.current = null;
+        else drawSkillPot(ctx, mark, now - mark.start, reducedMotion.matches);
+      }
       updateBihConfirmButton();
       rafId = requestAnimationFrame(tick);
     };

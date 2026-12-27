@@ -19,6 +19,9 @@ export type CharacterId =
   | 'mikasa'
   | 'celeste';
 
+/** Characters whose skills can be credited for a legally pocketed ball. */
+export type SkillPotCharacter = Exclude<CharacterId, 'esdeath'>;
+
 export type ShotMode = 'normal' | 'jump' | 'curve_left' | 'curve_right';
 
 export interface Ball {
@@ -89,6 +92,8 @@ export interface CushionCollisionEvent {
  * and Stage 4 audio/VFX feedback.
  */
 export interface ShotTelemetry {
+  /** Restricts attribution of persistent effects to the shooter's own devices. */
+  shooterId?: PlayerId;
   firstContactBallId: number | null;
   /** First object ball (> 0) struck specifically by the real cue ball (id === 0) */
   realCueFirstContactBallId?: number | null;
@@ -104,6 +109,15 @@ export interface ShotTelemetry {
   rezeMissileBurnedBallId?: number | null;
   /** True if Reze's Bomb Missile detonated during this shot */
   rezeMissileDetonated?: boolean;
+  /**
+   * Per-skill ball IDs whose motion was actually altered by that skill this shot,
+   * or that only dropped because a pocket mouth was enlarged.
+   * Forward-only propagation: a marked ball that is still moving when it strikes
+   * another ball adds that partner at collision time. Jebson candidates are any ball
+   * that hit a flat main cushion; the caller's active flag is required to credit them.
+   * Passive Reze bomb blasts and Madeline's belts record here even without an active cast.
+   */
+  skillInfluencedBallIds?: Partial<Record<SkillPotCharacter, number[]>>;
 }
 
 export interface RailWarpEvent {
@@ -257,6 +271,11 @@ export interface TrajectoryPreviewOptions {
   targetGuideMaxLength: number;
   /** Max length of cue ball deflection guide after impact */
   cueDeflectionMaxLength: number;
+  /**
+   * Truncate guides where the cue / struck ball would actually stop, using the current
+   * shot power, felt friction, cut-angle energy transfer and cushion restitution.
+   */
+  limitByPower?: boolean;
 }
 
 export interface TrajectoryPreview {

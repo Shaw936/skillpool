@@ -787,6 +787,119 @@ class BilliardsSoundEngine {
       });
     });
   }
+
+  /**
+   * Short percussive highlight hit (not musical): combo layers raise the pitch,
+   * bank shots add a hollow rail knock, and finish lands a low-frequency heavy hit.
+   * Uses the shared master gain/context so mute and volume behave like every other SFX.
+   */
+  public playShotHighlight(highlight: {
+    bank: boolean;
+    pots: number;
+    combo: number;
+    finish: boolean;
+  }): void {
+    const isHighlight =
+      highlight.bank || highlight.finish || highlight.pots >= 2 || highlight.combo >= 2;
+    if (!isHighlight) return;
+
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+
+      if (highlight.finish) {
+        // Damped sub thump + low body + felt/wood noise snap = terminal heavy hit.
+        const sub = ctx.createOscillator();
+        const subGain = ctx.createGain();
+        sub.type = 'sine';
+        sub.frequency.setValueAtTime(92, now);
+        sub.frequency.exponentialRampToValueAtTime(32, now + 0.32);
+        subGain.gain.setValueAtTime(0.78, now);
+        subGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.42);
+        sub.connect(subGain);
+        subGain.connect(out);
+        sub.start(now);
+        sub.stop(now + 0.44);
+
+        const body = ctx.createOscillator();
+        const bodyGain = ctx.createGain();
+        body.type = 'triangle';
+        body.frequency.setValueAtTime(58, now);
+        body.frequency.exponentialRampToValueAtTime(27, now + 0.2);
+        bodyGain.gain.setValueAtTime(0.42, now);
+        bodyGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.3);
+        body.connect(bodyGain);
+        bodyGain.connect(out);
+        body.start(now);
+        body.stop(now + 0.32);
+
+        const thud = ctx.createBufferSource();
+        thud.buffer = this.getImpulseBuffer(ctx);
+        const thudFilter = ctx.createBiquadFilter();
+        thudFilter.type = 'lowpass';
+        thudFilter.frequency.setValueAtTime(420, now);
+        const thudGain = ctx.createGain();
+        thudGain.gain.setValueAtTime(0.5, now);
+        thudGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+        thud.connect(thudFilter);
+        thudFilter.connect(thudGain);
+        thudGain.connect(out);
+        thud.start(now);
+        thud.stop(now + 0.15);
+        return;
+      }
+
+      const comboLevel = Math.max(1, Math.min(8, Math.floor(highlight.combo) || 1));
+      const pitch = 190 * Math.pow(1.115, comboLevel - 1);
+      const hitCount = Math.min(3, Math.max(1, Math.floor(highlight.pots) || 1));
+
+      for (let i = 0; i < hitCount; i++) {
+        const at = now + i * 0.036;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(pitch * (1 + i * 0.035), at);
+        osc.frequency.exponentialRampToValueAtTime(
+          pitch * 0.72 * (1 + i * 0.035),
+          at + 0.075
+        );
+        gain.gain.setValueAtTime(0.36 / (1 + i * 0.25), at);
+        gain.gain.exponentialRampToValueAtTime(0.0008, at + 0.09);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(at);
+        osc.stop(at + 0.095);
+
+        const crack = ctx.createBufferSource();
+        crack.buffer = this.getImpulseBuffer(ctx);
+        const band = ctx.createBiquadFilter();
+        band.type = 'bandpass';
+        band.frequency.setValueAtTime(1900 + comboLevel * 260, at);
+        band.Q.setValueAtTime(1.4, at);
+        const crackGain = ctx.createGain();
+        crackGain.gain.setValueAtTime(0.38, at);
+        crackGain.gain.exponentialRampToValueAtTime(0.0008, at + 0.028);
+        crack.connect(band);
+        band.connect(crackGain);
+        crackGain.connect(out);
+        crack.start(at);
+        crack.stop(at + 0.03);
+      }
+
+      if (highlight.bank) {
+        const rail = ctx.createOscillator();
+        const railGain = ctx.createGain();
+        rail.type = 'sine';
+        rail.frequency.setValueAtTime(135, now);
+        rail.frequency.exponentialRampToValueAtTime(74, now + 0.065);
+        railGain.gain.setValueAtTime(0.34, now);
+        railGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
+        rail.connect(railGain);
+        railGain.connect(out);
+        rail.start(now);
+        rail.stop(now + 0.08);
+      }
+    });
+  }
 }
 
 export const soundEngine = new BilliardsSoundEngine();

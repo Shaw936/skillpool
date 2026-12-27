@@ -22,7 +22,11 @@ import {
 } from 'lucide-react';
 import { createStandardRack } from '../engine/rack';
 import { createSnookerRack } from '../rules/snookerRules';
-import { TRANSLATIONS, type Locale } from '../i18n/translations';
+import {
+  getCharacterSelectCopy,
+  TRANSLATIONS,
+  type Locale,
+} from '../i18n/translations';
 import {
   buildInviteUrl,
   normalizeRoomCode,
@@ -35,7 +39,7 @@ import {
   type SerializedBallState,
 } from '../network/types';
 import { formatCharacterName } from '../skills/skillManager';
-import { SkillBulletText } from './SkillBulletText';
+import { SkillBulletList } from './SkillBulletText';
 import type { ConveyorPreviewState } from '../skills/celeste';
 import type {
   CharacterId,
@@ -320,17 +324,20 @@ export function OnlineLobbyPanel({
     const me = snapshot.myPlayerId ? snapshot.peers[snapshot.myPlayerId] : undefined;
     const bothReady = Boolean(p1 && p2 && p1.ready && p2.ready);
 
+    const roomRule: RuleMode = p1?.ruleMode ?? 'eight_ball';
     const profiles = (
       ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste'] as CharacterId[]
-    ).map((id) => ({
-      id,
-      name: formatCharacterName(id, locale),
-      skillName: ts[id].skillName,
-      shortTag: ts[id].shortTag,
-      roleTag: ts[id].roleTag,
-      summary: ts[id].summary,
-      bullets: ts[id].bullets,
-    }));
+    ).map((id) => {
+      const copy = getCharacterSelectCopy(locale, id, roomRule);
+      return {
+        id,
+        name: formatCharacterName(id, locale),
+        skillName: copy.skillName,
+        roleTag: copy.roleTag,
+        summary: copy.summary,
+        bullets: copy.bullets,
+      };
+    });
 
     return (
       <div className="flex flex-col gap-4">
@@ -356,7 +363,6 @@ export function OnlineLobbyPanel({
 
             {/* Online Room Rule Mode Switcher (Host toggles, Guest sees live synced mode) */}
             {(() => {
-              const roomRule: RuleMode = p1?.ruleMode ?? 'eight_ball';
               return (
                 <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-slate-950/90 border border-white/10">
                   <button
@@ -639,7 +645,7 @@ export function OnlineLobbyPanel({
                   return (
                     <div className="flex flex-col gap-3">
                       {/* All 8 characters visible at once on desktop, 4x2 on narrow screens */}
-                      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                      <div className="grid grid-cols-4 xl:grid-cols-8 gap-1.5">
                         {profiles.map((char) => {
                           const isPicked = peer.character === char.id;
                           const theme = getTheme(char.id);
@@ -650,7 +656,7 @@ export function OnlineLobbyPanel({
                               disabled={!isMe || peer.ready}
                               onClick={() => handleSelectMyCharacter(char.id)}
                               style={isPicked ? { backgroundImage: theme.flowBg } : undefined}
-                              className={`relative overflow-hidden flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-2xl border transition-all duration-150 min-h-[70px] ${
+                              className={`relative overflow-hidden flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-2xl border transition-all duration-150 min-h-[58px] ${
                                 isMe && !peer.ready ? 'cursor-pointer' : 'cursor-default'
                               } ${
                                 isPicked
@@ -679,9 +685,6 @@ export function OnlineLobbyPanel({
                               </div>
                               <span className="relative z-10 text-[10px] font-black text-white truncate w-full text-center">
                                 {char.name}
-                              </span>
-                              <span className="relative z-10 text-[8.5px] font-semibold text-slate-200/90 truncate w-full text-center leading-tight">
-                                {char.shortTag}
                               </span>
                             </button>
                           );
@@ -718,16 +721,11 @@ export function OnlineLobbyPanel({
                         <p className="mt-2.5 text-xs font-medium leading-relaxed text-slate-100">
                           {activeChar.summary}
                         </p>
-                        <ul className="mt-2 space-y-1 text-xs leading-relaxed text-slate-300">
-                          {activeChar.bullets.map((line, i) => (
-                            <li key={i} className="flex items-start gap-1.5">
-                              <span
-                                className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${activeTheme.dot}`}
-                              />
-                                <span><SkillBulletText line={line} /></span>
-                            </li>
-                          ))}
-                        </ul>
+                        <SkillBulletList
+                          lines={activeChar.bullets}
+                          dotClass={activeTheme.dot}
+                          className="mt-2 space-y-1 text-xs leading-relaxed text-slate-300"
+                        />
                       </div>
                     </div>
                   );
