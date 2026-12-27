@@ -46,10 +46,14 @@ import {
 } from '../i18n/translations';
 import { realtimeRoom } from '../network/realtimeRoom';
 import {
+  ALL_TEAM_SEATS,
   fromWireShotMode,
+  getTeamSeats,
   toWireShotMode,
   type RealtimeBroadcastMap,
   type SerializedBallState,
+  type TeamSeatId,
+  type TeamSeatsRoster,
 } from '../network/types';
 import { BilliardsInputController } from '../renderer/inputController';
 import {
@@ -76,10 +80,10 @@ import {
   disarmAllSkills,
   getOpponentGroup,
   onShotFiredSkillUpdate,
+  onTurnEndedSkillUpdate,
   reduceRudeusCooldown,
   refreshEsdeathCooldown,
   refreshLawrenceCooldown,
-  refreshMikasaCooldown,
   toggleSkillArmed,
 } from '../skills/skillManager';
 import {
@@ -94,7 +98,6 @@ import {
   normalizeConveyorAngle,
   parseSharedConveyorBelts,
   parseSharedConveyorPreview,
-  restoreConveyorBeltsForNewTurn,
   shrinkConveyorBeltsForPots,
   type ConveyorPlacementStage,
   type ConveyorPreviewState,
@@ -131,13 +134,17 @@ const AIM_THROTTLE_MS = 55;
 export interface OnlineCanvasSession {
   roomCode: string;
   myPlayerId: PlayerId | null;
+  mySeatId?: TeamSeatId | null;
   isSpectator?: boolean;
   isHost: boolean;
   ruleMode?: RuleMode;
+  seats?: TeamSeatsRoster;
+  activeSeatByTeam?: Record<PlayerId, TeamSeatId>;
   initialBalls: SerializedBallState[];
   /** Present when a spectator joins mid-match via spectator_sync_state */
   initialMatch?: MatchState;
   initialSkills?: Record<PlayerId, PlayerSkillState>;
+  initialSeatSkills?: Partial<Record<TeamSeatId, PlayerSkillState>>;
   initialFrostDomain?: FrostDomainState | null;
   initialRezeBombs?: RezeBombState[];
   initialRudeusSavedClones?: Record<PlayerId, Vec2[]>;
@@ -150,6 +157,10 @@ export interface OnlineCanvasSession {
 export interface GameHudSnapshot {
   match: MatchState;
   skills: Record<PlayerId, PlayerSkillState>;
+  /** Active shooter seat per team in 2-to-4 player online team matches */
+  activeSeatByTeam?: Record<PlayerId, TeamSeatId>;
+  /** Independent skill state per seated player in online team matches */
+  seatSkills?: Partial<Record<TeamSeatId, PlayerSkillState>>;
   aimPower: number;
   isCharging: boolean;
   isPrecisionMode: boolean;
@@ -488,6 +499,8 @@ export function BilliardsCanvas({
   const celesteBeltContactsRef = useRef<Map<number, Set<number>>>(new Map());
   /** Local-only recharge / shrink animations keyed by belt id (never serialized) */
   const celesteBeltAnimsRef = useRef<Map<number, ConveyorScaleAnimation>>(new Map());
+  /** True if Celeste deployed her belt during the current player's ongoing turn (so cooldown starts after this turn ends) */
+  const celesteCastThisTurnRef = useRef(false);
   /** Mutable remaining rail-warp counter for Yun's active shot (1 per shot) */
   const yunRailWarpRef = useRef<RailWarpState>({ remainingWarps: 0 });
   /** Mutable ghost conduction state tracking the first object ball struck by Yun's ghost cue */
@@ -521,6 +534,19 @@ export function BilliardsCanvas({
   const lastShotSpeedRef = useRef(0);
   const lastSubStepsRef = useRef(0);
   const inputControllerRef = useRef<BilliardsInputController | null>(null);
+  /** Active shooter seat per team (used for 1v2 / 2v1 / 2v2 turn rotation) */
+  const activeSeatByTeamRef = useRef<Record<PlayerId, TeamSeatId>>({ 1: '1a', 2: '2a' });
+  /** Per-seat independent skill state & cooldowns for online team matches */
+  const seatSkillsRef = useRef<Partial<Record<TeamSeatId, PlayerSkillState>>>({});
+
+  const cloneSeatSkills = (): Partial<Record<TeamSeatId, PlayerSkillState>> => {
+    const out: Partial<Record<TeamSeatId, PlayerSkillState>> = {};
+    for (const seat of ALL_TEAM_SEATS) {
+      const sk = seatSkillsRef.current[seat];
+      if (sk) out[seat] = { ...sk };
+    }
+    return out;
+  };
 
   showPhysicsDebugRef.current = showPhysicsDebug;
   onHudUpdateRef.current = onHudUpdate;
@@ -528,6 +554,10 @@ export function BilliardsCanvas({
   const isLocalTurn = () => {
     const sess = onlineRef.current;
     if (!sess) return true;
+    if (sess.isSpectator) return false;
+    if (sess.seats && sess.mySeatId) {
+      return activeSeatByTeamRef.current[matchRef.current.currentPlayer] === sess.mySeatId;
+    }
     return matchRef.current.currentPlayer === sess.myPlayerId;
   };
 
@@ -544,6 +574,10 @@ export function BilliardsCanvas({
         1: { ...skillsRef.current[1] },
         2: { ...skillsRef.current[2] },
       },
+      activeSeatByTeam: onlineRef.current?.seats
+        ? { ...activeSeatByTeamRef.current }
+        : undefined,
+      seatSkills: onlineRef.current?.seats ? cloneSeatSkills() : undefined,
       aimPower: aimRef.current.power,
       isCharging: aimRef.current.isCharging,
       isPrecisionMode: aimRef.current.isPrecisionMode,
@@ -741,6 +775,7 @@ export function BilliardsCanvas({
     celesteBeltsRef.current = [];
     celestePreviewRef.current = null;
     celestePlacingRef.current = false;
+    celesteCastThisTurnRef.current = false;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
     celesteBeltContactsRef.current.clear();
@@ -825,6 +860,7 @@ export function BilliardsCanvas({
     }
     celestePreviewRef.current = null;
     celestePlacingRef.current = false;
+    celesteCastThisTurnRef.current = false;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
     celesteBeltContactsRef.current.clear();
@@ -901,6 +937,9 @@ export function BilliardsCanvas({
     isYunShotRef.current = skillTriggered === 'yun';
     isRudeusShotRef.current = skillTriggered === 'rudeus';
     rezeMissileArmedRef.current = skillTriggered === 'reze';
+    if (skillTriggered === 'celeste') {
+      celesteCastThisTurnRef.current = true;
+    }
     yunRailWarpRef.current = {
       remainingWarps:
         skillTriggered === 'yun' ? GAME_CONFIG.skills.yun.maxWarpsPerShot : 0,
@@ -1535,6 +1574,17 @@ export function BilliardsCanvas({
       const previousBelts = celesteBeltsRef.current;
       matchRef.current = payload.match;
       skillsRef.current = payload.skills;
+      if (payload.activeSeatByTeam) {
+        activeSeatByTeamRef.current = { ...payload.activeSeatByTeam };
+      }
+      if (payload.seatSkills) {
+        const syncedSeatSkills: Partial<Record<TeamSeatId, PlayerSkillState>> = {};
+        for (const seat of ALL_TEAM_SEATS) {
+          const sk = payload.seatSkills[seat];
+          if (sk) syncedSeatSkills[seat] = { ...sk };
+        }
+        seatSkillsRef.current = syncedSeatSkills;
+      }
       isLawrenceShotRef.current = false;
       activePocketScaleRef.current = 1;
       lawrenceShockwaveRef.current = { armed: false };
@@ -1582,23 +1632,9 @@ export function BilliardsCanvas({
       const turnStarted =
         payload.match.currentPlayer !== previousPlayer &&
         payload.match.phase !== 'game_over';
-      if (turnStarted && celesteBeltsRef.current.length > 0) {
-        const previousScaleById = new Map(
-          previousBelts.map((belt) => [belt.id, belt.sizeScale])
-        );
-        const startedAt = performance.now();
-        celesteBeltAnimsRef.current.clear();
-        for (const belt of celesteBeltsRef.current) {
-          celesteBeltAnimsRef.current.set(belt.id, {
-            beltId: belt.id,
-            kind: 'restore',
-            fromScale: previousScaleById.get(belt.id) ?? belt.sizeScale,
-            toScale: belt.sizeScale,
-            startedAt,
-          });
-        }
-        soundEngine.playConveyorRecharge();
-      } else if (!turnStarted) {
+      if (turnStarted) {
+        celesteCastThisTurnRef.current = false;
+      } else {
         const startedAt = performance.now();
         for (const belt of celesteBeltsRef.current) {
           const previous = previousBelts.find((item) => item.id === belt.id);
@@ -1725,6 +1761,9 @@ export function BilliardsCanvas({
           1: { ...skillsRef.current[1] },
           2: { ...skillsRef.current[2] },
         },
+        seats: sess.seats,
+        seatSkills: sess.seats ? cloneSeatSkills() : undefined,
+        activeSeatByTeam: sess.seats ? { ...activeSeatByTeamRef.current } : undefined,
         frostDomain: frostDomainRef.current,
         rezeBombs: rezeBombsRef.current.map((bm) => ({ ...bm })),
         rudeusSavedClones: {
@@ -1773,6 +1812,35 @@ export function BilliardsCanvas({
           1: createInitialSkillState(characters[1]),
           2: createInitialSkillState(characters[2]),
         };
+    if (onlineSession?.seats) {
+      const t1Seat =
+        onlineSession.activeSeatByTeam?.[1] ??
+        getTeamSeats(1).find((s) => Boolean(onlineSession.seats?.[s])) ??
+        '1a';
+      const t2Seat =
+        onlineSession.activeSeatByTeam?.[2] ??
+        getTeamSeats(2).find((s) => Boolean(onlineSession.seats?.[s])) ??
+        '2a';
+      activeSeatByTeamRef.current = { 1: t1Seat, 2: t2Seat };
+      const initSeatSkills: Partial<Record<TeamSeatId, PlayerSkillState>> = {};
+      for (const seat of ALL_TEAM_SEATS) {
+        const participant = onlineSession.seats[seat];
+        if (!participant) continue;
+        initSeatSkills[seat] = onlineSession.initialSeatSkills?.[seat]
+          ? { ...onlineSession.initialSeatSkills[seat]! }
+          : createInitialSkillState(participant.character);
+      }
+      seatSkillsRef.current = initSeatSkills;
+      if (initSeatSkills[t1Seat] && initSeatSkills[t2Seat] && !onlineSession.initialSkills) {
+        skillsRef.current = {
+          1: { ...initSeatSkills[t1Seat]! },
+          2: { ...initSeatSkills[t2Seat]! },
+        };
+      }
+    } else {
+      activeSeatByTeamRef.current = { 1: '1a', 2: '2a' };
+      seatSkillsRef.current = {};
+    }
     ballInHandRef.current = null;
     followThroughRef.current = null;
     particlesRef.current = [];
@@ -1812,6 +1880,7 @@ export function BilliardsCanvas({
       onlineSession?.initialConveyorPreview ?? null
     );
     celestePlacingRef.current = false;
+    celesteCastThisTurnRef.current = false;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
     celesteBeltContactsRef.current.clear();
@@ -3015,8 +3084,7 @@ export function BilliardsCanvas({
         removeCloneBalls(ballsRef.current);
 
         const sess = onlineRef.current;
-        const isAuthoritativeShooter =
-          !sess || matchRef.current.currentPlayer === sess.myPlayerId;
+        const isAuthoritativeShooter = !sess || isLocalTurn();
 
         if (isAuthoritativeShooter) {
           // Safety guard: if ghost cue ball or ghost-conducted target ball came to rest overlapping another ball,
@@ -3318,29 +3386,6 @@ export function BilliardsCanvas({
             }
           }
 
-          // Mikasa Passive: legally pocketing ANY own ball at ANY time immediately refreshes cooldown to 0!
-          if (
-            skillsRef.current[prevShooterId].characterId === 'mikasa' &&
-            !evaluation.isFoul &&
-            evaluation.legallyPocketedOwnCount > 0 &&
-            nextMatchState.phase !== 'game_over'
-          ) {
-            const hadCd = skillsRef.current[prevShooterId].cooldownRemaining > 0;
-            skillsRef.current = {
-              ...skillsRef.current,
-              [prevShooterId]: refreshMikasaCooldown(skillsRef.current[prevShooterId]),
-            };
-            if (hadCd) {
-              const b = TRANSLATIONS[localeRef.current].banners;
-              matchRef.current = {
-                ...matchRef.current,
-                bannerText: `${matchRef.current.bannerText} ${b.mikasaCooldownRefreshed}`,
-                eventToast: 'mikasa_refresh',
-                eventToastId: Date.now(),
-              };
-            }
-          }
-
           // Reze Passive: after legally scoring, spawn 1 bomb at a random clear spot (max 3 active bombs per Reze)
           if (
             skillsRef.current[prevShooterId].characterId === 'reze' &&
@@ -3371,7 +3416,8 @@ export function BilliardsCanvas({
           }
 
           // Celeste Conveyor lifecycle: active through the casting streak and the whole
-          // opponent turn. It expires the moment control returns to its owner.
+          // opponent turn (keeping any pot-shrunk size without restoring on turn change),
+          // expiring the moment control returns to its owner.
           if (celesteBeltsRef.current.length > 0) {
             celesteBeltsRef.current = advanceConveyorBeltsAfterTurn(
               celesteBeltsRef.current,
@@ -3380,30 +3426,23 @@ export function BilliardsCanvas({
               matchRef.current.phase === 'game_over'
             );
           }
+          // Madeline turn-end cooldown settlement: never ticks down during her own turn/streak;
+          // begins counting down only once her turn ends and control passes to the opponent.
           if (
             matchRef.current.currentPlayer !== prevShooterId &&
             matchRef.current.phase !== 'game_over'
           ) {
-            const scalesBeforeRestore = new Map(
-              celesteBeltsRef.current.map((belt) => [belt.id, belt.sizeScale])
+            const settledSkill = onTurnEndedSkillUpdate(
+              skillsRef.current[prevShooterId],
+              celesteCastThisTurnRef.current
             );
-            celesteBeltsRef.current = restoreConveyorBeltsForNewTurn(
-              celesteBeltsRef.current
-            );
-            if (celesteBeltsRef.current.length > 0) {
-              const startedAt = performance.now();
-              celesteBeltAnimsRef.current.clear();
-              for (const belt of celesteBeltsRef.current) {
-                celesteBeltAnimsRef.current.set(belt.id, {
-                  beltId: belt.id,
-                  kind: 'restore',
-                  fromScale: scalesBeforeRestore.get(belt.id) ?? belt.sizeScale,
-                  toScale: belt.sizeScale,
-                  startedAt,
-                });
-              }
-              soundEngine.playConveyorRecharge();
+            if (settledSkill !== skillsRef.current[prevShooterId]) {
+              skillsRef.current = {
+                ...skillsRef.current,
+                [prevShooterId]: settledSkill,
+              };
             }
+            celesteCastThisTurnRef.current = false;
           }
 
           // Esdeath Frost Domain lifecycle: persists through Esdeath's streak AND opponent's entire turn,
@@ -3480,6 +3519,55 @@ export function BilliardsCanvas({
             ballInHandRef.current = null;
           }
 
+          // Team Multiplayer Turn Rotation ("按回合轮换"):
+          // 1) Persist the shooting seat's updated skill/cooldown back to seatSkillsRef.
+          // 2) If control switched to the OTHER team, rotate the team that just finished to its teammate
+          //    for the next time play returns to that team (streak shots stay with the same shooter!).
+          if (sess?.seats) {
+            const finishedSeat = activeSeatByTeamRef.current[prevShooterId];
+            if (finishedSeat) {
+              seatSkillsRef.current = {
+                ...seatSkillsRef.current,
+                [finishedSeat]: { ...skillsRef.current[prevShooterId] },
+              };
+            }
+            if (
+              matchRef.current.currentPlayer !== prevShooterId &&
+              matchRef.current.phase !== 'game_over'
+            ) {
+              const teamSeats = getTeamSeats(prevShooterId).filter((s) =>
+                Boolean(sess.seats?.[s])
+              );
+              if (teamSeats.length > 1) {
+                const nextSeat = teamSeats.find((s) => s !== finishedSeat) ?? finishedSeat;
+                activeSeatByTeamRef.current = {
+                  ...activeSeatByTeamRef.current,
+                  [prevShooterId]: nextSeat,
+                };
+                const nextSeatSkill = seatSkillsRef.current[nextSeat];
+                if (nextSeatSkill) {
+                  skillsRef.current = {
+                    ...skillsRef.current,
+                    [prevShooterId]: { ...nextSeatSkill },
+                  };
+                }
+                const nextParticipant = sess.seats[nextSeat];
+                if (nextParticipant) {
+                  matchRef.current = {
+                    ...matchRef.current,
+                    players: {
+                      ...matchRef.current.players,
+                      [prevShooterId]: {
+                        ...matchRef.current.players[prevShooterId],
+                        name: nextParticipant.name,
+                      },
+                    },
+                  };
+                }
+              }
+            }
+          }
+
           // Broadcast authoritative turn_settled calibration snapshot to opponent
           if (sess) {
             void realtimeRoom.broadcast('turn_settled', {
@@ -3489,6 +3577,8 @@ export function BilliardsCanvas({
                 1: { ...skillsRef.current[1] },
                 2: { ...skillsRef.current[2] },
               },
+              seatSkills: sess.seats ? cloneSeatSkills() : undefined,
+              activeSeatByTeam: sess.seats ? { ...activeSeatByTeamRef.current } : undefined,
               frostDomain: frostDomainRef.current
                 ? {
                     ...frostDomainRef.current,

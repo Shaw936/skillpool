@@ -65,10 +65,13 @@ import {
 import { splitBannerMessage } from './i18n/bannerCallout';
 import { readRoomCodeFromUrl, realtimeRoom } from './network/realtimeRoom';
 import {
+  ALL_TEAM_SEATS,
   MAX_SPECTATORS,
+  getTeamSeats,
   type GameMode,
   type RoomSnapshot,
   type SerializedBallState,
+  type TeamSeatId,
 } from './network/types';
 import {
   createInitialMatchState,
@@ -265,6 +268,15 @@ interface PlayerHudCardProps {
   snookerBreak?: number;
   /** True while this player is choosing a Celeste conveyor position/direction */
   celestePlacing: boolean;
+  /** Optional team members roster for 2v2 / 1v2 online team matches */
+  teamMembers?: Array<{
+    seatId: TeamSeatId;
+    name: string;
+    characterId: CharacterId;
+    cooldownRemaining: number;
+    isCurrentShooter: boolean;
+    isMe: boolean;
+  }>;
   align: 'left' | 'right';
   onToggleSkill: () => void;
 }
@@ -288,6 +300,7 @@ function PlayerHudCard({
   snookerScore,
   snookerBreak,
   celestePlacing,
+  teamMembers,
   align,
   onToggleSkill,
 }: PlayerHudCardProps) {
@@ -475,6 +488,36 @@ function PlayerHudCard({
               <MiniBallIcon key={id} id={id} title={th.ballTooltip(id)} />
             ))
           )}
+        </div>
+      )}
+
+      {/* Team 2-Member Roster Strip (shown when this team has 2 players in online 1v2 / 2v2) */}
+      {teamMembers && teamMembers.length > 1 && (
+        <div className="grid grid-cols-2 gap-1.5">
+          {teamMembers.map((m) => (
+            <div
+              key={m.seatId}
+              className={`rounded-xl px-2 py-1 border text-[10px] flex items-center justify-between gap-1 ${
+                m.isCurrentShooter
+                  ? 'bg-emerald-500/15 border-emerald-400/50 text-white'
+                  : 'bg-slate-950/55 border-white/10 text-slate-400'
+              }`}
+            >
+              <div className="min-w-0 truncate">
+                <span className="font-bold">{m.name}</span>
+                <span className="opacity-75"> · {formatCharacterName(m.characterId, locale)}</span>
+              </div>
+              <span
+                className={`text-[9px] font-black px-1.5 py-0.5 rounded-full shrink-0 ${
+                  m.isCurrentShooter
+                    ? 'bg-emerald-400/25 text-emerald-200'
+                    : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {m.isCurrentShooter ? to.shootingNowTag : to.nextUpTag}
+              </span>
+            </div>
+          ))}
         </div>
       )}
 
@@ -825,10 +868,7 @@ export default function App() {
   const [roomSnapshot, setRoomSnapshot] = useState<RoomSnapshot>(() =>
     realtimeRoom.getSnapshot()
   );
-  const [rematchReady, setRematchReady] = useState<Record<PlayerId, boolean>>({
-    1: false,
-    2: false,
-  });
+  const [rematchReady, setRematchReady] = useState<Record<string, boolean>>({});
   const [surrenderConfirmOpen, setSurrenderConfirmOpen] = useState(false);
   const [disconnectDismissed, setDisconnectDismissed] = useState(false);
   const [retryingPresence, setRetryingPresence] = useState(false);
@@ -903,7 +943,8 @@ export default function App() {
     const unsubSnap = realtimeRoom.onSnapshot(setRoomSnapshot);
 
     const unsubRematch = realtimeRoom.onBroadcast('rematch_ready', (payload) => {
-      setRematchReady((prev) => ({ ...prev, [payload.playerId]: payload.ready }));
+      const key = payload.seatId ?? String(payload.playerId);
+      setRematchReady((prev) => ({ ...prev, [key]: payload.ready }));
     });
 
     const unsubMatchStart = realtimeRoom.onBroadcast('match_start', (payload) => {
@@ -924,13 +965,16 @@ export default function App() {
           ? {
               ...prev,
               ruleMode: nextRule,
+              seats: payload.seats ?? prev.seats,
+              activeSeatByTeam: payload.activeSeatByTeam ?? prev.activeSeatByTeam,
               initialBalls: nextBalls,
+              initialSeatSkills: undefined,
               initialConveyorBelts: [],
               initialConveyorPreview: null,
             }
           : prev
       );
-      setRematchReady({ 1: false, 2: false });
+      setRematchReady({});
       setSurrenderConfirmOpen(false);
       setMatchVersion((v) => v + 1);
     });
@@ -938,7 +982,7 @@ export default function App() {
     const unsubReturnRoom = realtimeRoom.onBroadcast('return_to_room', () => {
       void realtimeRoom.updateMyProfile({ ready: false });
       setOnlineSession(null);
-      setRematchReady({ 1: false, 2: false });
+      setRematchReady({});
       setSurrenderConfirmOpen(false);
       setMode('online');
       setScreen('select');
@@ -952,15 +996,15 @@ export default function App() {
     };
   }, [onlineSession?.roomCode, screen]);
 
-  // When both players confirm online rematch, Host generates a fresh shared rack and launches it
+  // When all seated players confirm online rematch, Host generates a fresh shared rack and launches it
   useEffect(() => {
-    if (
-      !onlineSession ||
-      !onlineSession.isHost ||
-      screen !== 'match' ||
-      !rematchReady[1] ||
-      !rematchReady[2]
-    ) {
+    if (!onlineSession || !onlineSession.isHost || screen !== 'match') {
+      return;
+    }
+    const requiredKeys: string[] = onlineSession.seats
+      ? ALL_TEAM_SEATS.filter((s) => Boolean(onlineSession.seats?.[s]))
+      : ['1', '2'];
+    if (requiredKeys.length === 0 || !requiredKeys.every((k) => Boolean(rematchReady[k]))) {
       return;
     }
 
@@ -973,12 +1017,20 @@ export default function App() {
       y: b.y,
       pocketed: b.pocketed,
     }));
+    const startSeats: Record<PlayerId, TeamSeatId> | undefined = onlineSession.seats
+      ? {
+          1: getTeamSeats(1).find((s) => Boolean(onlineSession.seats?.[s])) ?? '1a',
+          2: getTeamSeats(2).find((s) => Boolean(onlineSession.seats?.[s])) ?? '2a',
+        }
+      : undefined;
 
     void realtimeRoom.broadcast('match_start', {
-      startedBy: 1,
+      startedBy: onlineSession.myPlayerId ?? 1,
       ruleMode: rematchRule,
       characters,
       names: playerNames,
+      seats: onlineSession.seats,
+      activeSeatByTeam: startSeats,
       initialBalls: nextBalls,
       timestamp: Date.now(),
     });
@@ -987,15 +1039,17 @@ export default function App() {
       prev
         ? {
             ...prev,
+            activeSeatByTeam: startSeats,
             initialBalls: nextBalls,
+            initialSeatSkills: undefined,
             initialConveyorBelts: [],
             initialConveyorPreview: null,
           }
         : prev
     );
-    setRematchReady({ 1: false, 2: false });
+    setRematchReady({});
     setMatchVersion((v) => v + 1);
-  }, [rematchReady, onlineSession, screen, characters, playerNames]);
+  }, [rematchReady, onlineSession, screen, characters, playerNames, ruleMode]);
 
   const handleChangeSensitivity = (val: number) => {
     const clamped = Math.max(0.4, Math.min(2.0, Math.round(val * 10) / 10));
@@ -1092,7 +1146,7 @@ export default function App() {
   const handleStartLocalMatch = () => {
     soundEngine.unlock();
     setOnlineSession(null);
-    setRematchReady({ 1: false, 2: false });
+    setRematchReady({});
     setMatchVersion((v) => v + 1);
     setScreen('match');
   };
@@ -1105,18 +1159,23 @@ export default function App() {
     setOnlineSession({
       roomCode: config.roomCode,
       myPlayerId: config.myPlayerId,
+      mySeatId: config.mySeatId,
       isSpectator: config.isSpectator,
       isHost: config.isHost,
       ruleMode: config.ruleMode,
+      seats: config.seats,
+      activeSeatByTeam: config.activeSeatByTeam,
       initialBalls: config.initialBalls,
       initialMatch: config.initialMatch,
       initialSkills: config.initialSkills,
+      initialSeatSkills: config.initialSeatSkills,
       initialFrostDomain: config.initialFrostDomain,
       initialRezeBombs: config.initialRezeBombs,
+      initialRudeusSavedClones: config.initialRudeusSavedClones,
       initialConveyorBelts: config.initialConveyorBelts,
       initialConveyorPreview: config.initialConveyorPreview,
     });
-    setRematchReady({ 1: false, 2: false });
+    setRematchReady({});
     setMatchVersion((v) => v + 1);
     setScreen('match');
   }, []);
@@ -1129,9 +1188,11 @@ export default function App() {
   const handleRequestOnlineRematch = () => {
     if (!onlineSession || onlineSession.myPlayerId === null) return;
     const myId = onlineSession.myPlayerId;
-    setRematchReady((prev) => ({ ...prev, [myId]: true }));
+    const myKey = onlineSession.mySeatId ?? String(myId);
+    setRematchReady((prev) => ({ ...prev, [myKey]: true }));
     void realtimeRoom.broadcast('rematch_ready', {
       playerId: myId,
+      seatId: onlineSession.mySeatId ?? undefined,
       ready: true,
     });
   };
@@ -1144,7 +1205,7 @@ export default function App() {
     }
     await realtimeRoom.updateMyProfile({ ready: false });
     setOnlineSession(null);
-    setRematchReady({ 1: false, 2: false });
+    setRematchReady({});
     setMode('online');
     setScreen('select');
   };
@@ -1152,7 +1213,7 @@ export default function App() {
   const handleLeaveOnlineMatch = async () => {
     await realtimeRoom.leave();
     setOnlineSession(null);
-    setRematchReady({ 1: false, 2: false });
+    setRematchReady({});
     setSurrenderConfirmOpen(false);
     setMode('online');
     setScreen('select');
@@ -1275,7 +1336,42 @@ export default function App() {
             formatSnookerColorName(snookerState.endgameNextColorId, locale)
           )
     : '';
-  const isMyTurn = !onlineSession || match.currentPlayer === onlineSession.myPlayerId;
+  const activeSeatByTeam = hud.activeSeatByTeam ?? onlineSession?.activeSeatByTeam;
+  const activeSeatNow = activeSeatByTeam?.[match.currentPlayer] ?? null;
+  const isMyTurn = !onlineSession
+    ? true
+    : isSpectator
+      ? false
+      : onlineSession.seats && onlineSession.mySeatId && activeSeatNow
+        ? activeSeatNow === onlineSession.mySeatId
+        : match.currentPlayer === onlineSession.myPlayerId;
+  const isWaitingTeammate =
+    Boolean(onlineSession && !isSpectator && !isMyTurn && match.currentPlayer === onlineSession.myPlayerId);
+  const currentShooterName =
+    activeSeatNow && onlineSession?.seats?.[activeSeatNow]?.name
+      ? onlineSession.seats[activeSeatNow]!.name
+      : match.players[match.currentPlayer].name;
+
+  const buildTeamMembers = (teamId: PlayerId) => {
+    if (!onlineSession?.seats) return undefined;
+    const seatsForTeam = getTeamSeats(teamId).filter((s) => Boolean(onlineSession.seats?.[s]));
+    if (seatsForTeam.length <= 1) return undefined;
+    const curSeatForTeam = activeSeatByTeam?.[teamId] ?? seatsForTeam[0];
+    return seatsForTeam.map((seatId) => {
+      const info = onlineSession.seats![seatId]!;
+      const sk = hud.seatSkills?.[seatId];
+      return {
+        seatId,
+        name: info.name,
+        characterId: info.character,
+        cooldownRemaining: sk?.cooldownRemaining ?? 0,
+        isCurrentShooter: seatId === curSeatForTeam,
+        isMe: onlineSession.mySeatId === seatId,
+      };
+    });
+  };
+  const team1Members = buildTeamMembers(1);
+  const team2Members = buildTeamMembers(2);
   const activeSkill = skills[match.currentPlayer];
   const celesteStage = hud.celestePlacementStage;
   const isCelestePlacing = celesteStage !== null;
@@ -1292,13 +1388,14 @@ export default function App() {
     danger: 'bg-rose-950/75 border-rose-400/45 text-rose-200',
   }[match.bannerTone];
 
-  const myRematchReady =
+  const myRematchKey =
     onlineSession && onlineSession.myPlayerId !== null
-      ? rematchReady[onlineSession.myPlayerId]
-      : false;
+      ? (onlineSession.mySeatId ?? String(onlineSession.myPlayerId))
+      : null;
+  const myRematchReady = myRematchKey ? Boolean(rematchReady[myRematchKey]) : false;
   const oppRematchReady =
-    onlineSession && onlineSession.myPlayerId !== null
-      ? rematchReady[onlineSession.myPlayerId === 1 ? 2 : 1]
+    onlineSession && myRematchKey !== null
+      ? Object.entries(rematchReady).some(([k, v]) => k !== myRematchKey && v)
       : false;
 
   const activeSkillReady = canActivateSkill(activeSkill, match.tableState);
@@ -1994,7 +2091,7 @@ export default function App() {
             canToggleSkill={
               match.phase === 'aiming' &&
               match.currentPlayer === 1 &&
-              (!onlineSession || onlineSession.myPlayerId === 1)
+              isMyTurn
             }
             isBallInHand={match.phase === 'ball_in_hand' && match.currentPlayer === 1}
             remainingIds={p1Remaining}
@@ -2005,6 +2102,7 @@ export default function App() {
             snookerScore={isSnooker ? (snookerState?.scores[1] ?? 0) : undefined}
             snookerBreak={isSnooker ? (snookerState?.currentBreak ?? 0) : undefined}
             celestePlacing={isCelestePlacing && match.currentPlayer === 1}
+            teamMembers={team1Members}
             align="left"
             onToggleSkill={handleToggleSkill}
           />
@@ -2046,9 +2144,11 @@ export default function App() {
                   <Loader2 className="w-2.5 h-2.5 animate-spin" />
                   {hud.awaitingTurnSync
                     ? to.syncingTurnResult
-                    : match.phase === 'ball_in_hand'
-                      ? to.waitingOpponentBallInHand
-                      : to.waitingOpponentShot}
+                    : isWaitingTeammate
+                      ? to.waitingTeammateShot(currentShooterName)
+                      : match.phase === 'ball_in_hand'
+                        ? to.waitingOpponentBallInHand
+                        : to.waitingOpponentShot}
                 </span>
               )}
               {isSnooker ? (
@@ -2177,7 +2277,7 @@ export default function App() {
             canToggleSkill={
               match.phase === 'aiming' &&
               match.currentPlayer === 2 &&
-              (!onlineSession || onlineSession.myPlayerId === 2)
+              isMyTurn
             }
             isBallInHand={match.phase === 'ball_in_hand' && match.currentPlayer === 2}
             remainingIds={p2Remaining}
@@ -2188,6 +2288,7 @@ export default function App() {
             snookerScore={isSnooker ? (snookerState?.scores[2] ?? 0) : undefined}
             snookerBreak={isSnooker ? (snookerState?.currentBreak ?? 0) : undefined}
             celestePlacing={isCelestePlacing && match.currentPlayer === 2}
+            teamMembers={team2Members}
             align="right"
             onToggleSkill={handleToggleSkill}
           />
