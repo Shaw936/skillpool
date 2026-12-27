@@ -1,15 +1,14 @@
 import { isPointOnConveyor } from '../skills/celeste';
 import type { Ball, ConveyorBeltState } from '../types/game';
+import { soundEngine } from './soundEngine';
 
 /**
- * Temporary in-game audition hook for Madeline's guide-belt candidates.
+ * Madeline's guide-belt sound and the optional URL-gated candidate lab.
  *
- * This is intentionally URL-gated (`?guideSfx=1` or `?guideSfx=<candidate-id>`):
- * normal matches never load audio, show UI, or play a guide-belt sound. The
- * train-up behavior matches the final spec: only the cue ball and balls struck
- * by it trigger; the short swish fades out as soon as no qualifying ball is on
- * a belt any more. Once a candidate is chosen, this file can become the final
- * sound implementation after replacing the lab panel with normal wiring.
+ * Normal matches use the chosen B / "Velvet Glide" clip at 30% volume.
+ * Only the cue ball and balls struck by it trigger; the short swish fades out
+ * as soon as no qualifying ball is on a belt any more. The candidate panel and
+ * A-E switching only appear with `?guideSfx=1` (or a candidate id).
  */
 
 type CandidateId = 'silk-breeze' | 'velvet-glide' | 'lumen-pulse' | 'warm-current' | 'dew-ribbon';
@@ -30,6 +29,8 @@ const CANDIDATES: Candidate[] = [
   { id: 'dew-ribbon', key: 'E', label: '露珠', file: 'dew-ribbon.wav' },
 ];
 
+const PRIMARY_ID: CandidateId = 'velvet-glide';
+const PRIMARY_VOLUME = 0.3;
 const STORAGE_KEY = 'skillpool.guide-audition.candidate';
 const EXIT_FADE_SEC = 0.11;
 
@@ -45,9 +46,9 @@ function resolveInitialChoice(): AuditionChoice {
     const storedCandidate = CANDIDATES.find((c) => c.id === stored);
     if (storedCandidate) return storedCandidate.id;
   } catch {
-    // Private browsing / embedded browsers can block localStorage; fall back to candidate A.
+    // Private browsing / embedded browsers can block localStorage; fall back to the chosen B.
   }
-  return 'silk-breeze';
+  return PRIMARY_ID;
 }
 
 function readLabFlag(): { enabled: boolean; requested: string | null } {
@@ -61,9 +62,9 @@ function readLabFlag(): { enabled: boolean; requested: string | null } {
 }
 
 const labFlag = readLabFlag();
-export const guideAuditionEnabled = labFlag.enabled;
+const labEnabled = labFlag.enabled;
 
-let selectedId: AuditionChoice = resolveInitialChoice();
+let selectedId: AuditionChoice = labEnabled ? resolveInitialChoice() : PRIMARY_ID;
 if (labFlag.requested && CANDIDATES.some((c) => c.id === labFlag.requested)) {
   selectedId = labFlag.requested as CandidateId;
 }
@@ -74,7 +75,7 @@ let statusEl: HTMLElement | null = null;
 let audioCtx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let limiter: DynamicsCompressorNode | null = null;
-let volume = 0.78;
+let volume = PRIMARY_VOLUME;
 let unlocked = false;
 let entryToken = 0;
 let lastPresence = false;
@@ -210,6 +211,7 @@ function stopAllVoices(fadeSec = 0.04): void {
 
 function startVoice(candidate: Candidate, asPresence: boolean): void {
   const token = ++entryToken;
+  if (soundEngine.isMuted()) return;
   const ctx = ensureAudio();
   if (!ctx || !masterGain) return;
   unlockAudio();
@@ -374,16 +376,21 @@ function attachUnlockListeners(): void {
 }
 
 function setup(): void {
-  ensurePanel();
+  if (labEnabled) ensurePanel();
   attachUnlockListeners();
-  // Preload after the match UI settles; no audio is decoded if the lab URL is absent.
+  // Normal play only needs the chosen clip; the lab still preloads every candidate.
   window.setTimeout(() => {
     ensureAudio();
-    preload();
+    if (labEnabled) {
+      preload();
+    } else {
+      const primary = candidateById(selectedId);
+      if (primary) void loadBuffer(primary);
+    }
   }, 200);
 }
 
-if (guideAuditionEnabled && typeof window !== 'undefined') {
+if (typeof window !== 'undefined') {
   if (document.readyState === 'loading') {
     window.addEventListener('DOMContentLoaded', setup, { once: true });
   } else {
@@ -392,11 +399,10 @@ if (guideAuditionEnabled && typeof window !== 'undefined') {
 }
 
 /**
- * Called every rendered frame by the match canvas. With the lab URL absent this is a
- * single boolean check. With it present, a short swish starts when the cue ball or
- * a cue-struck object ball is on an active belt and fades out immediately when no
- * qualifying ball remains on one. A long ride simply lets the short clip finish;
- * it does not loop or stack up with every new ball.
+ * Called every rendered frame by the match canvas. A short swish starts when the
+ * cue ball or a cue-struck object ball is on an active belt and fades out
+ * immediately when no qualifying ball remains on one. A long ride simply lets
+ * the short clip finish; it does not loop or stack up with every new ball.
  */
 export function pollGuideAudition(
   balls: Ball[],
@@ -404,7 +410,13 @@ export function pollGuideAudition(
   cueHitBallIds: ReadonlySet<number>,
   shooting: boolean
 ): void {
-  if (!guideAuditionEnabled) return;
+  if (soundEngine.isMuted()) {
+    if (lastPresence || presenceVoice) {
+      lastPresence = false;
+      stopAllVoices(0.04);
+    }
+    return;
+  }
   let present = false;
   if (shooting && belts.length > 0) {
     for (const ball of balls) {

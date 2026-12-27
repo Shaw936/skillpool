@@ -132,7 +132,7 @@
             <span class="step-num">03</span>
             <div>
               <strong>最后进游戏对动作</strong>
-              <p>用下文的临时开关：母球或被母球击中的球进入导流带才响，全部离带会淡出。看短短一声是否和过带时长、球速对得上。</p>
+              <p>正式对局已经使用 B · 丝绒滑轨（约 30% 音量）：母球或被母球击中的球进入导流带才响，全部离带会淡出。看短短一声是否和过带时长、球速对得上。</p>
             </div>
           </li>
         </ol>
@@ -140,15 +140,14 @@
 
       <section class="ingame-card" aria-labelledby="ingame-title">
         <div class="ingame-copy">
-          <div class="micro-label">TEMPORARY LAB HOOK</div>
-          <h2 id="ingame-title">游戏内试听，不改正式音效</h2>
+          <div class="micro-label">B SELECTED · VELVET GLIDE AT 30%</div>
+          <h2 id="ingame-title">B 已接入正式游戏，试听台保留作对比</h2>
           <p>
-            在游戏地址后加 <code>?guideSfx=1</code> 进入对局，左下角会出现一个临时的「导流带试听」小面板。点击
-            <b>A–E</b> 即可切换。<b>母球或被母球击中的球在导流带上时</b>才会触发：短音只响一次、不循环；全部离带后约
-            0.1 秒淡出，不会拖尾。
+            正常进入对局就会用 <b>B · 丝绒滑轨</b>，<b>母球或被母球击中的球在导流带上时</b>才会触发：短音只响一次、不循环；全部离带后约
+            0.11 秒淡出，不会拖尾，并跟随游戏静音按钮。
           </p>
           <p class="small">
-            这个入口只在带参数时生效，不带参数时完全不会出现，也不会播放导流带音效。正式接线等你选定后再做。
+            如果还想在游戏里切换 <b>A–E</b> 做额外对比，可在地址后加 <code>?guideSfx=1</code>；左下角会出现试听面板，不带参数时不会出现，也不会改变正式使用的 B。
           </p>
         </div>
         <div class="ingame-actions">
@@ -163,7 +162,7 @@
       <footer>
         <span>候选文件：<code>public/audio-audition/</code></span>
         <span>离线生成：<code>scripts/generate-guide-sounds.mjs</code></span>
-        <span>试听后告诉我候选字母即可，例如“选 C”。</span>
+        <span>已选定 B · 丝绒滑轨；其余候选和试听台保留作对比。</span>
       </footer>
     </main>
     <script type="module" src="./audio-audition/audition.js"></script>

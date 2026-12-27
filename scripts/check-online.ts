@@ -7,6 +7,7 @@ import {
 } from '../src/engine/physics';
 import {
   cloneConveyorBelts,
+  CONVEYOR_MIN_SIZE_SCALE,
   createConveyorBelt,
   parseSharedConveyorBelts,
   parseSharedConveyorPreview,
@@ -65,7 +66,7 @@ check('wire belts normalize direction, clamp the anchor, keep expiry flag and su
   assert.equal(parsed[0].y, 250);
   assert.ok(Math.abs(parsed[0].dirX - 0.6) < 1e-12);
   assert.ok(Math.abs(parsed[0].dirY - 0.8) < 1e-12);
-  assert.equal(parsed[0].sizeScale, 0.5625);
+  assert.equal(parsed[0].sizeScale, GAME_CONFIG.skills.celeste.potShrinkFactor ** 3);
   assert.equal(parsed[0].awaitingOwnerNextTurn, true);
   assert.deepEqual(JSON.parse(JSON.stringify(parsed)), parsed);
 
@@ -108,7 +109,7 @@ check('wire belt parsing keeps one latest belt per owner and rejects malformed e
   const p2 = parsed.find((belt) => belt.owner === 2);
   assert.equal(p1?.id, 8, 'latest valid belt from the same owner wins');
   assert.equal(p1?.dirX, -1);
-  assert.equal(p1?.sizeScale, GAME_CONFIG.skills.celeste.minSizeScale);
+  assert.equal(p1?.sizeScale, CONVEYOR_MIN_SIZE_SCALE);
   assert.equal(p1?.awaitingOwnerNextTurn, true);
   assert.equal(p2?.id, 6);
   assert.equal(p2?.awaitingOwnerNextTurn, true);

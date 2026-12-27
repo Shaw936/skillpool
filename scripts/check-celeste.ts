@@ -7,6 +7,8 @@ import {
   advanceConveyorBeltsAfterTurn,
   clampConveyorCenter,
   collectBeltAssistedPotBeltIds,
+  CONVEYOR_RESTORE_TOTAL_MS,
+  CONVEYOR_SHRINK_TOTAL_MS,
   conveyorBeltSizeScale,
   createConveyorBelt,
   isPointOnConveyor,
@@ -28,9 +30,10 @@ const {
   beltWidth,
   cooldownShots,
   drive,
+  maxShrinkCount,
   potShrinkFactor,
-  minSizeScale,
 } = GAME_CONFIG.skills.celeste;
+const minSizeScale = potShrinkFactor ** maxShrinkCount;
 
 function makeBall(
   id: number,
@@ -534,7 +537,7 @@ check('mirror match: each Celeste keeps only her own belt until her own next tur
   assert.equal(belts[0].awaitingOwnerNextTurn, true);
 });
 
-check('size starts full, counts one shrink per belt-assisted successful pot in that belt, compounds and floors', () => {
+check('size starts full, counts one shrink per successful pot, compounds and caps at three steps', () => {
   const full = createConveyorBelt(11, 1, { x: 500, y: 250 }, 0);
   assert.equal(full.sizeScale, 1);
   const otherBelt = createConveyorBelt(12, 2, { x: 700, y: 250 }, Math.PI);
@@ -563,8 +566,24 @@ check('size starts full, counts one shrink per belt-assisted successful pot in t
     [11, 11, 11, 11, 11, 11, 11, 11]
   )[0];
   assert.equal(floor.sizeScale, minSizeScale);
+  assert.ok(Math.abs(floor.sizeScale - 0.512) < 1e-12);
+  assert.equal(
+    shrinkConveyorBeltsForPots([floor], [11])[0],
+    floor,
+    'a fourth qualifying pot is a no-op while the belt is still capped'
+  );
   assert.equal(conveyorBeltSizeScale({ ...full, sizeScale: -5 }), minSizeScale);
   assert.equal(conveyorBeltSizeScale({ ...full, sizeScale: 9 }), 1);
+  assert.equal(
+    conveyorBeltSizeScale({ ...full, sizeScale: 0.5625 }),
+    minSizeScale,
+    'legacy scales are quantized to the capped 80% steps'
+  );
+});
+
+check('shrink animation lasts 600 ms and turn-start recharge lasts 800 ms', () => {
+  assert.equal(CONVEYOR_SHRINK_TOTAL_MS, 600);
+  assert.equal(CONVEYOR_RESTORE_TOTAL_MS, 800);
 });
 
 check('belt membership uses the shrunk length and width in both axes', () => {

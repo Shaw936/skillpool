@@ -305,14 +305,16 @@ export const GAME_CONFIG = {
       rotateStepDeg: 15,
       /** Pointer must move this far from the belt center before it overrides the aim direction (px) */
       directionMinRadius: 18,
-      /** Experimental size multiplier applied to length + width after each belt-assisted pot */
-      potShrinkFactor: 0.75,
-      /** Size floor while a belt is still owned in the same turn (prevents a visual/gameplay singularity) */
-      minSizeScale: 0.25,
+      /** Size multiplier applied to length + width after each belt-assisted pot */
+      potShrinkFactor: 0.8,
+      /** Maximum compounded shrink steps before the next turn-start recharge */
+      maxShrinkCount: 3,
+      /** Smooth visual contraction to the new size after a belt-assisted pot */
+      shrinkAnimMs: 600,
       /** Turn-start recharge animation: center wake-up before extending */
       restoreWakeMs: 100,
       /** Turn-start recharge animation: smooth extension from the shrunk size to full size */
-      restoreExtendMs: 350,
+      restoreExtendMs: 550,
       /** Turn-start recharge animation: settle/fade back to normal glow */
       restoreSettleMs: 150,
     },

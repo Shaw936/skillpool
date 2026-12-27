@@ -455,14 +455,16 @@ class BilliardsSoundEngine {
   }
 
   /**
-   * Soft, short rising-airflow cue for Madeline's conveyor restoring at turn start.
-   * It fades in/out naturally and stays well under the impact sounds: no hard attack.
+   * Soft, one-second rising-airflow cue for Madeline's conveyor restoring at turn start.
+   * It is 80% of the previous level, stretched slower, and has no hard attack.
    */
   public playConveyorRecharge(): void {
     this.withRunningContext((ctx, out) => {
       const now = ctx.currentTime;
-      const riseEnd = now + 0.36;
-      const end = now + 0.6;
+      const fadeInEnd = now + 0.24;
+      const riseEnd = now + 0.68;
+      const plateauEnd = now + 0.84;
+      const end = now + 1;
 
       const whoosh = ctx.createBufferSource();
       whoosh.buffer = this.getExplosionNoiseBuffer(ctx);
@@ -478,8 +480,8 @@ class BilliardsSoundEngine {
       lowpass.frequency.exponentialRampToValueAtTime(3600, riseEnd);
       const airGain = ctx.createGain();
       airGain.gain.setValueAtTime(0.0001, now);
-      airGain.gain.exponentialRampToValueAtTime(0.12, now + 0.13);
-      airGain.gain.setValueAtTime(0.12, riseEnd - 0.04);
+      airGain.gain.exponentialRampToValueAtTime(0.096, fadeInEnd);
+      airGain.gain.setValueAtTime(0.096, plateauEnd);
       airGain.gain.exponentialRampToValueAtTime(0.0001, end);
       whoosh.connect(band);
       band.connect(lowpass);
@@ -492,10 +494,11 @@ class BilliardsSoundEngine {
       const lift = ctx.createOscillator();
       lift.type = 'sine';
       lift.frequency.setValueAtTime(196, now);
-      lift.frequency.exponentialRampToValueAtTime(293.66, now + 0.42);
+      lift.frequency.exponentialRampToValueAtTime(293.66, riseEnd);
       const liftGain = ctx.createGain();
       liftGain.gain.setValueAtTime(0.0001, now);
-      liftGain.gain.exponentialRampToValueAtTime(0.025, now + 0.2);
+      liftGain.gain.exponentialRampToValueAtTime(0.02, fadeInEnd);
+      liftGain.gain.setValueAtTime(0.02, plateauEnd);
       liftGain.gain.exponentialRampToValueAtTime(0.0001, end);
       lift.connect(liftGain);
       liftGain.connect(out);

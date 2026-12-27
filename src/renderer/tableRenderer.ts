@@ -11,9 +11,10 @@ import {
 } from '../engine/physics';
 import type { CurvePreview, JumpPreview } from '../engine/trajectory';
 import {
+  CONVEYOR_SHRINK_TOTAL_MS,
   conveyorBeltSizeScale,
   type ConveyorPreviewState,
-  type ConveyorRestoreAnimation,
+  type ConveyorScaleAnimation,
 } from '../skills/celeste';
 import {
   SNOOKER_BAULK_X,
@@ -70,8 +71,8 @@ export interface RenderOptions {
   isRudeusArmed?: boolean;
   /** Active Celeste conveyor belts on the felt */
   conveyorBelts?: ConveyorBeltState[];
-  /** Local-only turn-start recharge effects keyed by belt id */
-  conveyorRestoreAnims?: ReadonlyMap<number, ConveyorRestoreAnimation>;
+  /** Local-only scale transition effects (recharge / shrink) keyed by belt id */
+  conveyorScaleAnims?: ReadonlyMap<number, ConveyorScaleAnimation>;
   /** Celeste placement-mode belt preview */
   conveyorPreview?: ConveyorPreviewState | null;
   /** Surviving Rudeus clone cue balls preserved until Rudeus's next turn (per player) */
@@ -150,7 +151,7 @@ export function renderBilliardsScene(
     ghostedTargetBallId = null,
     isRudeusArmed = false,
     conveyorBelts = [],
-    conveyorRestoreAnims,
+    conveyorScaleAnims,
     conveyorPreview = null,
     rudeusSavedClones,
     isRudeusChoosingCue = false,
@@ -234,7 +235,7 @@ export function renderBilliardsScene(
         belt,
         beltTime,
         1,
-        conveyorRestoreAnims?.get(belt.id)
+        conveyorScaleAnims?.get(belt.id)
       );
     }
     if (conveyorPreview) {
@@ -435,7 +436,7 @@ function drawConveyorBelt(
   belt: ConveyorBeltState,
   timeSeconds: number,
   alpha: number,
-  restoreAnim?: ConveyorRestoreAnimation
+  scaleAnim?: ConveyorScaleAnimation
 ): void {
   const {
     beltLength,
@@ -450,15 +451,21 @@ function drawConveyorBelt(
     return x * x * (3 - 2 * x);
   };
 
-  // Turn-start recharge: 100 ms center wake, 350 ms growth toward both ends, 150 ms settle.
+  // Turn-start recharge: 100 ms center wake, 550 ms growth toward both ends, 150 ms settle.
   // Gameplay size is restored immediately; this is visual-only and never blocks input.
   let displayScale = baseScale;
   let extension = 1;
   let chargeGlow = 0;
-  if (restoreAnim) {
-    const elapsedMs = timeSeconds * 1000 - restoreAnim.startedAt;
+  if (scaleAnim) {
+    const elapsedMs = timeSeconds * 1000 - scaleAnim.startedAt;
     const totalMs = Math.max(1, restoreWakeMs + restoreExtendMs + restoreSettleMs);
-    if (elapsedMs >= 0 && elapsedMs < totalMs) {
+    if (scaleAnim.kind === 'shrink') {
+      if (elapsedMs >= 0 && elapsedMs < CONVEYOR_SHRINK_TOTAL_MS) {
+        const shrinkU = smooth01(elapsedMs / Math.max(1, CONVEYOR_SHRINK_TOTAL_MS));
+        displayScale =
+          scaleAnim.fromScale + (scaleAnim.toScale - scaleAnim.fromScale) * shrinkU;
+      }
+    } else if (elapsedMs >= 0 && elapsedMs < totalMs) {
       const wakeU = smooth01(elapsedMs / Math.max(1, restoreWakeMs));
       const extendU = Math.max(
         0,
@@ -473,7 +480,7 @@ function drawConveyorBelt(
       );
       const easedExtend = smooth01(extendU);
       displayScale =
-        restoreAnim.fromScale + (baseScale - restoreAnim.fromScale) * easedExtend;
+        scaleAnim.fromScale + (scaleAnim.toScale - scaleAnim.fromScale) * easedExtend;
       extension = easedExtend;
       chargeGlow =
         elapsedMs <= restoreWakeMs ? wakeU * 0.9 : (1 - smooth01(settleU)) * 0.9;

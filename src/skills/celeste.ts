@@ -11,10 +11,12 @@ export interface ConveyorPreviewState {
   stage: ConveyorPlacementStage;
 }
 
-/** Local-only visual timing for a turn-start belt recharge (never serialized). */
-export interface ConveyorRestoreAnimation {
+/** Local-only visual timing for a belt scale transition (never serialized). */
+export interface ConveyorScaleAnimation {
   beltId: number;
+  kind: 'restore' | 'shrink';
   fromScale: number;
+  toScale: number;
   startedAt: number;
 }
 
@@ -24,10 +26,24 @@ export const CONVEYOR_RESTORE_TOTAL_MS =
   GAME_CONFIG.skills.celeste.restoreExtendMs +
   GAME_CONFIG.skills.celeste.restoreSettleMs;
 
+/** Total length of the pot-triggered contraction animation in milliseconds. */
+export const CONVEYOR_SHRINK_TOTAL_MS = GAME_CONFIG.skills.celeste.shrinkAnimMs;
+
+export const CONVEYOR_MIN_SIZE_SCALE =
+  GAME_CONFIG.skills.celeste.potShrinkFactor ** GAME_CONFIG.skills.celeste.maxShrinkCount;
+
+/** Belt scales are quantized so the capped shrink steps stay exact across the wire. */
+function conveyorShrinkStepForScale(scale: number): number {
+  const { potShrinkFactor, maxShrinkCount } = GAME_CONFIG.skills.celeste;
+  if (scale >= 1) return 0;
+  const rawStep = Math.log(Math.max(CONVEYOR_MIN_SIZE_SCALE, scale)) / Math.log(potShrinkFactor);
+  return Math.min(maxShrinkCount, Math.max(0, Math.round(rawStep)));
+}
+
 export function clampConveyorSizeScale(raw: unknown): number {
   const scale =
     typeof raw === 'number' && Number.isFinite(raw) ? raw : 1;
-  return Math.min(1, Math.max(GAME_CONFIG.skills.celeste.minSizeScale, scale));
+  return GAME_CONFIG.skills.celeste.potShrinkFactor ** conveyorShrinkStepForScale(scale);
 }
 
 export function conveyorBeltSizeScale(belt: ConveyorBeltState): number {
@@ -206,7 +222,7 @@ export function collectBeltAssistedPotBeltIds(
   return usedBelts;
 }
 
-/** Applies one compounding size step per belt-assisted pot and clamps to the configured floor. */
+/** Applies one compounding size step per belt-assisted pot, capped at the configured step count. */
 export function shrinkConveyorBeltsForPots(
   belts: ConveyorBeltState[],
   usedBeltIds: readonly number[]
@@ -217,12 +233,17 @@ export function shrinkConveyorBeltsForPots(
     counts.set(beltId, (counts.get(beltId) ?? 0) + 1);
   }
   const factor = GAME_CONFIG.skills.celeste.potShrinkFactor;
+  const maxSteps = GAME_CONFIG.skills.celeste.maxShrinkCount;
   return belts.map((belt) => {
     const count = counts.get(belt.id) ?? 0;
     if (count === 0) return belt;
+    const currentScale = conveyorBeltSizeScale(belt);
+    const currentStep = conveyorShrinkStepForScale(currentScale);
+    const nextStep = Math.min(maxSteps, currentStep + count);
+    if (nextStep === currentStep) return belt;
     return {
       ...belt,
-      sizeScale: clampConveyorSizeScale(conveyorBeltSizeScale(belt) * factor ** count),
+      sizeScale: factor ** nextStep,
     };
   });
 }
