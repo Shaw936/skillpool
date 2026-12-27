@@ -156,7 +156,7 @@ for (const c of candidates) {
   );
 
   check(Math.abs(seconds - c.seconds) < 0.002, `${c.id}: manifest duration matches WAV`);
-  check(seconds >= 1.5 && seconds <= 2.5, `${c.id}: duration is audition-length (1.5–2.5 s)`);
+  check(seconds >= 0.6 && seconds <= 1.0, `${c.id}: duration is short ride-length (0.6–1.0 s)`);
   check(Math.abs(lufs - manifest.targetLufs) <= 0.3, `${c.id}: within ±0.3 LU of the shared loudness target`);
   check(peakDb <= -2, `${c.id}: peak stays below −2 dBFS`);
   check(Math.abs(L[0]) < 0.001 && Math.abs(R[0]) < 0.001, `${c.id}: starts at zero`);

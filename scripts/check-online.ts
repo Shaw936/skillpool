@@ -45,7 +45,16 @@ function check(name: string, fn: () => void): void {
 
 check('wire belts normalize direction, clamp the anchor, keep expiry flag and survive JSON', () => {
   const raw = [
-    { id: 7, owner: 1, x: 500, y: 250, dirX: 3, dirY: 4, awaitingOwnerNextTurn: true },
+    {
+      id: 7,
+      owner: 1,
+      x: 500,
+      y: 250,
+      dirX: 3,
+      dirY: 4,
+      sizeScale: 0.5625,
+      awaitingOwnerNextTurn: true,
+    },
   ];
   const parsed = parseSharedConveyorBelts(JSON.parse(JSON.stringify(raw)));
   assert.ok(parsed);
@@ -56,6 +65,7 @@ check('wire belts normalize direction, clamp the anchor, keep expiry flag and su
   assert.equal(parsed[0].y, 250);
   assert.ok(Math.abs(parsed[0].dirX - 0.6) < 1e-12);
   assert.ok(Math.abs(parsed[0].dirY - 0.8) < 1e-12);
+  assert.equal(parsed[0].sizeScale, 0.5625);
   assert.equal(parsed[0].awaitingOwnerNextTurn, true);
   assert.deepEqual(JSON.parse(JSON.stringify(parsed)), parsed);
 
@@ -66,6 +76,7 @@ check('wire belts normalize direction, clamp the anchor, keep expiry flag and su
   assert.equal(overhang[0].x, -railWidth);
   assert.equal(overhang[0].y, H + railWidth);
   assert.equal(overhang[0].dirY, -1);
+  assert.equal(overhang[0].sizeScale, 1, 'older wires without a size scale start full-size');
   assert.equal(overhang[0].awaitingOwnerNextTurn, false);
 });
 
@@ -79,7 +90,16 @@ check('wire belt parsing keeps one latest belt per owner and rejects malformed e
     { id: 4.5, owner: 1, x: 500, y: 250, dirX: 1, dirY: 0 },
     { id: 5, owner: 1, x: 400, y: 200, dirX: 1, dirY: 0, awaitingOwnerNextTurn: 'yes' },
     { id: 6, owner: 2, x: 700, y: 300, dirX: 0, dirY: 1, awaitingOwnerNextTurn: true },
-    { id: 8, owner: 1, x: 450, y: 220, dirX: -1, dirY: 0, awaitingOwnerNextTurn: true },
+    {
+      id: 8,
+      owner: 1,
+      x: 450,
+      y: 220,
+      dirX: -1,
+      dirY: 0,
+      sizeScale: 0.1,
+      awaitingOwnerNextTurn: true,
+    },
   ];
   const parsed = parseSharedConveyorBelts(raw);
   assert.ok(parsed);
@@ -88,6 +108,7 @@ check('wire belt parsing keeps one latest belt per owner and rejects malformed e
   const p2 = parsed.find((belt) => belt.owner === 2);
   assert.equal(p1?.id, 8, 'latest valid belt from the same owner wins');
   assert.equal(p1?.dirX, -1);
+  assert.equal(p1?.sizeScale, GAME_CONFIG.skills.celeste.minSizeScale);
   assert.equal(p1?.awaitingOwnerNextTurn, true);
   assert.equal(p2?.id, 6);
   assert.equal(p2?.awaitingOwnerNextTurn, true);
@@ -105,8 +126,10 @@ check('cloneConveyorBelts isolates snapshots from later local mutations', () => 
   assert.notEqual(copy[0], original[0]);
   copy[0].x = 999;
   copy[0].awaitingOwnerNextTurn = true;
+  copy[0].sizeScale = 0.25;
   assert.equal(original[0].x, 500);
   assert.equal(original[0].awaitingOwnerNextTurn, false);
+  assert.equal(original[0].sizeScale, 1);
 });
 
 check('placement preview wire state validates both stages, clamps its anchor and normalizes angle', () => {

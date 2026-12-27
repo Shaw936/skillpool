@@ -87,12 +87,17 @@ import {
   advanceConveyorBeltsAfterTurn,
   clampConveyorCenter,
   cloneConveyorBelts,
+  collectBeltAssistedPotBeltIds,
+  CONVEYOR_RESTORE_TOTAL_MS,
   createConveyorBelt,
   normalizeConveyorAngle,
   parseSharedConveyorBelts,
   parseSharedConveyorPreview,
+  restoreConveyorBeltsForNewTurn,
+  shrinkConveyorBeltsForPots,
   type ConveyorPlacementStage,
   type ConveyorPreviewState,
+  type ConveyorRestoreAnimation,
 } from '../skills/celeste';
 import type {
   AimState,
@@ -478,6 +483,10 @@ export function BilliardsCanvas({
   const celesteEntryImpulseRef = useRef<Map<number, number>>(new Map());
   /** Positive ball IDs struck by the real cue ball during this shot (stronger belt drive) */
   const celesteCueHitIdsRef = useRef<Set<number>>(new Set());
+  /** Per-belt grounded ball IDs that passed through that belt during this shot */
+  const celesteBeltContactsRef = useRef<Map<number, Set<number>>>(new Map());
+  /** Local-only turn-start recharge animations keyed by belt id (never serialized) */
+  const celesteRestoreAnimsRef = useRef<Map<number, ConveyorRestoreAnimation>>(new Map());
   /** Mutable remaining rail-warp counter for Yun's active shot (1 per shot) */
   const yunRailWarpRef = useRef<RailWarpState>({ remainingWarps: 0 });
   /** Mutable ghost conduction state tracking the first object ball struck by Yun's ghost cue */
@@ -733,6 +742,8 @@ export function BilliardsCanvas({
     celestePlacingRef.current = false;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
+    celesteBeltContactsRef.current.clear();
+    celesteRestoreAnimsRef.current.clear();
     removeCloneBalls(ballsRef.current);
     yunRailWarpRef.current = { remainingWarps: 0 };
     yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
@@ -815,7 +826,7 @@ export function BilliardsCanvas({
     celestePlacingRef.current = false;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
-    celesteCueHitIdsRef.current.clear();
+    celesteBeltContactsRef.current.clear();
     shotRandRef.current =
       cushionSeed !== undefined ? createSeededRandom(cushionSeed) : Math.random;
     awaitingTurnSyncRef.current = false;
@@ -1519,6 +1530,8 @@ export function BilliardsCanvas({
       }
 
       const prevPhase = matchRef.current.phase;
+      const previousPlayer = matchRef.current.currentPlayer;
+      const previousBelts = celesteBeltsRef.current;
       matchRef.current = payload.match;
       skillsRef.current = payload.skills;
       isLawrenceShotRef.current = false;
@@ -1565,10 +1578,29 @@ export function BilliardsCanvas({
         const sharedBelts = parseSharedConveyorBelts(payload.conveyorBelts);
         if (sharedBelts) celesteBeltsRef.current = sharedBelts;
       }
+      const turnStarted =
+        payload.match.currentPlayer !== previousPlayer &&
+        payload.match.phase !== 'game_over';
+      if (turnStarted && celesteBeltsRef.current.length > 0) {
+        const previousScaleById = new Map(
+          previousBelts.map((belt) => [belt.id, belt.sizeScale])
+        );
+        const startedAt = performance.now();
+        celesteRestoreAnimsRef.current.clear();
+        for (const belt of celesteBeltsRef.current) {
+          celesteRestoreAnimsRef.current.set(belt.id, {
+            beltId: belt.id,
+            fromScale: previousScaleById.get(belt.id) ?? belt.sizeScale,
+            startedAt,
+          });
+        }
+        soundEngine.playConveyorRecharge();
+      }
       celestePreviewRef.current = null;
       celestePlacingRef.current = false;
       celesteEntryImpulseRef.current.clear();
       celesteCueHitIdsRef.current.clear();
+      celesteBeltContactsRef.current.clear();
       yunRailWarpRef.current = { remainingWarps: 0 };
       yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
       ghostPassGroupRef.current = null;
@@ -1766,6 +1798,8 @@ export function BilliardsCanvas({
     celestePlacingRef.current = false;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
+    celesteBeltContactsRef.current.clear();
+    celesteRestoreAnimsRef.current.clear();
     celesteNextBeltIdRef.current = 1;
     yunRailWarpRef.current = { remainingWarps: 0 };
     yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
@@ -2201,10 +2235,23 @@ export function BilliardsCanvas({
 
       controller.update(frameDt);
 
+      if (celesteRestoreAnimsRef.current.size > 0) {
+        const nowMs = performance.now();
+        for (const [beltId, anim] of celesteRestoreAnimsRef.current) {
+          if (
+            nowMs - anim.startedAt >= CONVEYOR_RESTORE_TOTAL_MS ||
+            !celesteBeltsRef.current.some((belt) => belt.id === beltId)
+          ) {
+            celesteRestoreAnimsRef.current.delete(beltId);
+          }
+        }
+      }
+
       if (guideAuditionEnabled) {
         pollGuideAudition(
           ballsRef.current,
           celesteBeltsRef.current,
+          celesteCueHitIdsRef.current,
           matchRef.current.phase === 'shooting'
         );
       }
@@ -2428,6 +2475,7 @@ export function BilliardsCanvas({
                 belts: celesteBeltsRef.current,
                 entryImpulseGranted: celesteEntryImpulseRef.current,
                 cueHitBallIds: celesteCueHitIdsRef.current,
+                beltContactBallIds: celesteBeltContactsRef.current,
               }
             : undefined
         );
@@ -3057,6 +3105,27 @@ export function BilliardsCanvas({
                 { lawrenceSkillActive: wasLawrenceShot }
               );
 
+          // Belt-assisted pots shrink the belt(s) the successfully potted cue-hit ball
+          // actually passed through this stroke. Fouls and the respotted break 8-ball
+          // are not "successful" pots and do not shrink it.
+          if (!evaluation.isFoul && celesteBeltsRef.current.length > 0) {
+            const successfulPottedBallIds = telemetryRef.current.pocketedBallIds.filter(
+              (id) => id > 0 && !(evaluation.shouldRespotEightBall && id === 8)
+            );
+            const usedBeltIds = collectBeltAssistedPotBeltIds(
+              celesteBeltsRef.current,
+              successfulPottedBallIds,
+              celesteCueHitIdsRef.current,
+              celesteBeltContactsRef.current
+            );
+            if (usedBeltIds.length > 0) {
+              celesteBeltsRef.current = shrinkConveyorBeltsForPots(
+                celesteBeltsRef.current,
+                usedBeltIds
+              );
+            }
+          }
+
           if (
             'respotBallIds' in evaluation &&
             Array.isArray(evaluation.respotBallIds) &&
@@ -3276,6 +3345,29 @@ export function BilliardsCanvas({
               matchRef.current.currentPlayer,
               matchRef.current.phase === 'game_over'
             );
+          }
+          if (
+            matchRef.current.currentPlayer !== prevShooterId &&
+            matchRef.current.phase !== 'game_over'
+          ) {
+            const scalesBeforeRestore = new Map(
+              celesteBeltsRef.current.map((belt) => [belt.id, belt.sizeScale])
+            );
+            celesteBeltsRef.current = restoreConveyorBeltsForNewTurn(
+              celesteBeltsRef.current
+            );
+            if (celesteBeltsRef.current.length > 0) {
+              const startedAt = performance.now();
+              celesteRestoreAnimsRef.current.clear();
+              for (const belt of celesteBeltsRef.current) {
+                celesteRestoreAnimsRef.current.set(belt.id, {
+                  beltId: belt.id,
+                  fromScale: scalesBeforeRestore.get(belt.id) ?? belt.sizeScale,
+                  startedAt,
+                });
+              }
+              soundEngine.playConveyorRecharge();
+            }
           }
 
           // Esdeath Frost Domain lifecycle: persists through Esdeath's streak AND opponent's entire turn,
@@ -3561,6 +3653,7 @@ export function BilliardsCanvas({
         ghostedTargetBallId: yunGhostConductionRef.current.ghostedTargetBallId,
         isRudeusArmed,
         conveyorBelts: celesteBeltsRef.current,
+        conveyorRestoreAnims: celesteRestoreAnimsRef.current,
         conveyorPreview: celestePreviewRef.current,
         rudeusSavedClones: rudeusSavedClonesRef.current,
         isRudeusChoosingCue,

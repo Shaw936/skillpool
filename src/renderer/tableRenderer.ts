@@ -10,7 +10,11 @@ import {
   getFrostSealedPocketIds,
 } from '../engine/physics';
 import type { CurvePreview, JumpPreview } from '../engine/trajectory';
-import type { ConveyorPreviewState } from '../skills/celeste';
+import {
+  conveyorBeltSizeScale,
+  type ConveyorPreviewState,
+  type ConveyorRestoreAnimation,
+} from '../skills/celeste';
 import {
   SNOOKER_BAULK_X,
   SNOOKER_COLOR_ORDER,
@@ -66,6 +70,8 @@ export interface RenderOptions {
   isRudeusArmed?: boolean;
   /** Active Celeste conveyor belts on the felt */
   conveyorBelts?: ConveyorBeltState[];
+  /** Local-only turn-start recharge effects keyed by belt id */
+  conveyorRestoreAnims?: ReadonlyMap<number, ConveyorRestoreAnimation>;
   /** Celeste placement-mode belt preview */
   conveyorPreview?: ConveyorPreviewState | null;
   /** Surviving Rudeus clone cue balls preserved until Rudeus's next turn (per player) */
@@ -144,6 +150,7 @@ export function renderBilliardsScene(
     ghostedTargetBallId = null,
     isRudeusArmed = false,
     conveyorBelts = [],
+    conveyorRestoreAnims,
     conveyorPreview = null,
     rudeusSavedClones,
     isRudeusChoosingCue = false,
@@ -222,7 +229,13 @@ export function renderBilliardsScene(
     ctx.rect(0, 0, playWidth, playHeight);
     ctx.clip();
     for (const belt of conveyorBelts) {
-      drawConveyorBelt(ctx, belt, beltTime, 1);
+      drawConveyorBelt(
+        ctx,
+        belt,
+        beltTime,
+        1,
+        conveyorRestoreAnims?.get(belt.id)
+      );
     }
     if (conveyorPreview) {
       drawConveyorPreview(ctx, conveyorPreview, beltTime);
@@ -421,13 +434,56 @@ function drawConveyorBelt(
   ctx: CanvasRenderingContext2D,
   belt: ConveyorBeltState,
   timeSeconds: number,
-  alpha: number
+  alpha: number,
+  restoreAnim?: ConveyorRestoreAnimation
 ): void {
-  const { beltLength, beltWidth } = GAME_CONFIG.skills.celeste;
-  const halfLength = beltLength / 2;
-  const halfWidth = beltWidth / 2;
+  const {
+    beltLength,
+    beltWidth,
+    restoreWakeMs,
+    restoreExtendMs,
+    restoreSettleMs,
+  } = GAME_CONFIG.skills.celeste;
+  const baseScale = conveyorBeltSizeScale(belt);
+  const smooth01 = (u: number) => {
+    const x = Math.max(0, Math.min(1, u));
+    return x * x * (3 - 2 * x);
+  };
+
+  // Turn-start recharge: 100 ms center wake, 350 ms growth toward both ends, 150 ms settle.
+  // Gameplay size is restored immediately; this is visual-only and never blocks input.
+  let displayScale = baseScale;
+  let extension = 1;
+  let chargeGlow = 0;
+  if (restoreAnim) {
+    const elapsedMs = timeSeconds * 1000 - restoreAnim.startedAt;
+    const totalMs = Math.max(1, restoreWakeMs + restoreExtendMs + restoreSettleMs);
+    if (elapsedMs >= 0 && elapsedMs < totalMs) {
+      const wakeU = smooth01(elapsedMs / Math.max(1, restoreWakeMs));
+      const extendU = Math.max(
+        0,
+        Math.min(1, (elapsedMs - restoreWakeMs) / Math.max(1, restoreExtendMs))
+      );
+      const settleU = Math.max(
+        0,
+        Math.min(
+          1,
+          (elapsedMs - restoreWakeMs - restoreExtendMs) / Math.max(1, restoreSettleMs)
+        )
+      );
+      const easedExtend = smooth01(extendU);
+      displayScale =
+        restoreAnim.fromScale + (baseScale - restoreAnim.fromScale) * easedExtend;
+      extension = easedExtend;
+      chargeGlow =
+        elapsedMs <= restoreWakeMs ? wakeU * 0.9 : (1 - smooth01(settleU)) * 0.9;
+    }
+  }
+
+  const halfLength = Math.max(1, (beltLength * displayScale) / 2);
+  const halfWidth = Math.max(1, (beltWidth * displayScale) / 2);
   const palette = getConveyorPalette(belt.owner);
-  const radius = 16;
+  const radius = Math.max(1, Math.min(14, halfWidth * 0.72, halfLength * 0.32));
 
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -436,52 +492,106 @@ function drawConveyorBelt(
 
   // Belt housing with a soft owner-colored glow
   ctx.shadowColor = palette.glow;
-  ctx.shadowBlur = 16;
+  ctx.shadowBlur = 14 + chargeGlow * 16;
   const housing = ctx.createLinearGradient(-halfLength, 0, halfLength, 0);
   housing.addColorStop(0, palette.fillStart);
   housing.addColorStop(0.5, '#0f172a');
   housing.addColorStop(1, palette.fillEnd);
-  roundRectPath(ctx, -halfLength, -halfWidth, beltLength, beltWidth, radius);
+  roundRectPath(ctx, -halfLength, -halfWidth, halfLength * 2, halfWidth * 2, radius);
   ctx.fillStyle = housing;
   ctx.fill();
   ctx.shadowBlur = 0;
-  ctx.lineWidth = 3;
+
+  // Recharge light: brightens at the center, sweeps outward with the growing belt,
+  // then fades naturally during the 150 ms settle phase.
+  if (chargeGlow > 0) {
+    ctx.save();
+    roundRectPath(ctx, -halfLength, -halfWidth, halfLength * 2, halfWidth * 2, radius);
+    ctx.clip();
+    ctx.globalAlpha = alpha * chargeGlow;
+    const reach = Math.max(10, halfLength * (0.22 + 0.78 * extension));
+    const centerGlow = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
+    centerGlow.addColorStop(0, 'rgba(255,255,255,0.76)');
+    centerGlow.addColorStop(0.34, palette.glow);
+    centerGlow.addColorStop(0.72, palette.chevron);
+    centerGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = centerGlow;
+    ctx.fillRect(-halfLength, -halfWidth, halfLength * 2, halfWidth * 2);
+    const barHalf = halfLength * (0.06 + 0.94 * extension);
+    const bar = ctx.createLinearGradient(-barHalf, 0, barHalf, 0);
+    bar.addColorStop(0, 'rgba(255,255,255,0)');
+    bar.addColorStop(0.5, 'rgba(255,255,255,0.9)');
+    bar.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = bar;
+    const barHalfHeight = Math.max(1.2, halfWidth * 0.13);
+    ctx.fillRect(-barHalf, -barHalfHeight, barHalf * 2, barHalfHeight * 2);
+    ctx.restore();
+  }
+
+  ctx.lineWidth = Math.max(1.8, Math.min(3, halfWidth * 0.2));
   ctx.strokeStyle = palette.rim;
+  roundRectPath(ctx, -halfLength, -halfWidth, halfLength * 2, halfWidth * 2, radius);
   ctx.stroke();
+  if (chargeGlow > 0) {
+    ctx.save();
+    ctx.globalAlpha = alpha * chargeGlow;
+    ctx.lineWidth = Math.max(1.2, Math.min(2.4, halfWidth * 0.15));
+    ctx.strokeStyle = palette.rim;
+    roundRectPath(ctx, -halfLength, -halfWidth, halfLength * 2, halfWidth * 2, radius);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // Moving tread chevrons clipped to the belt surface
   ctx.save();
-  roundRectPath(ctx, -halfLength + 2, -halfWidth + 2, beltLength - 4, beltWidth - 4, radius - 2);
+  const inset = Math.min(2.4, halfWidth * 0.22);
+  roundRectPath(
+    ctx,
+    -halfLength + inset,
+    -halfWidth + inset,
+    halfLength * 2 - inset * 2,
+    halfWidth * 2 - inset * 2,
+    Math.max(0.8, radius - inset)
+  );
   ctx.clip();
+  const railBand = Math.max(1.4, Math.min(5, halfWidth * 0.18));
   ctx.fillStyle = 'rgba(2, 6, 23, 0.46)';
-  ctx.fillRect(-halfLength, -halfWidth, beltLength, 5);
-  ctx.fillRect(-halfLength, halfWidth - 5, beltLength, 5);
+  ctx.fillRect(-halfLength, -halfWidth, halfLength * 2, railBand);
+  ctx.fillRect(-halfLength, halfWidth - railBand, halfLength * 2, railBand);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  const spacing = 48;
+  const spacing = Math.max(24, 48 * displayScale);
   const travel = (timeSeconds * 112) % spacing;
+  const chevronHalf = Math.max(3, Math.min(14, halfWidth * 0.52));
+  const chevronWidth = Math.max(4, Math.min(12, spacing * 0.26));
   for (let x = -halfLength - spacing + travel; x < halfLength + spacing; x += spacing) {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
-    ctx.fillRect(x - 18, -halfWidth + 6, 3, beltWidth - 12);
+    ctx.fillRect(
+      x - chevronWidth * 0.75,
+      -halfWidth + railBand + Math.max(1, halfWidth * 0.12),
+      Math.max(0.8, 1.5 * displayScale),
+      Math.max(1, halfWidth * 2 - railBand * 2 - halfWidth * 0.24)
+    );
     ctx.strokeStyle = palette.chevron;
-    ctx.lineWidth = 4.5;
+    ctx.lineWidth = Math.max(1.8, 4.5 * displayScale);
     ctx.beginPath();
-    ctx.moveTo(x - 8, -halfWidth + 17);
-    ctx.lineTo(x + 5, 0);
-    ctx.lineTo(x - 8, halfWidth - 17);
+    ctx.moveTo(x - chevronWidth * 0.45, -chevronHalf);
+    ctx.lineTo(x + chevronWidth * 0.38, 0);
+    ctx.lineTo(x - chevronWidth * 0.45, chevronHalf);
     ctx.stroke();
   }
   ctx.restore();
 
   // Prominent arrowhead at the discharge end makes travel direction unambiguous
+  const arrowSize = Math.max(4, Math.min(22, halfWidth * 0.72, halfLength * 0.24));
   ctx.fillStyle = palette.tip;
   ctx.shadowColor = palette.glow;
-  ctx.shadowBlur = 10;
+  ctx.shadowBlur = Math.max(4, 10 * displayScale);
   ctx.beginPath();
-  ctx.moveTo(halfLength - 25, -18);
-  ctx.lineTo(halfLength - 6, 0);
-  ctx.lineTo(halfLength - 25, 18);
+  ctx.moveTo(halfLength - arrowSize * 0.62, -arrowSize * 0.66);
+  ctx.lineTo(halfLength - Math.max(1.2, arrowSize * 0.12), 0);
+  ctx.lineTo(halfLength - arrowSize * 0.62, arrowSize * 0.66);
   ctx.closePath();
   ctx.fill();
 

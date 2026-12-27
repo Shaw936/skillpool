@@ -535,6 +535,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           `母球沿箭头加速至最高 ${GAME_CONFIG.skills.celeste.drive.cue.maxSpeed} px/s，本杆被母球击中的球最高 ${GAME_CONFIG.skills.celeste.drive.cueHit.maxSpeed} px/s；首次上带还会额外提速一次（分别 +${GAME_CONFIG.skills.celeste.drive.cue.entryBoost} / +${GAME_CONFIG.skills.celeste.drive.cueHit.entryBoost} px/s），若上带后才被母球击中则当场获得`,
           '未被母球击中的球（含分身球）只受中轴吸附，不会沿箭头加速，也没有上带提速；离带后按当时速度自由滚动，跳球不受影响',
           `己方本杆与对手整个回合持续生效，切回玛德琳的下一回合立即收回；开局就绪，冷却 ${GAME_CONFIG.skills.celeste.cooldownShots} 次己方出杆（合法进球不刷新冷却）`,
+          `每次有被母球击中的球经过导流带并成功落袋，导流带的长和宽会缩至当前的 ${Math.round(GAME_CONFIG.skills.celeste.potShrinkFactor * 100)}%（同一回合累计，最低 ${Math.round(GAME_CONFIG.skills.celeste.minSizeScale * 100)}%）；每次换到新玩家回合开始时，场上的导流带会自动回充至初始大小（约 0.6 秒的延展光效，不阻塞操作）`,
         ],
         stats: [
           { label: '爆发力度', value: 68 },
@@ -1035,6 +1036,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           `Cue ball accelerates along the arrow up to ${GAME_CONFIG.skills.celeste.drive.cue.maxSpeed} px/s; balls struck by the cue ball this shot accelerate up to ${GAME_CONFIG.skills.celeste.drive.cueHit.maxSpeed} px/s. First belt contact each shot adds a one-time boost (+${GAME_CONFIG.skills.celeste.drive.cue.entryBoost} / +${GAME_CONFIG.skills.celeste.drive.cueHit.entryBoost} px/s), granted immediately if hit while already on the belt`,
           'Untouched balls (clones included) are only pulled toward the centerline: no along-arrow acceleration and no entry boost; once off the belt they roll freely at their current speed; jump shots are unaffected',
           `Active through your stroke and the opponent’s entire turn, and removed when control returns to Madeline; ready at start with a ${GAME_CONFIG.skills.celeste.cooldownShots}-shot cooldown — legal pots do not refresh it`,
+          `Whenever a ball struck by the cue ball passes through the belt and is successfully potted, the belt's length and width shrink to ${Math.round(GAME_CONFIG.skills.celeste.potShrinkFactor * 100)}% of their current size (cumulative within a turn, floor ${Math.round(GAME_CONFIG.skills.celeste.minSizeScale * 100)}%). At the start of each new player's turn, surviving belts recharge to full size with a non-blocking ~0.6 s extension glow`,
         ],
         stats: [
           { label: 'Power', value: 68 },

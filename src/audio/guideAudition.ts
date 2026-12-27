@@ -5,9 +5,11 @@ import type { Ball, ConveyorBeltState } from '../types/game';
  * Temporary in-game audition hook for Madeline's guide-belt candidates.
  *
  * This is intentionally URL-gated (`?guideSfx=1` or `?guideSfx=<candidate-id>`):
- * normal matches never load audio, show UI, or play a guide-belt sound. Once a
- * candidate is chosen, the final trigger design should replace this file rather
- * than treating the lab throttle/volume as production tuning.
+ * normal matches never load audio, show UI, or play a guide-belt sound. The
+ * train-up behavior matches the final spec: only the cue ball and balls struck
+ * by it trigger; the short swish fades out as soon as no qualifying ball is on
+ * a belt any more. Once a candidate is chosen, this file can become the final
+ * sound implementation after replacing the lab panel with normal wiring.
  */
 
 type CandidateId = 'silk-breeze' | 'velvet-glide' | 'lumen-pulse' | 'warm-current' | 'dew-ribbon';
@@ -29,7 +31,12 @@ const CANDIDATES: Candidate[] = [
 ];
 
 const STORAGE_KEY = 'skillpool.guide-audition.candidate';
-const ENTRY_THROTTLE_MS = 150;
+const EXIT_FADE_SEC = 0.11;
+
+interface AuditionVoice {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+}
 
 function resolveInitialChoice(): AuditionChoice {
   if (typeof window === 'undefined') return 'silk-breeze';
@@ -69,10 +76,10 @@ let masterGain: GainNode | null = null;
 let limiter: DynamicsCompressorNode | null = null;
 let volume = 0.78;
 let unlocked = false;
-let lastEntryAt = 0;
 let entryToken = 0;
-const activeVoices = new Set<AudioBufferSourceNode>();
-let ballEntries = new Set<number>();
+let lastPresence = false;
+let presenceVoice: AuditionVoice | null = null;
+const activeVoices = new Set<AuditionVoice>();
 const buffers = new Map<CandidateId, AudioBuffer>();
 const bufferLoads = new Map<CandidateId, Promise<AudioBuffer | null>>();
 
@@ -179,25 +186,33 @@ function persistChoice(): void {
   }
 }
 
-function stopCurrentEntry(): void {
-  entryToken++;
-  for (const source of [...activeVoices]) {
-    source.onended = null;
-    try {
-      source.stop();
-    } catch {
-      // Already finished.
-    }
+function fadeOutVoice(voice: AuditionVoice, fadeSec: number): void {
+  const ctx = audioCtx;
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const current = Math.max(0.0001, voice.gain.gain.value);
+  voice.gain.gain.cancelScheduledValues(now);
+  voice.gain.gain.setValueAtTime(current, now);
+  voice.gain.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
+  try {
+    voice.source.stop(now + fadeSec + 0.02);
+  } catch {
+    // Already finished.
   }
-  activeVoices.clear();
 }
 
-function playChoice(candidate: Candidate): void {
+/** Stops every audition voice quickly (used only when switching candidates or closing). */
+function stopAllVoices(fadeSec = 0.04): void {
+  entryToken++;
+  presenceVoice = null;
+  for (const voice of activeVoices) fadeOutVoice(voice, fadeSec);
+}
+
+function startVoice(candidate: Candidate, asPresence: boolean): void {
   const token = ++entryToken;
   const ctx = ensureAudio();
   if (!ctx || !masterGain) return;
   unlockAudio();
-  setStatus(`试听 ${candidate.key} · ${candidate.label}`);
   void loadBuffer(candidate).then((buffer) => {
     if (!buffer || token !== entryToken || selectedId !== candidate.id) return;
     const source = ctx.createBufferSource();
@@ -206,15 +221,19 @@ function playChoice(candidate: Candidate): void {
     voiceGain.gain.value = 0.95;
     source.connect(voiceGain);
     voiceGain.connect(masterGain!);
-    activeVoices.add(source);
+    const voice: AuditionVoice = { source, gain: voiceGain };
+    activeVoices.add(voice);
+    if (asPresence) presenceVoice = voice;
     source.onended = () => {
-      activeVoices.delete(source);
+      activeVoices.delete(voice);
+      if (presenceVoice === voice) presenceVoice = null;
       if (token === entryToken && panel) refreshPanel();
     };
     try {
       source.start();
     } catch {
-      // AudioContext can be temporarily suspended until the next gesture.
+      activeVoices.delete(voice);
+      if (presenceVoice === voice) presenceVoice = null;
     }
   });
 }
@@ -222,11 +241,13 @@ function playChoice(candidate: Candidate): void {
 function choose(next: AuditionChoice, testNow: boolean): void {
   selectedId = next;
   persistChoice();
-  stopCurrentEntry();
+  stopAllVoices();
   refreshPanel();
   if (testNow) {
     const candidate = candidateById(next);
-    if (candidate) playChoice(candidate);
+    // If a qualifying ball is currently riding a belt, let the clicked preview
+    // also act as the presence voice so it fades out when the ball leaves.
+    if (candidate) startVoice(candidate, lastPresence);
   }
 }
 
@@ -372,32 +393,42 @@ if (guideAuditionEnabled && typeof window !== 'undefined') {
 
 /**
  * Called every rendered frame by the match canvas. With the lab URL absent this is a
- * single boolean check. With it present, a soft one-shot plays when a grounded ball
- * newly enters an active belt; a short throttle avoids stacking a whole rack at once.
+ * single boolean check. With it present, a short swish starts when the cue ball or
+ * a cue-struck object ball is on an active belt and fades out immediately when no
+ * qualifying ball remains on one. A long ride simply lets the short clip finish;
+ * it does not loop or stack up with every new ball.
  */
 export function pollGuideAudition(
   balls: Ball[],
   belts: ConveyorBeltState[],
+  cueHitBallIds: ReadonlySet<number>,
   shooting: boolean
 ): void {
   if (!guideAuditionEnabled) return;
-  if (!shooting || belts.length === 0) {
-    ballEntries.clear();
+  let present = false;
+  if (shooting && belts.length > 0) {
+    for (const ball of balls) {
+      if (ball.pocketed || (ball.z ?? 0) > 0) continue;
+      // Only the real cue ball and object balls it struck this shot may trigger it.
+      if (ball.id !== 0 && !cueHitBallIds.has(ball.id)) continue;
+      if (belts.some((belt) => isPointOnConveyor(ball.x, ball.y, belt))) {
+        present = true;
+        break;
+      }
+    }
+  }
+  if (present === lastPresence) return;
+  lastPresence = present;
+  if (!present) {
+    const voice = presenceVoice;
+    presenceVoice = null;
+    if (voice) fadeOutVoice(voice, EXIT_FADE_SEC);
+    else entryToken++; // cancel a not-yet-started voice so it can never outlive the ride
     return;
   }
-  const nextEntries = new Set<number>();
-  for (const ball of balls) {
-    if (ball.pocketed || (ball.z ?? 0) > 0 || (ball.vz ?? 0) !== 0) continue;
-    if (!belts.some((belt) => isPointOnConveyor(ball.x, ball.y, belt))) continue;
-    nextEntries.add(ball.id);
-  }
-  const hasNewEntry = [...nextEntries].some((id) => !ballEntries.has(id));
-  ballEntries = nextEntries;
-  if (!hasNewEntry || selectedId === 'off') return;
-  const now = performance.now();
-  if (now - lastEntryAt < ENTRY_THROTTLE_MS) return;
-  lastEntryAt = now;
+  if (selectedId === 'off') return;
   const candidate = candidateById(selectedId);
   if (!candidate) return;
-  playChoice(candidate);
+  stopAllVoices(0.03); // a ride replaces any preview still ringing; never stack the two
+  startVoice(candidate, true);
 }

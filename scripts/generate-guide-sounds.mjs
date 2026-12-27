@@ -186,11 +186,11 @@ function makeMix(seconds) {
 function softGlideEnvelope(seconds, peakAt = 0.48) {
   return envKeys([
     [0, 0],
-    [0.14, 0.42],
+    [seconds * 0.095, 0.42],
     [seconds * peakAt, 0.96],
-    [seconds * 0.67, 0.76],
-    [seconds * 0.88, 0.28],
-    [seconds - 0.04, 0.04],
+    [seconds * 0.62, 0.74],
+    [seconds * 0.85, 0.24],
+    [seconds - 0.035, 0.035],
     [seconds, 0],
   ]);
 }
@@ -205,9 +205,9 @@ function layerSlowPan(seconds, depth = 0.3, phase = 0) {
 
 // A — soft airy flow. Wide, unfiltered-looking white-noise bed shaped into a warm ribbon.
 function makeSilkBreeze() {
-  const seconds = 2.05;
+  const seconds = 0.84;
   const mix = makeMix(seconds);
-  const env = softGlideEnvelope(seconds, 0.42);
+  const env = softGlideEnvelope(seconds, 0.36);
   const slowPan = layerSlowPan(seconds, 0.26, -0.6);
 
   const [airL, airR] = stereoNoisePair(mix.n, 101, (raw) => {
@@ -215,7 +215,7 @@ function makeSilkBreeze() {
     s = biquad(
       s,
       'bandpass',
-      (t) => 520 + 720 * Math.sin(Math.PI * clamp(t / 1.5, 0, 1)) + 80 * Math.sin((TAU * t) / 0.9),
+      (t) => 620 + 720 * Math.sin(Math.PI * clamp(t / 0.62, 0, 1)) + 60 * Math.sin((TAU * t) / 0.44),
       0.62
     );
     return biquad(s, 'lowpass', 3400, 0.72);
@@ -233,15 +233,15 @@ function makeSilkBreeze() {
 
   const toneEnv = envKeys([
     [0, 0],
-    [0.22, 0.55],
-    [0.7, 0.85],
-    [1.3, 0.42],
-    [1.85, 0.05],
+    [0.09, 0.55],
+    [0.3, 0.85],
+    [0.55, 0.42],
+    [0.78, 0.05],
     [seconds, 0],
   ]);
   const warmTone = sineTone(
     mix.n,
-    (t) => 158 + 38 * Math.sin(Math.PI * clamp(t / 1.45, 0, 1)) + 2.2 * Math.sin(TAU * 0.7 * t),
+    (t) => 158 + 38 * Math.sin(Math.PI * clamp(t / 0.6, 0, 1)) + 2.2 * Math.sin(TAU * 0.7 * t),
     0.3
   );
   addLayer(mix, warmTone, 0.032, toneEnv, (t) => slowPan(t) * 0.35);
@@ -249,7 +249,7 @@ function makeSilkBreeze() {
     mix,
     sineTone(
       mix.n,
-      (t) => 2 * (158 + 38 * Math.sin(Math.PI * clamp(t / 1.45, 0, 1))),
+      (t) => 2 * (158 + 38 * Math.sin(Math.PI * clamp(t / 0.6, 0, 1))),
       1.2
     ),
     0.009,
@@ -262,9 +262,9 @@ function makeSilkBreeze() {
 
 // B — granular velvet glide. Many tiny soft-noise grains create a tactile sliding texture.
 function makeVelvetGlide() {
-  const seconds = 1.9;
+  const seconds = 0.78;
   const mix = makeMix(seconds);
-  const env = softGlideEnvelope(seconds, 0.4);
+  const env = softGlideEnvelope(seconds, 0.34);
   const slowPan = layerSlowPan(seconds, 0.28, 0.25);
 
   const [bedL, bedR] = stereoNoisePair(mix.n, 307, (raw) => {
@@ -272,7 +272,7 @@ function makeVelvetGlide() {
     s = biquad(
       s,
       'bandpass',
-      (t) => 1080 + 390 * Math.sin(Math.PI * clamp(t / 1.35, 0, 1)),
+      (t) => 1130 + 390 * Math.sin(Math.PI * clamp(t / 0.55, 0, 1)),
       0.82
     );
     return biquad(s, 'lowpass', 3100, 0.72);
@@ -283,10 +283,10 @@ function makeVelvetGlide() {
   // Sparse-feeling grains: each is a short Hann-windowed band-limited noise puff.
   const grainBuf = new Float64Array(mix.n);
   const r = rng(404);
-  const grainCount = 380;
+  const grainCount = 170;
   for (let g = 0; g < grainCount; g++) {
-    const start = 0.035 + r() * (seconds - 0.32);
-    const dur = 0.014 + r() * 0.026;
+    const start = 0.025 + r() * (seconds - 0.22);
+    const dur = 0.012 + r() * 0.02;
     const count = Math.max(16, Math.round(dur * SR));
     const startIndex = Math.round(start * SR);
     const center = 850 + r() * 1450;
@@ -308,10 +308,10 @@ function makeVelvetGlide() {
 
   const toneEnv = envKeys([
     [0, 0],
-    [0.2, 0.45],
-    [0.62, 0.9],
-    [1.12, 0.55],
-    [1.65, 0.08],
+    [0.07, 0.45],
+    [0.24, 0.9],
+    [0.46, 0.55],
+    [0.71, 0.08],
     [seconds, 0],
   ]);
   const glassEnv = (t) => 1 + 0.006 * Math.sin(TAU * 4.6 * t);
@@ -319,7 +319,7 @@ function makeVelvetGlide() {
     mix,
     sineTone(
       mix.n,
-      (t) => (338 + 88 * Math.sin(Math.PI * clamp(t / 1.3, 0, 1))) * glassEnv(t),
+      (t) => (338 + 88 * Math.sin(Math.PI * clamp(t / 0.55, 0, 1))) * glassEnv(t),
       0.9
     ),
     0.037,
@@ -330,7 +330,7 @@ function makeVelvetGlide() {
     mix,
     sineTone(
       mix.n,
-      (t) => 2.01 * (338 + 88 * Math.sin(Math.PI * clamp(t / 1.3, 0, 1))),
+      (t) => 2.01 * (338 + 88 * Math.sin(Math.PI * clamp(t / 0.55, 0, 1))),
       0.1
     ),
     0.009,
@@ -339,7 +339,7 @@ function makeVelvetGlide() {
   );
 
   // One tiny mid-low puff adds "contact" without a click.
-  const body = sineTone(mix.n, (t) => 112 + 10 * Math.sin(Math.PI * clamp(t / 1.1, 0, 1)), 0);
+  const body = sineTone(mix.n, (t) => 112 + 10 * Math.sin(Math.PI * clamp(t / 0.5, 0, 1)), 0);
   addLayer(mix, body, 0.032, env, () => -0.08);
 
   return finalize(mix, 'velvet-glide');
@@ -347,9 +347,9 @@ function makeVelvetGlide() {
 
 // C — gentle sci-fi warp. Mellow triangle/sine triad glides slowly with airy shimmer.
 function makeLumenPulse() {
-  const seconds = 1.92;
+  const seconds = 0.82;
   const mix = makeMix(seconds);
-  const env = softGlideEnvelope(seconds, 0.44);
+  const env = softGlideEnvelope(seconds, 0.36);
   const slowPan = layerSlowPan(seconds, 0.24, 0.5);
 
   const glide = (t, a, b, c) => {
@@ -359,21 +359,21 @@ function makeLumenPulse() {
   };
   const shimmer = (t) => 1 + 0.0045 * Math.sin(TAU * 4.2 * t);
 
-  const lead = triangleTone(mix.n, (t) => glide(t, 146.83, 220, 174.61) * shimmer(t), 0);
+  const lead = triangleTone(mix.n, (t) => glide(t, 146.83, 196, 174.61) * shimmer(t), 0);
   let mellowLead = biquad(lead, 'lowpass', 1250, 0.7);
   mellowLead = biquad(mellowLead, 'highpass', 95, 0.7);
   addLayer(mix, mellowLead, 0.11, env, (t) => slowPan(t) * 0.65);
 
   addLayer(
     mix,
-    sineTone(mix.n, (t) => glide(t, 220, 329.63, 293.66) * 0.997, 1.0),
+    sineTone(mix.n, (t) => glide(t, 220, 293.66, 261.63) * 0.997, 1.0),
     0.052,
     env,
     (t) => -slowPan(t) * 0.65
   );
   addLayer(
     mix,
-    sineTone(mix.n, (t) => glide(t, 73.42, 110, 87.31), 2.1),
+    sineTone(mix.n, (t) => glide(t, 73.42, 98, 87.31), 2.1),
     0.06,
     env,
     () => -0.05
@@ -384,7 +384,7 @@ function makeLumenPulse() {
     s = biquad(
       s,
       'bandpass',
-      (t) => 1250 + 900 * Math.sin(Math.PI * clamp(t / 1.45, 0, 1)),
+      (t) => 1250 + 900 * Math.sin(Math.PI * clamp(t / 0.6, 0, 1)),
       1.15
     );
     return biquad(s, 'lowpass', 3100, 0.74);
@@ -397,9 +397,9 @@ function makeLumenPulse() {
 
 // D — soft energy current. A warm major chord sits inside two moving formant-noise bands.
 function makeWarmCurrent() {
-  const seconds = 2.1;
+  const seconds = 0.9;
   const mix = makeMix(seconds);
-  const env = softGlideEnvelope(seconds, 0.48);
+  const env = softGlideEnvelope(seconds, 0.36);
   const slowPan = layerSlowPan(seconds, 0.34, -0.2);
 
   const chord = [
@@ -410,17 +410,17 @@ function makeWarmCurrent() {
   ];
   const chordEnv = envKeys([
     [0, 0],
-    [0.24, 0.36],
-    [0.72, 0.95],
-    [1.2, 0.8],
-    [1.72, 0.25],
+    [0.09, 0.36],
+    [0.3, 0.95],
+    [0.5, 0.8],
+    [0.74, 0.25],
     [seconds, 0],
   ]);
   for (const [i, note] of chord.entries()) {
     const voice = sineTone(
       mix.n,
       (t) => {
-        const arc = 1 - 0.048 * (1 - Math.sin(Math.PI * clamp(t / 1.7, 0, 1)));
+        const arc = 1 - 0.048 * (1 - Math.sin(Math.PI * clamp(t / 0.68, 0, 1)));
         return note.f * arc * (1 + 0.0025 * Math.sin(TAU * (0.42 + i * 0.05) * t + i));
       },
       note.phase
@@ -433,7 +433,7 @@ function makeWarmCurrent() {
     s = biquad(
       s,
       'bandpass',
-      (t) => 360 + 380 * Math.sin(Math.PI * clamp(t / 1.65, 0, 1)),
+      (t) => 360 + 380 * Math.sin(Math.PI * clamp(t / 0.68, 0, 1)),
       1.1
     );
     return biquad(s, 'lowpass', 1600, 0.72);
@@ -446,7 +446,7 @@ function makeWarmCurrent() {
     s = biquad(
       s,
       'bandpass',
-      (t) => 1020 + 650 * Math.sin(Math.PI * clamp(t / 1.55, 0, 1)),
+      (t) => 1020 + 650 * Math.sin(Math.PI * clamp(t / 0.64, 0, 1)),
       1.55
     );
     return biquad(s, 'lowpass', 3300, 0.74);
@@ -463,9 +463,9 @@ function makeWarmCurrent() {
 
 // E — dew ribbon. Soft droplets drift through a smooth liquid-air bed; no bright plips.
 function makeDewRibbon() {
-  const seconds = 2.15;
+  const seconds = 0.86;
   const mix = makeMix(seconds);
-  const env = softGlideEnvelope(seconds, 0.46);
+  const env = softGlideEnvelope(seconds, 0.35);
   const slowPan = layerSlowPan(seconds, 0.3, 0.4);
 
   const [washL, washR] = stereoNoisePair(mix.n, 907, (raw) => {
@@ -473,7 +473,7 @@ function makeDewRibbon() {
     s = biquad(
       s,
       'bandpass',
-      (t) => 530 + 440 * Math.sin(Math.PI * clamp(t / 1.65, 0, 1)),
+      (t) => 580 + 440 * Math.sin(Math.PI * clamp(t / 0.64, 0, 1)),
       0.78
     );
     return biquad(s, 'lowpass', 2800, 0.72);
@@ -485,17 +485,15 @@ function makeDewRibbon() {
   const dropBuf = new Float64Array(mix.n);
   const r = rng(1009);
   const drops = [
-    [0.34, 318, 1.22, 0.1, -0.35],
-    [0.56, 392, 1.16, 0.075, 0.25],
-    [0.79, 286, 1.3, 0.095, 0.38],
-    [0.94, 446, 1.12, 0.055, -0.3],
-    [1.17, 352, 1.21, 0.085, -0.12],
-    [1.34, 308, 1.25, 0.07, 0.32],
-    [1.52, 415, 1.14, 0.052, 0.1],
-    [1.68, 276, 1.27, 0.056, -0.25],
+    [0.11, 318, 1.22, 0.1, -0.35],
+    [0.22, 392, 1.16, 0.075, 0.25],
+    [0.33, 286, 1.3, 0.095, 0.38],
+    [0.43, 446, 1.12, 0.055, -0.3],
+    [0.53, 352, 1.21, 0.08, -0.12],
+    [0.62, 308, 1.25, 0.065, 0.3],
   ];
   for (const [start, base, ratio, peak, pan] of drops) {
-    const dur = 0.2 + r() * 0.1;
+    const dur = 0.16 + r() * 0.06;
     const startIndex = Math.round(start * SR);
     const count = Math.round(dur * SR);
     const voice = new Float64Array(count);
@@ -513,7 +511,7 @@ function makeDewRibbon() {
     const [pl, pr] = panGains(pan + slowPan(start));
     for (let i = 0; i < count && startIndex + i < mix.n; i++) {
       const t = (startIndex + i) / SR;
-      dropBuf[startIndex + i] += voice[i] * env(t) * (0.72 + 0.28 * Math.sin(Math.PI * clamp(t / 1.8, 0, 1))) * (pl + pr) * 0.7071;
+      dropBuf[startIndex + i] += voice[i] * env(t) * (0.72 + 0.28 * Math.sin(Math.PI * clamp(t / 0.72, 0, 1))) * (pl + pr) * 0.7071;
     }
   }
   // Stereo droplets: write a decorrelated copy so their pan actually opens up.
@@ -525,17 +523,17 @@ function makeDewRibbon() {
 
   const glideEnv = envKeys([
     [0, 0],
-    [0.22, 0.4],
-    [0.8, 0.9],
-    [1.4, 0.5],
-    [1.9, 0.08],
+    [0.09, 0.4],
+    [0.34, 0.9],
+    [0.6, 0.5],
+    [0.79, 0.08],
     [seconds, 0],
   ]);
   addLayer(
     mix,
     sineTone(
       mix.n,
-      (t) => 196 + 55 * Math.sin(Math.PI * clamp(t / 1.55, 0, 1)) + 1.4 * Math.sin(TAU * 0.55 * t),
+      (t) => 196 + 55 * Math.sin(Math.PI * clamp(t / 0.62, 0, 1)) + 1.4 * Math.sin(TAU * 0.75 * t),
       0.4
     ),
     0.03,
@@ -660,8 +658,8 @@ const candidates = [
     label: '柔风绸带',
     enLabel: 'Silk Breeze',
     direction: '柔和气流',
-    summary: '宽而轻的气流，像球滑过一层柔软的绸面。',
-    character: '起音最轻，空间感最大；长时间连续听也不容易累。',
+    summary: '约 0.84 秒的一小段宽柔气流，像球从绸面上轻轻滑过。',
+    character: '起音最轻、空间感最大；短打、连发都最不抢耳。',
     render: makeSilkBreeze,
   },
   {
@@ -669,8 +667,8 @@ const candidates = [
     label: '丝绒滑轨',
     enLabel: 'Velvet Glide',
     direction: '细腻滑动',
-    summary: '细密柔软颗粒组成的摩擦声，强调“贴着带面滑行”。',
-    character: '质感最具体，有轻微丝绸或细刷的触感；情绪最克制。',
+    summary: '约 0.78 秒的细密柔软摩擦，像球贴着带面掠过。',
+    character: '质感最具体，带一点丝绒或细刷的触感；情绪最克制。',
     render: makeVelvetGlide,
   },
   {
@@ -678,8 +676,8 @@ const candidates = [
     label: '微光脉冲',
     enLabel: 'Lumen Pulse',
     direction: '轻科幻滑行',
-    summary: '温暖的三音在滑行中缓慢升高再回落，像柔和的能量护膜。',
-    character: '辨识度最高，但只到柔和三角波；不会变成尖锐电子音。',
+    summary: '约 0.82 秒的温暖三音，滑动中轻微上扬再回落。',
+    character: '辨识度最高，但仍限制在柔和三角波与中低频里。',
     render: makeLumenPulse,
   },
   {
@@ -687,8 +685,8 @@ const candidates = [
     label: '暖能流',
     enLabel: 'Warm Current',
     direction: '能量流动',
-    summary: '低频暖风和流动的共鸣腔托着一段轻和弦，像连续推进的能量流。',
-    character: '厚度最好，有“被推一把”的方向感；适合更有存在感的方案。',
+    summary: '约 0.9 秒的低频暖风与流动共鸣托着一段轻和弦。',
+    character: '厚度最好，有“被推一把”的方向感；适合想更有存在感的方案。',
     render: makeWarmCurrent,
   },
   {
@@ -696,8 +694,8 @@ const candidates = [
     label: '露珠涟漪',
     enLabel: 'Dew Ribbon',
     direction: '清润水感',
-    summary: '低而软的露珠音点缀在流动水气中，像一条清亮的丝带。',
-    character: '最灵动、最清润；气泡音只保留圆润的低频段，不会发脆。',
+    summary: '约 0.86 秒的清润水气，几颗低而软的露珠音一掠而过。',
+    character: '最灵动、最清润；气泡音只保留圆润的中低频，不会发脆。',
     render: makeDewRibbon,
   },
 ];

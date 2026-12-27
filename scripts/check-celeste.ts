@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import { GAME_CONFIG, TABLE_GEOMETRY } from '../src/config/gameConfig';
-import { stepPhysics } from '../src/engine/physics';
+import { areAnyBallsMoving, stepPhysics } from '../src/engine/physics';
+import { createSnookerRack } from '../src/rules/snookerRules';
 import {
   aimConveyorToward,
   advanceConveyorBeltsAfterTurn,
   clampConveyorCenter,
+  collectBeltAssistedPotBeltIds,
+  conveyorBeltSizeScale,
   createConveyorBelt,
   isPointOnConveyor,
+  restoreConveyorBeltsForNewTurn,
+  shrinkConveyorBeltsForPots,
   type ConveyorPreviewState,
 } from '../src/skills/celeste';
 import {
@@ -18,7 +23,14 @@ import {
 import type { Ball, BallGroup, ConveyorBeltState } from '../src/types/game';
 
 const { ballRadius } = GAME_CONFIG.physics;
-const { beltLength, beltWidth, cooldownShots, drive } = GAME_CONFIG.skills.celeste;
+const {
+  beltLength,
+  beltWidth,
+  cooldownShots,
+  drive,
+  potShrinkFactor,
+  minSizeScale,
+} = GAME_CONFIG.skills.celeste;
 
 function makeBall(
   id: number,
@@ -49,10 +61,16 @@ function simulate(
   state: {
     entryImpulseGranted?: Map<number, number>;
     cueHitBallIds?: Set<number>;
+    beltContactBallIds?: Map<number, Set<number>>;
   } = {}
-): { entryImpulseGranted: Map<number, number>; cueHitBallIds: Set<number> } {
+): {
+  entryImpulseGranted: Map<number, number>;
+  cueHitBallIds: Set<number>;
+  beltContactBallIds: Map<number, Set<number>>;
+} {
   const entryImpulseGranted = state.entryImpulseGranted ?? new Map<number, number>();
   const cueHitBallIds = state.cueHitBallIds ?? new Set<number>();
+  const beltContactBallIds = state.beltContactBallIds ?? new Map<number, Set<number>>();
   const frames = Math.round(seconds * 60);
   for (let i = 0; i < frames; i++) {
     stepPhysics(
@@ -70,10 +88,12 @@ function simulate(
       undefined,
       undefined,
       1,
-      belt ? { belts: [belt], entryImpulseGranted, cueHitBallIds } : undefined
+      belt
+        ? { belts: [belt], entryImpulseGranted, cueHitBallIds, beltContactBallIds }
+        : undefined
     );
   }
-  return { entryImpulseGranted, cueHitBallIds };
+  return { entryImpulseGranted, cueHitBallIds, beltContactBallIds };
 }
 
 let passed = 0;
@@ -512,6 +532,136 @@ check('mirror match: each Celeste keeps only her own belt until her own next tur
   assert.equal(belts.length, 1);
   assert.equal(belts[0].owner, 2);
   assert.equal(belts[0].awaitingOwnerNextTurn, true);
+});
+
+check('size starts full, counts one shrink per belt-assisted successful pot in that belt, compounds and floors', () => {
+  const full = createConveyorBelt(11, 1, { x: 500, y: 250 }, 0);
+  assert.equal(full.sizeScale, 1);
+  const otherBelt = createConveyorBelt(12, 2, { x: 700, y: 250 }, Math.PI);
+  const unused = createConveyorBelt(13, 1, { x: 300, y: 250 }, 0);
+  const contacts = new Map<number, Set<number>>([
+    [11, new Set([5, 6, 99])],
+    [12, new Set([6])],
+  ]);
+  // Ball 6 was potted once even if its id is repeated; ball 0 (cue) and ball 7
+  // have no qualifying contact and must not count; ball 99 was never struck by the cue.
+  const used = collectBeltAssistedPotBeltIds(
+    [full, otherBelt, unused],
+    [5, 6, 6, 7, 0],
+    new Set([5, 6, 7, 99]),
+    contacts
+  );
+  assert.deepEqual(used, [11, 11, 12]);
+  const shrunk = shrinkConveyorBeltsForPots([full, otherBelt, unused], used);
+  assert.ok(Math.abs(shrunk[0].sizeScale - potShrinkFactor ** 2) < 1e-12);
+  assert.ok(Math.abs(shrunk[1].sizeScale - potShrinkFactor) < 1e-12);
+  assert.equal(shrunk[2], unused, 'a belt that did not assist a pot keeps its object and size');
+  assert.equal(shrunk[2].sizeScale, 1);
+
+  const floor = shrinkConveyorBeltsForPots(
+    [full],
+    [11, 11, 11, 11, 11, 11, 11, 11]
+  )[0];
+  assert.equal(floor.sizeScale, minSizeScale);
+  assert.equal(conveyorBeltSizeScale({ ...full, sizeScale: -5 }), minSizeScale);
+  assert.equal(conveyorBeltSizeScale({ ...full, sizeScale: 9 }), 1);
+});
+
+check('belt membership uses the shrunk length and width in both axes', () => {
+  const full = createConveyorBelt(21, 1, { x: 500, y: 250 }, 0);
+  const small = shrinkConveyorBeltsForPots([full], [21])[0];
+  assert.equal(isPointOnConveyor(500 + (beltLength * potShrinkFactor) / 2 - 1, 250, small), true);
+  assert.equal(isPointOnConveyor(500 + (beltLength * potShrinkFactor) / 2 + 1, 250, small), false);
+  assert.equal(isPointOnConveyor(500, 250 + (beltWidth * potShrinkFactor) / 2 - 1, small), true);
+  assert.equal(isPointOnConveyor(500, 250 + (beltWidth * potShrinkFactor) / 2 + 1, small), false);
+
+  const vertical = shrinkConveyorBeltsForPots(
+    [createConveyorBelt(22, 1, { x: 500, y: 250 }, Math.PI / 2)],
+    [22]
+  )[0];
+  assert.equal(isPointOnConveyor(500, 250 + (beltLength * potShrinkFactor) / 2 - 1, vertical), true);
+  assert.equal(isPointOnConveyor(500, 250 + (beltLength * potShrinkFactor) / 2 + 1, vertical), false);
+  assert.equal(isPointOnConveyor(500 + (beltWidth * potShrinkFactor) / 2 + 1, 250, vertical), false);
+});
+
+check('turn change keeps a shrunken belt for the opponent, then restores full size before it can expire', () => {
+  const full = createConveyorBelt(31, 1, { x: 500, y: 250 }, 0);
+  const small = shrinkConveyorBeltsForPots([full], [31])[0];
+  const opponentTurn = advanceConveyorBeltsAfterTurn([small], 1, 2);
+  assert.equal(opponentTurn.length, 1);
+  assert.equal(opponentTurn[0].awaitingOwnerNextTurn, true);
+  assert.equal(opponentTurn[0].sizeScale, potShrinkFactor);
+  const restored = restoreConveyorBeltsForNewTurn(opponentTurn);
+  assert.equal(restored[0].sizeScale, 1);
+  assert.equal(restored[0].owner, 1);
+  assert.equal(restored[0].awaitingOwnerNextTurn, true);
+  assert.deepEqual(advanceConveyorBeltsAfterTurn(restored, 2, 1), []);
+});
+
+check('physics records belt contact only for grounded balls, enabling cue-hit pot attribution', () => {
+  const belt = createConveyorBelt(41, 1, { x: 500, y: 250 }, 0);
+  const cue = makeBall(0, 'cue', 455, 250, { vx: 350 });
+  const target = makeBall(1, 'solid', 490, 250);
+  const contactState = simulate([cue, target], belt, 0.1);
+  const contacted = contactState.beltContactBallIds.get(41);
+  assert.ok(contacted?.has(0), 'the real cue ball is recorded while grounded on the belt');
+  assert.ok(contacted?.has(1), 'a grounded target ball is recorded even before it is hit');
+  assert.ok(contactState.cueHitBallIds.has(1));
+  assert.deepEqual(
+    collectBeltAssistedPotBeltIds(
+      [belt],
+      [1],
+      contactState.cueHitBallIds,
+      contactState.beltContactBallIds
+    ),
+    [41]
+  );
+  assert.deepEqual(
+    collectBeltAssistedPotBeltIds(
+      [belt],
+      [0],
+      contactState.cueHitBallIds,
+      contactState.beltContactBallIds
+    ),
+    [],
+    'the cue ball itself never shrinks the belt'
+  );
+
+  const airborne = makeBall(1, 'solid', 500, 250, { z: 60, vz: 80 });
+  const airborneState = simulate([airborne], belt, 1 / 60);
+  assert.equal(airborneState.beltContactBallIds.has(41), false);
+});
+
+check('a packed rack resting on a belt settles instead of micro-jittering forever', () => {
+  const balls = createSnookerRack();
+  const belt = createConveyorBelt(51, 1, { x: 770, y: 250 }, 0);
+  const entryImpulseGranted = new Map<number, number>();
+  const cueHitBallIds = new Set<number>();
+  let settledFrame = -1;
+  for (let frame = 0; frame < 60 * 8; frame++) {
+    stepPhysics(
+      balls,
+      1 / 60,
+      undefined,
+      TABLE_GEOMETRY,
+      0,
+      () => 0.5,
+      null,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      1,
+      { belts: [belt], entryImpulseGranted, cueHitBallIds }
+    );
+    if (!areAnyBallsMoving(balls)) {
+      settledFrame = frame;
+      break;
+    }
+  }
+  assert.ok(settledFrame >= 0 && settledFrame < 60 * 8, `rack should settle, got frame ${settledFrame}`);
 });
 
 console.log(`\nCeleste checks passed: ${passed}`);

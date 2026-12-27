@@ -11,6 +11,29 @@ export interface ConveyorPreviewState {
   stage: ConveyorPlacementStage;
 }
 
+/** Local-only visual timing for a turn-start belt recharge (never serialized). */
+export interface ConveyorRestoreAnimation {
+  beltId: number;
+  fromScale: number;
+  startedAt: number;
+}
+
+/** Total length of the turn-start recharge effect in milliseconds. */
+export const CONVEYOR_RESTORE_TOTAL_MS =
+  GAME_CONFIG.skills.celeste.restoreWakeMs +
+  GAME_CONFIG.skills.celeste.restoreExtendMs +
+  GAME_CONFIG.skills.celeste.restoreSettleMs;
+
+export function clampConveyorSizeScale(raw: unknown): number {
+  const scale =
+    typeof raw === 'number' && Number.isFinite(raw) ? raw : 1;
+  return Math.min(1, Math.max(GAME_CONFIG.skills.celeste.minSizeScale, scale));
+}
+
+export function conveyorBeltSizeScale(belt: ConveyorBeltState): number {
+  return clampConveyorSizeScale(belt.sizeScale);
+}
+
 export function normalizeConveyorAngle(angleRad: number): number {
   const tau = Math.PI * 2;
   let a = angleRad % tau;
@@ -67,6 +90,7 @@ export function createConveyorBelt(
     y: center.y,
     dirX: Math.cos(angle),
     dirY: Math.sin(angle),
+    sizeScale: 1,
     awaitingOwnerNextTurn: false,
   };
 }
@@ -111,6 +135,7 @@ export function parseSharedConveyorBelts(raw: unknown): ConveyorBeltState[] | nu
       y: center.y,
       dirX: b.dirX / length,
       dirY: b.dirY / length,
+      sizeScale: clampConveyorSizeScale(b.sizeScale),
       awaitingOwnerNextTurn: b.awaitingOwnerNextTurn === true,
     });
   }
@@ -154,9 +179,61 @@ export function isPointOnConveyor(
   const dx = x - belt.x;
   const dy = y - belt.y;
   const along = dx * belt.dirX + dy * belt.dirY;
-  if (Math.abs(along) > beltLength / 2) return false;
+  const scale = conveyorBeltSizeScale(belt);
+  if (Math.abs(along) > (beltLength * scale) / 2) return false;
   const across = -dx * belt.dirY + dy * belt.dirX;
-  return Math.abs(across) <= beltWidth / 2;
+  return Math.abs(across) <= (beltWidth * scale) / 2;
+}
+
+/**
+ * Collects one belt id per successful pot that used that belt.
+ * A qualifying pot is an object ball that was struck by the real cue ball this stroke,
+ * passed through the belt at some point, and was pocketed successfully.
+ */
+export function collectBeltAssistedPotBeltIds(
+  belts: ConveyorBeltState[],
+  successfulPottedBallIds: readonly number[],
+  cueHitBallIds: ReadonlySet<number>,
+  beltContacts: ReadonlyMap<number, ReadonlySet<number>>
+): number[] {
+  const usedBelts: number[] = [];
+  for (const ballId of new Set(successfulPottedBallIds)) {
+    if (ballId <= 0 || !cueHitBallIds.has(ballId)) continue;
+    for (const belt of belts) {
+      if (beltContacts.get(belt.id)?.has(ballId)) usedBelts.push(belt.id);
+    }
+  }
+  return usedBelts;
+}
+
+/** Applies one compounding size step per belt-assisted pot and clamps to the configured floor. */
+export function shrinkConveyorBeltsForPots(
+  belts: ConveyorBeltState[],
+  usedBeltIds: readonly number[]
+): ConveyorBeltState[] {
+  if (usedBeltIds.length === 0) return belts;
+  const counts = new Map<number, number>();
+  for (const beltId of usedBeltIds) {
+    counts.set(beltId, (counts.get(beltId) ?? 0) + 1);
+  }
+  const factor = GAME_CONFIG.skills.celeste.potShrinkFactor;
+  return belts.map((belt) => {
+    const count = counts.get(belt.id) ?? 0;
+    if (count === 0) return belt;
+    return {
+      ...belt,
+      sizeScale: clampConveyorSizeScale(conveyorBeltSizeScale(belt) * factor ** count),
+    };
+  });
+}
+
+/** Restores every surviving belt to full size when a new player's turn begins. */
+export function restoreConveyorBeltsForNewTurn(
+  belts: ConveyorBeltState[]
+): ConveyorBeltState[] {
+  return belts.map((belt) =>
+    belt.sizeScale === 1 ? belt : { ...belt, sizeScale: 1 }
+  );
 }
 
 /**

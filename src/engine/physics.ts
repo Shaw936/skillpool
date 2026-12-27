@@ -515,6 +515,8 @@ export interface ConveyorPhysicsContext {
   entryImpulseGranted: Map<number, number>;
   /** Positive ball IDs struck by the real cue ball this shot; they get the stronger cueHit drive */
   cueHitBallIds: Set<number>;
+  /** Per-belt ball IDs that grounded through that belt at any point this shot (deterministic replay data) */
+  beltContactBallIds?: Map<number, Set<number>>;
 }
 
 /**
@@ -1052,6 +1054,14 @@ export function stepPhysics(
           const maxCenterDelta = params.centerAccel * subDt;
           for (const belt of activeConveyors) {
             if (!isPointOnConveyor(b.x, b.y, belt)) continue;
+            if (conveyorCtx.beltContactBallIds) {
+              let contacted = conveyorCtx.beltContactBallIds.get(belt.id);
+              if (!contacted) {
+                contacted = new Set<number>();
+                conveyorCtx.beltContactBallIds.set(belt.id, contacted);
+              }
+              contacted.add(b.id);
+            }
             if (boostDelta > 0) {
               b.vx += belt.dirX * boostDelta;
               b.vy += belt.dirY * boostDelta;
@@ -1642,6 +1652,37 @@ export function stepPhysics(
         const scale = nextSpeed / speed;
         b.vx *= scale;
         b.vy *= scale;
+      }
+    }
+  }
+
+  // A packed rack resting on a belt can trade collisions and centerline steering
+  // forever at sub-pixel speeds (every ball stays just above the normal stop test).
+  // Once all non-belt motion has stopped, absorb that remaining micro-jitter so the
+  // stroke can settle; 0.75 px/s moves less than 0.02 px over several frames.
+  if (conveyorCtx && activeConveyors.length > 0) {
+    const microJitterBalls: Ball[] = [];
+    let otherMotionRemains = false;
+    for (const b of balls) {
+      if (b.pocketed) continue;
+      if ((b.z ?? 0) > 0 || (b.vz ?? 0) !== 0) {
+        otherMotionRemains = true;
+        break;
+      }
+      const speed = Math.hypot(b.vx, b.vy);
+      if (speed === 0) continue;
+      if (isDrivenByConveyor(b) && speed <= 0.75) {
+        microJitterBalls.push(b);
+      } else {
+        otherMotionRemains = true;
+        break;
+      }
+    }
+    if (!otherMotionRemains) {
+      for (const b of microJitterBalls) {
+        b.vx = 0;
+        b.vy = 0;
+        b.curveAccel = 0;
       }
     }
   }

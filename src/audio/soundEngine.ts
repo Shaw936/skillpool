@@ -455,6 +455,56 @@ class BilliardsSoundEngine {
   }
 
   /**
+   * Soft, short rising-airflow cue for Madeline's conveyor restoring at turn start.
+   * It fades in/out naturally and stays well under the impact sounds: no hard attack.
+   */
+  public playConveyorRecharge(): void {
+    this.withRunningContext((ctx, out) => {
+      const now = ctx.currentTime;
+      const riseEnd = now + 0.36;
+      const end = now + 0.6;
+
+      const whoosh = ctx.createBufferSource();
+      whoosh.buffer = this.getExplosionNoiseBuffer(ctx);
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.Q.setValueAtTime(0.9, now);
+      band.frequency.setValueAtTime(320, now);
+      band.frequency.exponentialRampToValueAtTime(1450, riseEnd);
+      band.frequency.exponentialRampToValueAtTime(1250, end);
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.setValueAtTime(2400, now);
+      lowpass.frequency.exponentialRampToValueAtTime(3600, riseEnd);
+      const airGain = ctx.createGain();
+      airGain.gain.setValueAtTime(0.0001, now);
+      airGain.gain.exponentialRampToValueAtTime(0.12, now + 0.13);
+      airGain.gain.setValueAtTime(0.12, riseEnd - 0.04);
+      airGain.gain.exponentialRampToValueAtTime(0.0001, end);
+      whoosh.connect(band);
+      band.connect(lowpass);
+      lowpass.connect(airGain);
+      airGain.connect(out);
+      whoosh.start(now);
+      whoosh.stop(end + 0.02);
+
+      // A barely-there warm lift gives the airflow a gentle upward arc.
+      const lift = ctx.createOscillator();
+      lift.type = 'sine';
+      lift.frequency.setValueAtTime(196, now);
+      lift.frequency.exponentialRampToValueAtTime(293.66, now + 0.42);
+      const liftGain = ctx.createGain();
+      liftGain.gain.setValueAtTime(0.0001, now);
+      liftGain.gain.exponentialRampToValueAtTime(0.025, now + 0.2);
+      liftGain.gain.exponentialRampToValueAtTime(0.0001, end);
+      lift.connect(liftGain);
+      liftGain.connect(out);
+      lift.start(now);
+      lift.stop(end + 0.02);
+    });
+  }
+
+  /**
    * Crisp crystalline ice-crack impact when a ball rebounds off Esdeath's sealed-pocket barrier.
    */
   public playIceCrack(impactSpeed: number): void {
