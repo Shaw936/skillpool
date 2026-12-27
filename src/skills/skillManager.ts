@@ -190,11 +190,13 @@ export function refreshEsdeathCooldown(skill: PlayerSkillState): PlayerSkillStat
  * Updates cooldown at the exact moment a shot is fired:
  * - If armed: disarms and enters character's cooldown.
  * - If not armed (normal shot): decrements remaining cooldown by 1 down to 0,
- *   EXCEPT for Celeste (Madeline), whose cooldown only settles at the end of her turn.
+ *   except for Celeste (Madeline) during the same turn she cast her belt (`freezeCelesteCooldown = true`).
+ *   Once her casting turn ends, subsequent turns & streaks decrement cooldown normally on each shot.
  */
 export function onShotFiredSkillUpdate(
   skill: PlayerSkillState,
-  ruleMode: RuleMode = 'eight_ball'
+  ruleMode: RuleMode = 'eight_ball',
+  freezeCelesteCooldown = false
 ): PlayerSkillState {
   const maxCooldown =
     skill.characterId === 'jebson' && ruleMode === 'snooker'
@@ -209,28 +211,11 @@ export function onShotFiredSkillUpdate(
     };
   }
 
-  // Madeline's cooldown never ticks down during her own turn/streak; it settles when her turn ends.
-  if (skill.characterId === 'celeste') {
+  // Madeline's cooldown stays frozen during the turn she cast her belt; next turn onwards decrements normally.
+  if (skill.characterId === 'celeste' && freezeCelesteCooldown) {
     return skill;
   }
 
-  return {
-    ...skill,
-    cooldownRemaining: Math.max(0, skill.cooldownRemaining - 1),
-  };
-}
-
-/**
- * Settles turn-based cooldown when a player's turn ends (control switches to the opponent).
- * Used by Celeste (Madeline): her cooldown never decreases during her own turn, and only
- * ticks down by 1 when a non-casting turn of hers finishes.
- */
-export function onTurnEndedSkillUpdate(
-  skill: PlayerSkillState,
-  castThisTurn: boolean
-): PlayerSkillState {
-  if (skill.characterId !== 'celeste') return skill;
-  if (castThisTurn || skill.cooldownRemaining <= 0) return skill;
   return {
     ...skill,
     cooldownRemaining: Math.max(0, skill.cooldownRemaining - 1),

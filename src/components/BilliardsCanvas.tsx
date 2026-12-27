@@ -80,7 +80,6 @@ import {
   disarmAllSkills,
   getOpponentGroup,
   onShotFiredSkillUpdate,
-  onTurnEndedSkillUpdate,
   reduceRudeusCooldown,
   refreshEsdeathCooldown,
   refreshLawrenceCooldown,
@@ -561,6 +560,19 @@ export function BilliardsCanvas({
     return matchRef.current.currentPlayer === sess.myPlayerId;
   };
 
+  /**
+   * True only when it is Rudeus's OWN turn (never a teammate's turn in 2v2 / 1v2)
+   * and Rudeus has surviving clones waiting for cue-ball selection.
+   */
+  const isRudeusChoicePendingForCurrentTurn = () => {
+    const cur = matchRef.current.currentPlayer;
+    return (
+      matchRef.current.phase === 'aiming' &&
+      skillsRef.current[cur].characterId === 'rudeus' &&
+      rudeusSavedClonesRef.current[cur].length > 0
+    );
+  };
+
   const pushHudSnapshot = () => {
     const balls = ballsRef.current;
     const curSkill = skillsRef.current[matchRef.current.currentPlayer];
@@ -591,9 +603,7 @@ export function BilliardsCanvas({
       shotMode: shotModeRef.current,
       esdeathNeedsPocket: esdeathArmed && esdeathSelectedPocketRef.current === null,
       esdeathSelectedPocketId: esdeathArmed ? esdeathSelectedPocketRef.current : null,
-      rudeusNeedsCueChoice:
-        matchRef.current.phase === 'aiming' &&
-        rudeusSavedClonesRef.current[matchRef.current.currentPlayer].length > 0,
+      rudeusNeedsCueChoice: isRudeusChoicePendingForCurrentTurn(),
       celestePlacementStage: celestePlacingRef.current
         ? celestePreviewRef.current?.stage ?? null
         : null,
@@ -921,7 +931,8 @@ export function BilliardsCanvas({
       ...skillsRef.current,
       [shooterId]: onShotFiredSkillUpdate(
         armedSkillForUpdate,
-        matchRef.current.ruleMode ?? 'eight_ball'
+        matchRef.current.ruleMode ?? 'eight_ball',
+        celesteCastThisTurnRef.current
       ),
     };
 
@@ -1980,8 +1991,8 @@ export function BilliardsCanvas({
           if (matchRef.current.phase !== 'aiming' || !isLocalTurn()) return false;
           if (celestePlacingRef.current) return false;
           const cur = matchRef.current.currentPlayer;
-          // Block aiming/shooting while Rudeus is choosing which of the 3 cue balls becomes the main cue ball
-          if (rudeusSavedClonesRef.current[cur].length > 0) {
+          // Block aiming/shooting while Rudeus himself is choosing which of the 3 cue balls becomes the main cue ball
+          if (isRudeusChoicePendingForCurrentTurn()) {
             return false;
           }
           const curSkill = skillsRef.current[cur];
@@ -2001,9 +2012,9 @@ export function BilliardsCanvas({
           if (matchRef.current.phase !== 'aiming' || !isLocalTurn()) return false;
           const cur = matchRef.current.currentPlayer;
 
-          // Rudeus Next-Turn Cue Ball Selection: tap any of the 3 cue balls (main + surviving clones)
-          const savedClones = rudeusSavedClonesRef.current[cur];
-          if (savedClones.length > 0) {
+          // Rudeus Next-Turn Cue Ball Selection (only Rudeus himself, never a teammate in 2v2 / 1v2)
+          if (isRudeusChoicePendingForCurrentTurn()) {
+            const savedClones = rudeusSavedClonesRef.current[cur];
             const cue = ballsRef.current.find((b) => b.id === 0);
             const candidates: Array<{ x: number; y: number; isMain: boolean }> = [];
             if (cue && !cue.pocketed) {
@@ -3426,22 +3437,12 @@ export function BilliardsCanvas({
               matchRef.current.phase === 'game_over'
             );
           }
-          // Madeline turn-end cooldown settlement: never ticks down during her own turn/streak;
-          // begins counting down only once her turn ends and control passes to the opponent.
+          // Once Madeline's casting turn ends (control passes to opponent), unfreeze her cooldown
+          // so shots & streaks on her next turn decrement cooldown normally.
           if (
             matchRef.current.currentPlayer !== prevShooterId &&
             matchRef.current.phase !== 'game_over'
           ) {
-            const settledSkill = onTurnEndedSkillUpdate(
-              skillsRef.current[prevShooterId],
-              celesteCastThisTurnRef.current
-            );
-            if (settledSkill !== skillsRef.current[prevShooterId]) {
-              skillsRef.current = {
-                ...skillsRef.current,
-                [prevShooterId]: settledSkill,
-              };
-            }
             celesteCastThisTurnRef.current = false;
           }
 
@@ -3499,11 +3500,14 @@ export function BilliardsCanvas({
           }
 
           if (matchRef.current.phase === 'ball_in_hand') {
-            // Ball-in-Hand already lets the player place the cue ball anywhere, so clear any pending Rudeus clones for them
-            rudeusSavedClonesRef.current = {
-              ...rudeusSavedClonesRef.current,
-              [matchRef.current.currentPlayer]: [],
-            };
+            // Ball-in-Hand already lets Rudeus place the cue ball anywhere, so clear pending clones only if it's Rudeus's turn
+            const bihTeam = matchRef.current.currentPlayer;
+            if (skillsRef.current[bihTeam].characterId === 'rudeus') {
+              rudeusSavedClonesRef.current = {
+                ...rudeusSavedClonesRef.current,
+                [bihTeam]: [],
+              };
+            }
             const cue = ballsRef.current.find((b) => b.id === 0);
             const preferred =
               cue && !cue.pocketed
@@ -3643,9 +3647,7 @@ export function BilliardsCanvas({
       const esdeathPreviewPocketId = isEsdeathArmed
         ? esdeathSelectedPocketRef.current
         : null;
-      const isRudeusChoosingCue =
-        showAimOverlay &&
-        rudeusSavedClonesRef.current[matchRef.current.currentPlayer].length > 0;
+      const isRudeusChoosingCue = isRudeusChoicePendingForCurrentTurn();
       const canShowAimGuide =
         showAimOverlay &&
         !isRudeusChoosingCue &&

@@ -21,7 +21,6 @@ import {
   createInitialSkillState,
   formatCharacterName,
   onShotFiredSkillUpdate,
-  onTurnEndedSkillUpdate,
 } from '../src/skills/skillManager';
 import type { Ball, BallGroup, ConveyorBeltState } from '../src/types/game';
 
@@ -116,26 +115,21 @@ check('identity and initial state', () => {
   assert.equal(initial.cooldownRemaining, 0);
 });
 
-check('cast consumes the skill and cooldown only settles when Madeline’s turn ends', () => {
+check('cast consumes the skill, freezes cooldown on the casting turn, then decrements normally on next turn', () => {
   const armed = { ...createInitialSkillState('celeste'), isArmed: true };
   const shot = computeShotExecutionParams(armed, 0.42, 0.8);
   assert.equal(shot.triggeredSkill, 'celeste');
   assert.equal(shot.powerMultiplier, 1);
-  let state = onShotFiredSkillUpdate(armed, 'eight_ball');
+  let state = onShotFiredSkillUpdate(armed, 'eight_ball', false);
   assert.equal(state.isArmed, false);
   assert.equal(state.cooldownRemaining, cooldownShots);
-  // Streak shots within her own turn must NOT reduce cooldown
-  state = onShotFiredSkillUpdate(state, 'eight_ball');
+  // Streak shots within the casting turn (freezeCelesteCooldown = true) must NOT reduce cooldown
+  state = onShotFiredSkillUpdate(state, 'eight_ball', true);
   assert.equal(state.cooldownRemaining, cooldownShots);
-  // Ending the cast turn starts cooldown without decrementing yet
-  state = onTurnEndedSkillUpdate(state, true);
-  assert.equal(state.cooldownRemaining, cooldownShots);
-  // Subsequent non-cast turns each decrement by 1 only when the turn ends
-  state = onShotFiredSkillUpdate(state, 'eight_ball');
-  assert.equal(state.cooldownRemaining, cooldownShots);
-  state = onTurnEndedSkillUpdate(state, false);
+  // Once the casting turn has ended (next turn: freezeCelesteCooldown = false), shots & streaks decrement normally
+  state = onShotFiredSkillUpdate(state, 'eight_ball', false);
   assert.equal(state.cooldownRemaining, 1);
-  state = onTurnEndedSkillUpdate(state, false);
+  state = onShotFiredSkillUpdate(state, 'eight_ball', false);
   assert.equal(state.cooldownRemaining, 0);
 });
 
