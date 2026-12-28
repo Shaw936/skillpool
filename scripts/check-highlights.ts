@@ -771,6 +771,9 @@ class FakeAudioContext {
   createDynamicsCompressor(): FakeCompressorNode {
     return new FakeCompressorNode();
   }
+  createStereoPanner() {
+    return Object.assign(new FakeAudioNode(), { pan: new FakeAudioParam() });
+  }
   createGain(): FakeGainNode {
     return new FakeGainNode();
   }
@@ -886,6 +889,21 @@ check('highlight SFX shares mute/master gain, raises pitch with combo, and ends 
   startedOscillators.length = 0;
   soundEngine.playShotHighlight({ bank: true, pots: 3, combo: 6, finish: true });
   assert.equal(startedOscillators.length, 0, 'mute must silence the already-created context too');
+});
+
+check('result cues share mute and S / S+ add distinct layers', () => {
+  soundEngine.setMuted(false);
+  const counts = (['A', 'S', 'S+'] as const).map(grade => {
+    startedOscillators.length = 0;
+    soundEngine.playGradeReveal(grade);
+    return startedOscillators.length;
+  });
+  assert.ok(counts[0] > 0 && counts[0] < counts[1] && counts[1] < counts[2]);
+  soundEngine.setMuted(true);
+  startedOscillators.length = 0;
+  soundEngine.playGradeReveal('S+');
+  soundEngine.playResultEntry('win');
+  assert.equal(startedOscillators.length, 0);
 });
 
 if (originalWindow === undefined) {

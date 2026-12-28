@@ -21,6 +21,16 @@ export function useShotCallout(active: boolean, version: number) {
       window.removeEventListener(SHOT_HIGHLIGHT_EVENT, show);
     };
   }, [active, version]);
+  useEffect(() => {
+    if (!shot?.finish) return;
+    const skip = () => setShot(null);
+    window.addEventListener('pointerdown', skip);
+    window.addEventListener('keydown', skip);
+    return () => {
+      window.removeEventListener('pointerdown', skip);
+      window.removeEventListener('keydown', skip);
+    };
+  }, [shot]);
   return shot;
 }
 

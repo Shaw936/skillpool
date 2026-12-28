@@ -1,5 +1,6 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import { soundEngine } from '../audio/soundEngine';
+import { accumulateRecap, recordBestShot } from '../matchRecap';
 import { filterOwnTargetPotIds, findSkillPot } from '../skillPot';
 import { drawSkillPot, type SkillPotMark } from '../renderer/skillPotMark';
 import { pollGuideAudition } from '../audio/guideAudition';
@@ -837,7 +838,6 @@ export function BilliardsCanvas({
       bannerTone: 'warning',
     };
 
-    soundEngine.playVictory();
     pushHudSnapshot();
   };
 
@@ -1715,9 +1715,7 @@ export function BilliardsCanvas({
       shotModeRef.current = 'normal';
       awaitingTurnSyncRef.current = false;
 
-      if (payload.match.phase === 'game_over' && prevPhase !== 'game_over') {
-        if (!highlightToEmit?.finish) soundEngine.playVictory();
-      } else if (payload.match.lastFoul !== null && !highlightToEmit?.finish) {
+      if (payload.match.phase !== 'game_over' && payload.match.lastFoul !== null && !highlightToEmit?.finish) {
         soundEngine.playFoul();
       }
       if (highlightToEmit) {
@@ -3186,17 +3184,17 @@ export function BilliardsCanvas({
           const prevShooterId = matchRef.current.currentPlayer;
           const character = skillsRef.current[prevShooterId].characterId;
           // Capture the pocket before snooker colors are respotted or the turn changes.
-          const showSkillPot = (ids: readonly number[]): SkillPotMark | undefined => {
-            if (!ids.length || character === 'esdeath') return;
-            const active = {
+          const skillActive = character !== 'esdeath' && {
               lawrence: wasLawrenceShot,
               jebson: isJebsonPrecisionShotRef.current,
               yun: wasGhostShot,
               rudeus: wasRudeusShot,
-              mikasa: wasMikasaGrapple,
+              mikasa: wasMikasaGrapple || Boolean(telemetryRef.current.skillInfluencedBallIds?.mikasa?.length),
               reze: !!telemetryRef.current.rezeMissileDetonated,
               celeste: celesteBeltsRef.current.some(belt => belt.owner === prevShooterId),
             }[character];
+          const showSkillPot = (ids: readonly number[]): SkillPotMark | undefined => {
+            if (!ids.length || character === 'esdeath') return;
             const ownIds = filterOwnTargetPotIds(
               ruleModeRef.current,
               matchRef.current,
@@ -3204,7 +3202,7 @@ export function BilliardsCanvas({
               ids,
               ballsRef.current
             );
-            const id = findSkillPot(character, active, ownIds, telemetryRef.current);
+            const id = findSkillPot(character, skillActive, ownIds, telemetryRef.current);
             if (id === null) return;
             const pocket = ballsRef.current.find(ball => ball.id === id)?.sinkPocketPos;
             if (!pocket) return;
@@ -3319,6 +3317,30 @@ export function BilliardsCanvas({
           const shotHighlight = shotSettlement.isHighlight
             ? shotSettlement.detail
             : null;
+
+          // Accumulate settlement totals onto the authoritative next state (synced with match).
+          // Duplicate settlements and the free airborne Mikasa grapple never reach here.
+          if (!shotSettlement.duplicate && shotSettlement.detail) {
+            evaluation.nextState = {
+              ...evaluation.nextState,
+              bestShots: recordBestShot(matchRef.current, evaluation.nextState, prevShooterId,
+                shotSettlement.detail, Boolean(skillPot)),
+              recap: accumulateRecap(matchRef.current.recap, {
+                ruleMode: ruleModeRef.current,
+                shooterId: prevShooterId,
+                before: matchRef.current,
+                after: evaluation.nextState,
+                balls: ballsRef.current,
+                character,
+                skillActive,
+                isFoul: evaluation.isFoul,
+                scoredCount: evaluation.legallyPocketedOwnCount,
+                scoredBallIds,
+                telemetry: telemetryRef.current,
+                detail: shotSettlement.detail,
+              }),
+            };
+          }
 
           // Belt-assisted pots shrink the belt(s) the successfully potted cue-hit ball
           // actually passed through this stroke. Fouls and the respotted break 8-ball
@@ -3445,9 +3467,7 @@ export function BilliardsCanvas({
             }
           }
 
-          if (evaluation.nextState.phase === 'game_over') {
-            if (!shotHighlight?.finish) soundEngine.playVictory();
-          } else if (evaluation.isFoul) {
+          if (evaluation.nextState.phase !== 'game_over' && evaluation.isFoul) {
             soundEngine.playFoul();
           }
 

@@ -10,6 +10,13 @@
 
 ## 最近关键决定
 
+### 比赛结算与评级（2026-12-28）
+- 权威结算数据：`src/matchRecap.ts` 的 `accumulateRecap` 在每杆合法结算后累计 `MatchState.recap`（合法进球、最高连击、单杆最多进球、翻袋、技能进球、最高单杆、高光杆数），`recordBestShot` 每方保留一杆最佳表现；数据随 `MatchState` 进入联机快照，旧快照缺字段按 0 处理。犯规杆（含开球犯规与非法 8 号球）不计入；2v2 两名队友的贡献按出杆方归入同一队。
+- 评级：`getGrade` 用 `GRADE_TUNING` 把上述数据加获胜加分算成分数，分档 S+ / S / A / B / C；调参只需改 `GRADE_TUNING`。
+- 结算界面：`src/components/MatchResults.tsx` + `matchResults.css` 取代 `App.tsx` 里旧的结算弹窗，显示双方数据、评级、最佳一杆、称号、对局时长，并保留联机再来一局 / 返回房间 / 返回选角按钮；视角按本地玩家排序。结算入场与开评级音效由 `soundEngine.playResultEntry` / `playGradeReveal` 提供，仍受音效静音开关控制。
+- 音效重调：`src/audio/soundEngine.ts` 调整了击球、碰库、爆炸、抓钩、高光音效的增益与层次，去掉旧的 `playVictory`；高光飘字的 `finish` 现在可被点击或按键跳过（`ShotCallout.tsx`）。
+- `scripts/check-recap.ts`（已并入 `npm run check`，12 项）：8 球 / 斯诺克 / 2v2 统计、犯规不计、快照携带、同杆去重、技能球归属、最佳杆、评级分档；`scripts/check-highlights.ts` 新增结算音效静音与 S / S+ 分层检查。
+
 ### 背景音乐与分项声音开关（2026-12-28）
 - 主界面背景音乐：`music/skillpool -K.mp3` 复制为 `public/music/skillpool-k.mp3`（原文件留在用户放置的未跟踪 `music/`），在选角与联机大厅界面循环播放，默认音量 0.4。浏览器禁止无手势自动播放：首次点击/按键后自动补播，被拒不会报错。
 - 局内轮换已就位但暂无曲目：`src/audio/musicPlayer.ts` 的 `MUSIC_PLAYLISTS.match` 目前为空数组，进入对局会暂停主界面音乐、不播任何歌，回到选角恢复；以后只往 `match` 里加 `{ src: 'music/xxx.mp3' }` 即按顺序轮换、播完一首切下一首、末尾回绕，单曲列表自动重播。
@@ -71,7 +78,9 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 验证与限制
 
-- 最近一次验证（背景音乐 + 音效/音乐独立开关后，2026-12-28）：`tsc -b`、`npm run check`（含新增 `check:music` 8 组）、`npm run build` 全部通过。Playwright 14 项通过：主界面主题解码时长 195.7 秒、首次手势起播、设置两开关互不影响、音乐暂停原位恢复、刷新后记住关闭状态、进入对局停主界面曲且返回恢复、中英文标签、844×390 横屏手机可滚动点到音乐开关。控制台只有仓库原有的 `favicon.ico` 404，与本次无关。临时 QA 脚本与截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\qa-music.mjs`，不在仓库内。
+- 最近一次验证（提交比赛结算/评级改动 + 背景音乐 + 独立开关时，2026-12-28 18:25）：`tsc -b`、`npm run check`（含 `check-recap` 12 项、`check-highlights` 16 项、`check-music` 8 组等）、`npm run build` 全部通过。注意：比赛结算界面与重调后的音效尚未单独做浏览器目检/听感验收，只经过自动检查与构建。
+- 背景音乐验证（2026-12-28 16:36）：Playwright 14 项通过：主界面主题解码时长 195.7 秒、首次手势起播、设置两开关互不影响、音乐暂停原位恢复、刷新后记住关闭状态、进入对局停主界面曲且返回恢复、中英文标签、844×390 横屏手机可滚动点到音乐开关。控制台只有仓库原有的 `favicon.ico` 404，与本次无关。临时 QA 脚本与截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\qa-music.mjs`，不在仓库内。
+- 常用脚本补充：`npm.cmd run check:music` 单独校验背景音乐播放器与资源；`check-recap` 目前通过 `npm run check` 末尾执行，没有单独的 npm 别名。
 - 上一轮验证（合并远端 2v2 + V4 选角文案 + 冷却固定行 + 2v2 名单标签 + 技能飘字归属后，2026-12-27）：`tsc -b` 通过、`npm run check` 120 项全部通过、`npm run build` 通过。Playwright 目检：中英文桌面、斯诺克模式（劳伦斯/云/蕾塞补充说明、杰布森 5 杆冷却）、手机横屏 844×390 无横向溢出；真实 4 人 2v2 联机 31/31 项通过。此前跳球 150% 光圈、杰布森预测修复与短播报的验证记录见上文。
 - 临时浏览器脚本和截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，不在仓库内，也不是永久保证。
 - 联机实测使用临时公开配置启动本机 Vite；仓库内没有提交 `.env` 或任何密钥。

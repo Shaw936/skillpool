@@ -22,7 +22,6 @@ import {
   Smartphone,
   Snowflake,
   Sparkles,
-  Trophy,
   Volume2,
   VolumeX,
   Wifi,
@@ -64,6 +63,7 @@ import {
   type Locale,
 } from './i18n/translations';
 import { splitBannerMessage } from './i18n/bannerCallout';
+import { MatchResults } from './components/MatchResults';
 import { ShotCallout, useShotCallout } from './components/ShotCallout';
 import { readRoomCodeFromUrl, realtimeRoom } from './network/realtimeRoom';
 import {
@@ -1202,7 +1202,17 @@ export default function App() {
     hud.match.currentPlayer,
   ]);
 
+  const startTime = useRef(0);
+  const [elapsed, setElapsed] = useState<number | null>(null);
+  useEffect(() => {
+    startTime.current = Date.now();
+    setElapsed(null);
+  }, [matchVersion]);
   const handleHudUpdate = useCallback((snapshot: GameHudSnapshot) => {
+    if (snapshot.match.phase === 'game_over') {
+      const seconds = Math.max(0, Math.floor((Date.now() - startTime.current) / 1000));
+      setElapsed(previous => previous ?? seconds);
+    }
     setHud(snapshot);
   }, []);
 
@@ -1371,7 +1381,6 @@ export default function App() {
   }
 
   const th = TRANSLATIONS[locale].hud;
-  const tm = TRANSLATIONS[locale].modal;
   const to = TRANSLATIONS[locale].online;
   const tmob = TRANSLATIONS[locale].mobile;
   const ts = TRANSLATIONS[locale].settings;
@@ -2676,134 +2685,12 @@ export default function App() {
         </div>
       )}
 
-      {/* Game Over / Victory Settlement Modal */}
-      {match.phase === 'game_over' && match.winner !== null && !highlight?.finish && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-slate-900 border border-emerald-400/40 rounded-3xl p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] text-center flex flex-col items-center gap-4">
-            <div className="w-16 h-16 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center text-emerald-300 shadow-[0_0_30px_rgba(16,185,129,0.35)]">
-              <Trophy className="w-8 h-8" />
-            </div>
-
-            <div>
-              <p className="text-xs font-bold uppercase tracking-widest text-emerald-400">
-                {tm.overline}
-              </p>
-              <h2 className="text-2xl font-black text-white mt-1">
-                {tm.winnerTitle(
-                  match.players[match.winner].name,
-                  formatCharacterName(characters[match.winner], locale)
-                )}
-              </h2>
-              <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-                {match.winReason}
-              </p>
-            </div>
-
-            <div className="w-full grid grid-cols-2 gap-3 bg-slate-950/70 border border-white/10 rounded-2xl p-3.5 text-xs">
-              {([1, 2] as PlayerId[]).map((pid) => {
-                const pl = match.players[pid];
-                const isWinner = match.winner === pid;
-                return (
-                  <div
-                    key={pid}
-                    className={`rounded-xl p-2.5 border ${
-                      isWinner
-                        ? 'bg-emerald-950/50 border-emerald-400/40'
-                        : 'bg-slate-900/60 border-white/5'
-                    }`}
-                  >
-                    <div className="font-bold text-white flex items-center justify-center gap-1">
-                      {pl.name} ({formatCharacterName(characters[pid], locale)})
-                      {isWinner && <span className="text-emerald-400">★</span>}
-                    </div>
-                    <div className="text-slate-400 mt-1">
-                      {isSnooker && snookerState
-                        ? th.snookerScore(snookerState.scores[pid])
-                        : tm.groupLabel(formatGroupName(pl.group, locale))}
-                    </div>
-                    <div className="text-slate-400 mt-0.5">
-                      {tm.statsLine(pl.shotsTaken, pl.foulsCommitted)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Online Rematch Status Banner */}
-            {isOnline && (myRematchReady || oppRematchReady) && (
-              <div className="w-full rounded-xl px-3.5 py-2 bg-sky-950/70 border border-sky-400/40 text-sky-200 text-xs font-semibold">
-                {myRematchReady ? to.rematchRequested : to.opponentWantsRematch}
-              </div>
-            )}
-
-            <div className="w-full flex items-center gap-3">
-              {isOnline ? (
-                isSpectator ? (
-                  <button
-                    type="button"
-                    onClick={handleReturnToOnlineRoom}
-                    className="w-full py-3 rounded-2xl bg-violet-500/25 hover:bg-violet-500/35 text-violet-100 font-bold text-sm transition cursor-pointer flex items-center justify-center gap-1.5 border border-violet-400/45"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                    {to.returnToRoom}
-                  </button>
-                ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleReturnToOnlineRoom}
-                    className="flex-1 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm transition cursor-pointer flex items-center justify-center gap-1.5 border border-white/10"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                    {to.returnToRoom}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={myRematchReady}
-                    onClick={handleRequestOnlineRematch}
-                    className={`flex-1 py-3 rounded-2xl font-black text-sm tracking-wide shadow-lg transition flex items-center justify-center gap-1.5 ${
-                      myRematchReady
-                        ? 'bg-slate-800 text-slate-400 border border-white/10 cursor-not-allowed'
-                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
-                    }`}
-                  >
-                    {myRematchReady ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        {to.waitingRematchConfirm}
-                      </>
-                    ) : (
-                      <>
-                        <RotateCcw className="w-4 h-4" />
-                        {oppRematchReady ? to.acceptRematch : tm.rematch}
-                      </>
-                    )}
-                  </button>
-                </>
-                )
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setScreen('select')}
-                    className="flex-1 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm transition cursor-pointer flex items-center justify-center gap-1.5 border border-white/10"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                    {tm.changeRoster}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRestartLocal}
-                    className="flex-1 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm tracking-wide shadow-lg transition cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                    {tm.rematch}
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+      {match.phase === 'game_over' && match.winner !== null && elapsed !== null && !highlight?.finish && (
+        <MatchResults match={match} characters={characters} teams={{1: team1Members, 2: team2Members}}
+          locale={locale} seconds={elapsed} online={isOnline} me={isSpectator ? null : onlineSession?.myPlayerId ?? null}
+          ready={myRematchReady} invited={oppRematchReady}
+          back={isOnline ? handleReturnToOnlineRoom : () => setScreen('select')}
+          replay={isOnline ? handleRequestOnlineRematch : handleRestartLocal} />
       )}
     </div>
   );

@@ -98,6 +98,14 @@ class BilliardsSoundEngine {
     return this.ctx;
   }
 
+  // Relative trims before the shared compressor. Keep physical impacts velocity-sensitive.
+  private trim(ctx: AudioContext, master: GainNode, level: number): GainNode {
+    const bus = ctx.createGain();
+    bus.gain.value = level;
+    bus.connect(master);
+    return bus;
+  }
+
   private withRunningContext(fn: (ctx: AudioContext, out: GainNode) => void): void {
     if (this.muted) return;
     const ctx = this.getOrCreateContext();
@@ -173,7 +181,8 @@ class BilliardsSoundEngine {
     isLawrencePower = false,
     isYunGhost = false
   ): void {
-    this.withRunningContext((ctx, out) => {
+    this.withRunningContext((ctx, master) => {
+      const out = this.trim(ctx, master, isLawrencePower ? .68 : 1.55);
       const now = ctx.currentTime;
       const norm = Math.max(0.22, Math.min(1, speed / 1450));
 
@@ -316,7 +325,8 @@ class BilliardsSoundEngine {
     if (nowMs - this.lastCushionThudMs < 24) return;
     this.lastCushionThudMs = nowMs;
 
-    this.withRunningContext((ctx, out) => {
+    this.withRunningContext((ctx, master) => {
+      const out = this.trim(ctx, master, 1.25);
       const now = ctx.currentTime;
       const intensity = Math.max(0.16, Math.min(1, impactSpeed / 850));
 
@@ -560,7 +570,8 @@ class BilliardsSoundEngine {
    * Cinematic multi-layered explosion SFX for Reze's Bomb Missile detonation & passive bombs.
    */
   public playExplosion(scale: 'large' | 'small' | 'boost' = 'large'): void {
-    this.withRunningContext((ctx, out) => {
+    this.withRunningContext((ctx, master) => {
+      const out = this.trim(ctx, master, scale === 'large' ? .19 : scale === 'small' ? .48 : 1);
       const now = ctx.currentTime;
       if (scale === 'boost') {
         // Sharp rocket ignition whoosh when cue ball gets +20% speed
@@ -666,7 +677,8 @@ class BilliardsSoundEngine {
    * 3. Pressurized steam/gas burst + high-speed ratchet winch zip (90..420ms)
    */
   public playGrappleZip(): void {
-    this.withRunningContext((ctx, out) => {
+    this.withRunningContext((ctx, master) => {
+      const out = this.trim(ctx, master, .48);
       const now = ctx.currentTime;
 
       // 1. Mechanical trigger snap & ascending steel wire whiz (0 -> 0.085s)
@@ -768,135 +780,104 @@ class BilliardsSoundEngine {
     });
   }
 
-  public playVictory(): void {
-    this.withRunningContext((ctx, out) => {
-      const now = ctx.currentTime;
-      const notes = [523.25, 659.25, 783.99, 1046.5];
-      notes.forEach((freq, idx) => {
-        const start = now + idx * 0.085;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(0.26, start);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.4);
-        osc.connect(gain);
-        gain.connect(out);
-        osc.start(start);
-        osc.stop(start + 0.42);
-      });
+  /** Short resonances. A tiny attack avoids a click even on repeated hits. */
+  private hit(ctx: AudioContext, out: AudioNode, at: number, from: number, to: number,
+    level: number, length: number, type: OscillatorType = 'sine') {
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(from, at);
+    osc.frequency.exponentialRampToValueAtTime(to, at + length * .55);
+    env.gain.setValueAtTime(0, at);
+    env.gain.linearRampToValueAtTime(level, at + .002);
+    env.gain.exponentialRampToValueAtTime(.0001, at + length);
+    osc.connect(env).connect(out);
+    osc.start(at);
+    osc.stop(at + length);
+  }
+
+  private rush(ctx: AudioContext, out: AudioNode, at: number, length: number,
+    level: number, pan: number, from: number, to: number) {
+    const air = ctx.createBufferSource();
+    air.buffer = this.getExplosionNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(from, at);
+    filter.frequency.exponentialRampToValueAtTime(to, at + length);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, at);
+    env.gain.linearRampToValueAtTime(level, at + length * .54);
+    env.gain.exponentialRampToValueAtTime(.0001, at + length);
+    const stereo = ctx.createStereoPanner();
+    stereo.pan.setValueAtTime(-pan, at);
+    stereo.pan.linearRampToValueAtTime(pan, at + length * .82);
+    air.connect(filter).connect(env).connect(stereo).connect(out);
+    air.start(at, Math.random() * .5);
+    air.stop(at + length);
+  }
+
+  public playResultEntry(kind: 'win' | 'good' | 'local'): void {
+    this.withRunningContext((ctx, master) => {
+      const out = this.trim(ctx, master, kind === 'good' ? .95 : .56);
+      const t = ctx.currentTime;
+      const soft = kind === 'good';
+      this.rush(ctx, out, t, .29, soft ? .15 : .21, .75, 320, 2900);
+      this.rush(ctx, out, t + .07, .3, .13, -.65, 470, 1800);
+      this.hit(ctx, out, t + .18, soft ? 580 : 255, soft ? 515 : 102, soft ? .105 : .21, .27);
+      if (kind === 'win') this.hit(ctx, out, t + .205, 1780, 1720, .066, .41);
     });
   }
 
-  /**
-   * Short percussive highlight hit (not musical): combo layers raise the pitch,
-   * bank shots add a hollow rail knock, and finish lands a low-frequency heavy hit.
-   * Uses the shared master gain/context so mute and volume behave like every other SFX.
-   */
-  public playShotHighlight(highlight: {
-    bank: boolean;
-    pots: number;
-    combo: number;
-    finish: boolean;
+  public playGradeReveal(grade: 'S+' | 'S' | 'A' | 'B' | 'C'): void {
+    this.withRunningContext((ctx, master) => {
+      const out = this.trim(ctx, master, 1.45);
+      const t = ctx.currentTime;
+      // Ceramic body and rim, then light scattering off the gold ball.
+      this.hit(ctx, out, t, 360, 205, .26, .16);
+      this.hit(ctx, out, t, 1430, 1350, .13, .095, 'triangle');
+      this.hit(ctx, out, t + .033, 825, 792, .095, .2);
+      if (grade !== 'S' && grade !== 'S+') return;
+      this.hit(ctx, out, t + .058, 2310, 2360, .071, .42);
+      this.hit(ctx, out, t + .097, 3440, 3530, .04, .37);
+      if (grade === 'S+') {
+        this.rush(ctx, out, t, .32, .095, .55, 820, 5400);
+        this.hit(ctx, out, t + .14, 186, 64, .096, .38);
+        this.hit(ctx, out, t + .19, 1850, 1820, .038, .54);
+      }
+    });
+  }
+
+  public playShotHighlight({bank, pots, combo, finish}: {
+    bank: boolean; pots: number; combo: number; finish: boolean;
   }): void {
-    const isHighlight =
-      highlight.bank || highlight.finish || highlight.pots >= 2 || highlight.combo >= 2;
-    if (!isHighlight) return;
-
-    this.withRunningContext((ctx, out) => {
-      const now = ctx.currentTime;
-
-      if (highlight.finish) {
-        // Damped sub thump + low body + felt/wood noise snap = terminal heavy hit.
-        const sub = ctx.createOscillator();
-        const subGain = ctx.createGain();
-        sub.type = 'sine';
-        sub.frequency.setValueAtTime(92, now);
-        sub.frequency.exponentialRampToValueAtTime(32, now + 0.32);
-        subGain.gain.setValueAtTime(0.78, now);
-        subGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.42);
-        sub.connect(subGain);
-        subGain.connect(out);
-        sub.start(now);
-        sub.stop(now + 0.44);
-
-        const body = ctx.createOscillator();
-        const bodyGain = ctx.createGain();
-        body.type = 'triangle';
-        body.frequency.setValueAtTime(58, now);
-        body.frequency.exponentialRampToValueAtTime(27, now + 0.2);
-        bodyGain.gain.setValueAtTime(0.42, now);
-        bodyGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.3);
-        body.connect(bodyGain);
-        bodyGain.connect(out);
-        body.start(now);
-        body.stop(now + 0.32);
-
-        const thud = ctx.createBufferSource();
-        thud.buffer = this.getImpulseBuffer(ctx);
-        const thudFilter = ctx.createBiquadFilter();
-        thudFilter.type = 'lowpass';
-        thudFilter.frequency.setValueAtTime(420, now);
-        const thudGain = ctx.createGain();
-        thudGain.gain.setValueAtTime(0.5, now);
-        thudGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
-        thud.connect(thudFilter);
-        thudFilter.connect(thudGain);
-        thudGain.connect(out);
-        thud.start(now);
-        thud.stop(now + 0.15);
+    if (!bank && !finish && pots < 2 && combo < 2) return;
+    this.withRunningContext((ctx, master) => {
+      const out = this.trim(ctx, master, finish ? .76 : combo >= 4 ? .50 : .66);
+      const t = ctx.currentTime;
+      if (finish) {
+        this.hit(ctx, out, t, 92, 34, .36, .49);
+        this.hit(ctx, out, t, 220, 74, .17, .28, 'triangle');
+        this.rush(ctx, out, t, .17, .32, .18, 2200, 240);
         return;
       }
-
-      const comboLevel = Math.max(1, Math.min(8, Math.floor(highlight.combo) || 1));
-      const pitch = 190 * Math.pow(1.115, comboLevel - 1);
-      const hitCount = Math.min(3, Math.max(1, Math.floor(highlight.pots) || 1));
-
-      for (let i = 0; i < hitCount; i++) {
-        const at = now + i * 0.036;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(pitch * (1 + i * 0.035), at);
-        osc.frequency.exponentialRampToValueAtTime(
-          pitch * 0.72 * (1 + i * 0.035),
-          at + 0.075
-        );
-        gain.gain.setValueAtTime(0.36 / (1 + i * 0.25), at);
-        gain.gain.exponentialRampToValueAtTime(0.0008, at + 0.09);
-        osc.connect(gain);
-        gain.connect(out);
-        osc.start(at);
-        osc.stop(at + 0.095);
-
-        const crack = ctx.createBufferSource();
-        crack.buffer = this.getImpulseBuffer(ctx);
-        const band = ctx.createBiquadFilter();
-        band.type = 'bandpass';
-        band.frequency.setValueAtTime(1900 + comboLevel * 260, at);
-        band.Q.setValueAtTime(1.4, at);
-        const crackGain = ctx.createGain();
-        crackGain.gain.setValueAtTime(0.38, at);
-        crackGain.gain.exponentialRampToValueAtTime(0.0008, at + 0.028);
-        crack.connect(band);
-        band.connect(crackGain);
-        crackGain.connect(out);
-        crack.start(at);
-        crack.stop(at + 0.03);
+      // shot-rush crosses centre at 15% of 1100 ms.
+      const level = Math.min(8, Math.max(1, combo));
+      const pitch = 280 * Math.pow(1.11, level - 1);
+      const impact = t + .155;
+      const scale = (bank ? .88 : 1) * (level >= 4 ? .87 : 1);
+      this.rush(ctx, out, t, .245, .12 + .022 * level, .76, 350, 3200);
+      for (let i = 0; i < Math.min(3, Math.max(1, pots)); i++) {
+        const at = impact + i * .056;
+        const gain = scale / (1 + i * .28);
+        this.hit(ctx, out, at, pitch, pitch * .76, .28 * gain, .155, 'triangle');
+        this.hit(ctx, out, at, pitch * 4.63, pitch * 4.55, .12 * gain, .12);
       }
-
-      if (highlight.bank) {
-        const rail = ctx.createOscillator();
-        const railGain = ctx.createGain();
-        rail.type = 'sine';
-        rail.frequency.setValueAtTime(135, now);
-        rail.frequency.exponentialRampToValueAtTime(74, now + 0.065);
-        railGain.gain.setValueAtTime(0.34, now);
-        railGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
-        rail.connect(railGain);
-        railGain.connect(out);
-        rail.start(now);
-        rail.stop(now + 0.08);
+      if (bank) this.hit(ctx, out, impact - .045, 142, 84, .27, .145);
+      if (level >= 3) this.hit(ctx, out, impact + .025, pitch * 1.6, pitch * 3.7, .104, .33);
+      if (level >= 4) this.hit(ctx, out, impact, 138, 61, .24, .31);
+      if (level >= 5) {
+        this.rush(ctx, out, impact, .29, .21, .45, 3500, 440);
+        this.hit(ctx, out, impact + .095, pitch * 2.7, pitch * 2.61, .085, .42);
       }
     });
   }

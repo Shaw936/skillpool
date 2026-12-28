@@ -1,3 +1,5 @@
+import type { SideRecap, BestShot } from '../matchRecap';
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -354,6 +356,9 @@ export interface MatchState {
   lastFoul: FoulReason | null;
   bannerText: string;
   bannerTone: 'info' | 'success' | 'warning' | 'danger';
+  /** Per-side settlement totals accumulated on the authoritative match and synced with it */
+  recap?: Record<PlayerId, SideRecap>;
+  bestShots?: Partial<Record<PlayerId, BestShot>>;
   /** Short-lived highlight toast synced across online peers */
   eventToast?:
     | 'dominant_streak'

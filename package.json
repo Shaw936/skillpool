@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "check": "node scripts/run-check.mjs check-rules.ts && node scripts/run-check.mjs check-jump.ts && node scripts/run-check.mjs check-jebson.ts && node scripts/run-check.mjs check-celeste.ts && node scripts/run-check.mjs check-online.ts && node scripts/run-check.mjs check-mobile-tap.ts && node scripts/run-check.mjs check-ui-mode.ts && node scripts/run-check.mjs check-music.ts && node scripts/run-check.mjs check-copy.ts && npm run check:highlights",
+    "check": "node scripts/run-check.mjs check-rules.ts && node scripts/run-check.mjs check-jump.ts && node scripts/run-check.mjs check-jebson.ts && node scripts/run-check.mjs check-celeste.ts && node scripts/run-check.mjs check-online.ts && node scripts/run-check.mjs check-mobile-tap.ts && node scripts/run-check.mjs check-ui-mode.ts && node scripts/run-check.mjs check-music.ts && node scripts/run-check.mjs check-copy.ts && npm run check:highlights && node scripts/run-check.mjs check-recap.ts",
     "check:highlights": "node scripts/run-check.mjs check-highlights.ts && node scripts/run-check.mjs check-skill-pot.ts",
     "check:copy": "node scripts/run-check.mjs check-copy.ts",
     "check:rules": "node scripts/run-check.mjs check-rules.ts",
