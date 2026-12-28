@@ -1,6 +1,6 @@
 # HANDOFF
 
-> 最后更新：2026-12-27。新对话先读这里；选角文案细稿见 `docs/角色选角文案.md`，实际运行状态以 `git status -sb` 和当前源码为准。
+> 最后更新：2026-12-28。新对话先读这里；选角文案细稿见 `docs/角色选角文案.md`，实际运行状态以 `git status -sb` 和当前源码为准。
 
 ## 当前状态
 
@@ -9,6 +9,12 @@
 - 当前已并入远端 2v2 联机更新（`42fb64f`、`6b3a6b4`，基于 `1262c1e`），并保留跳球/杰布森/播报/精彩球/技能飘字优化；提交与推送记录见 `git log`。
 
 ## 最近关键决定
+
+### 背景音乐与分项声音开关（2026-12-28）
+- 主界面背景音乐：`music/skillpool -K.mp3` 复制为 `public/music/skillpool-k.mp3`（原文件留在用户放置的未跟踪 `music/`），在选角与联机大厅界面循环播放，默认音量 0.4。浏览器禁止无手势自动播放：首次点击/按键后自动补播，被拒不会报错。
+- 局内轮换已就位但暂无曲目：`src/audio/musicPlayer.ts` 的 `MUSIC_PLAYLISTS.match` 目前为空数组，进入对局会暂停主界面音乐、不播任何歌，回到选角恢复；以后只往 `match` 里加 `{ src: 'music/xxx.mp3' }` 即按顺序轮换、播完一首切下一首、末尾回绕，单曲列表自动重播。
+- 设置里两个独立开关：`音效`（控制全部合成音效与导流带音效）和`背景音乐`（关闭即暂停，重开从原位置继续），分别存 localStorage `skill-billiards-sfx-enabled` / `skill-billiards-music-enabled`，刷新后保留；HUD 的静音按钮仍只管音效。设置弹窗加了最大高度与内部滚动，横屏手机可点到新增开关。
+- `scripts/check-music.ts`（`npm run check:music`，8 组）：真实 MP3 资源、空局内列表静音、多曲顺序轮换与回绕、单曲重播、切场景、暂停/原位恢复、自动播放被拒后手势重试。
 
 ### 跳球削弱（2026-12-27）
 - 目的：保留跳球的“越过障碍球”特点，但让它更像一次有代价的控球手段，不再满力横跨整桌。
@@ -52,7 +58,8 @@
 
 ```powershell
 npm.cmd run dev                 # 本地开发
-npm.cmd run check               # 规则 / 跳球 / 杰布森预测 / 导流带 / 联机 / 手机 / UI / 文案 / 精彩球 / 技能进球，共 120 项
+npm.cmd run check               # 全量检查：规则 / 跳球 / 预测 / 联机 / 手机 / UI / 音乐播放器 / 文案 / 精彩球 / 技能进球
+npm.cmd run check:music         # 仅背景音乐播放器与音乐资源检查
 npm.cmd run check:jump          # 仅跳球物理与光圈校验
 npm.cmd run check:jebson        # 仅杰布森预测线长度校验
 npm.cmd run check:copy          # 仅文案守卫
@@ -64,13 +71,15 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 验证与限制
 
-- 最近一次验证（合并远端 2v2 + V4 选角文案 + 冷却固定行 + 2v2 名单标签 + 技能飘字归属后，2026-12-27）：`tsc -b` 通过、`npm run check` 120 项全部通过、`npm run build` 通过。Playwright 目检：中英文桌面、斯诺克模式（劳伦斯/云/蕾塞补充说明、杰布森 5 杆冷却）、手机横屏 844×390 无横向溢出；真实 4 人 2v2 联机 31/31 项通过。此前跳球 150% 光圈、杰布森预测修复与短播报的验证记录见上文。
+- 最近一次验证（背景音乐 + 音效/音乐独立开关后，2026-12-28）：`tsc -b`、`npm run check`（含新增 `check:music` 8 组）、`npm run build` 全部通过。Playwright 14 项通过：主界面主题解码时长 195.7 秒、首次手势起播、设置两开关互不影响、音乐暂停原位恢复、刷新后记住关闭状态、进入对局停主界面曲且返回恢复、中英文标签、844×390 横屏手机可滚动点到音乐开关。控制台只有仓库原有的 `favicon.ico` 404，与本次无关。临时 QA 脚本与截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\qa-music.mjs`，不在仓库内。
+- 上一轮验证（合并远端 2v2 + V4 选角文案 + 冷却固定行 + 2v2 名单标签 + 技能飘字归属后，2026-12-27）：`tsc -b` 通过、`npm run check` 120 项全部通过、`npm run build` 通过。Playwright 目检：中英文桌面、斯诺克模式（劳伦斯/云/蕾塞补充说明、杰布森 5 杆冷却）、手机横屏 844×390 无横向溢出；真实 4 人 2v2 联机 31/31 项通过。此前跳球 150% 光圈、杰布森预测修复与短播报的验证记录见上文。
 - 临时浏览器脚本和截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，不在仓库内，也不是永久保证。
 - 联机实测使用临时公开配置启动本机 Vite；仓库内没有提交 `.env` 或任何密钥。
 - 推送注意：远端是 HTTPS，Git Credential Manager 保存了 `SX-GZ` 和 `dseekAgent` 账号。普通推送若弹出「Select an account」会一直卡住；可指定 `SX-GZ` 的非交互方式，例如设置 `GCM_INTERACTIVE=never`、`GIT_TERMINAL_PROMPT=0` 后向 `https://SX-GZ@github.com/Shaw936/skillpool.git` 推送，再抓取更新 `origin/main`；不要输出或写入任何凭据内容。
 
 ## 下一步
 
+- 局内音乐素材就绪后，把曲目对象加进 `src/audio/musicPlayer.ts` 的 `MUSIC_PLAYLISTS.match` 即可开启局内轮换；若想调主界面音乐音量，改 `MusicPlayer` 的默认音量 0.4。
 - 继续等用户实际打几局 2v2 与技能飘字的反馈；若还有异常，优先确认是哪个角色/技能与哪颗球（己方花色还是对手花色）。
 - 文案以 `docs/角色选角文案.md` 为准；改文案后跑 `npm run check`，确认冷却不回到 bullets 中。
 - 新功能或改文案后优先跑 `npm run check`；涉及界面再跑本地浏览器验证并看桌面、横屏手机、竖屏手机三种尺寸。

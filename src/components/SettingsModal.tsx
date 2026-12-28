@@ -1,4 +1,4 @@
-import { Globe, RotateCcw, SlidersHorizontal, Volume2, VolumeX, X } from 'lucide-react';
+import { Globe, Music2, RotateCcw, SlidersHorizontal, Volume2, VolumeX, X } from 'lucide-react';
 import { TRANSLATIONS, type Locale } from '../i18n/translations';
 
 interface SettingsModalProps {
@@ -7,8 +7,10 @@ interface SettingsModalProps {
   isMobileUi: boolean;
   cueSensitivity: number;
   muted: boolean;
+  musicEnabled: boolean;
   onChangeSensitivity: (val: number) => void;
   onToggleMute: () => void;
+  onToggleMusic: () => void;
   onChangeLocale: (next: Locale) => void;
   onClose: () => void;
 }
@@ -19,8 +21,10 @@ export function SettingsModal({
   isMobileUi,
   cueSensitivity,
   muted,
+  musicEnabled,
   onChangeSensitivity,
   onToggleMute,
+  onToggleMusic,
   onChangeLocale,
   onClose,
 }: SettingsModalProps) {
@@ -39,7 +43,7 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-slate-900 border border-white/15 rounded-3xl p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col gap-5"
+        className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto bg-slate-900 border border-white/15 rounded-3xl p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col gap-5"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -116,10 +120,15 @@ export function SettingsModal({
         {/* Sound & Language Controls */}
         <div className="flex flex-col gap-3 pt-3 border-t border-white/10">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-bold text-slate-200">{ts.soundLabel}</span>
+            <span className="text-sm font-bold text-slate-200 flex items-center gap-1.5">
+              <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+              {ts.soundLabel}
+            </span>
             <button
               type="button"
               onClick={onToggleMute}
+              aria-label={ts.soundLabel}
+              aria-pressed={!muted}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
                 muted
                   ? 'bg-rose-500/15 border-rose-400/40 text-rose-300'
@@ -128,6 +137,27 @@ export function SettingsModal({
             >
               {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
               {muted ? ts.soundOff : ts.soundOn}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold text-slate-200 flex items-center gap-1.5">
+              <Music2 className="w-3.5 h-3.5 text-emerald-400" />
+              {ts.musicLabel}
+            </span>
+            <button
+              type="button"
+              onClick={onToggleMusic}
+              aria-label={ts.musicLabel}
+              aria-pressed={musicEnabled}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                musicEnabled
+                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                  : 'bg-rose-500/15 border-rose-400/40 text-rose-300'
+              }`}
+            >
+              <Music2 className="w-3.5 h-3.5" />
+              {musicEnabled ? ts.musicOn : ts.musicOff}
             </button>
           </div>
 

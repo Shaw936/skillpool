@@ -170,6 +170,9 @@ export interface Translations {
     soundLabel: string;
     soundOn: string;
     soundOff: string;
+    musicLabel: string;
+    musicOn: string;
+    musicOff: string;
     languageLabel: string;
     switchUiTitle: string;
     switchToDesktop: string;
@@ -597,9 +600,12 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       presetSlow: '精细 0.6×',
       presetNormal: '标准 1.0×',
       presetFast: '灵敏 1.5×',
-      soundLabel: '碰撞音效',
+      soundLabel: '音效',
       soundOn: '已开启',
       soundOff: '已静音',
+      musicLabel: '背景音乐',
+      musicOn: '已开启',
+      musicOff: '已关闭',
       languageLabel: '界面语言',
       switchUiTitle: '切换界面版本',
       switchToDesktop: '电脑版',
@@ -1017,6 +1023,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       soundLabel: 'Sound Effects',
       soundOn: 'On',
       soundOff: 'Muted',
+      musicLabel: 'Music',
+      musicOn: 'On',
+      musicOff: 'Off',
       languageLabel: 'Language',
       switchUiTitle: 'Switch interface mode',
       switchToDesktop: 'Desktop',

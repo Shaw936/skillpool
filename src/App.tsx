@@ -29,6 +29,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { musicPlayer } from './audio/musicPlayer';
 import { soundEngine } from './audio/soundEngine';
 import {
   BilliardsCanvas,
@@ -97,6 +98,8 @@ import type {
 
 const LOCALE_STORAGE_KEY = 'skill-billiards-locale';
 const SENSITIVITY_STORAGE_KEY = 'skill-billiards-sensitivity';
+const SFX_ENABLED_STORAGE_KEY = 'skill-billiards-sfx-enabled';
+const MUSIC_ENABLED_STORAGE_KEY = 'skill-billiards-music-enabled';
 
 type CalloutTone = 'info' | 'success' | 'warning' | 'danger';
 
@@ -208,6 +211,17 @@ function readInitialLocale(): Locale {
     // Ignore storage errors
   }
   return 'zh';
+}
+
+function readInitialBool(key: string, fallback: boolean): boolean {
+  try {
+    const saved = window.localStorage.getItem(key);
+    if (saved === 'true' || saved === '1') return true;
+    if (saved === 'false' || saved === '0') return false;
+  } catch {
+    // Ignore storage errors
+  }
+  return fallback;
 }
 
 function readInitialSensitivity(): number {
@@ -865,7 +879,13 @@ export default function App() {
   const [matchVersion, setMatchVersion] = useState(0);
   const highlight = useShotCallout(screen === 'match', matchVersion);
   const shotCallout = highlight && <ShotCallout key={highlight.id} shot={highlight} />;
-  const [muted, setMuted] = useState(false);
+  const [sfxEnabled, setSfxEnabled] = useState(() =>
+    readInitialBool(SFX_ENABLED_STORAGE_KEY, true)
+  );
+  const [musicEnabled, setMusicEnabled] = useState(() =>
+    readInitialBool(MUSIC_ENABLED_STORAGE_KEY, true)
+  );
+  const muted = !sfxEnabled;
   const [characters, setCharacters] = useState<Record<PlayerId, CharacterId>>({
     1: 'lawrence',
     2: 'jebson',
@@ -948,6 +968,36 @@ export default function App() {
       // Ignore storage errors
     }
   }, [cueSensitivity]);
+
+  // Sound effects and background music are independent switches; both persist.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SFX_ENABLED_STORAGE_KEY, String(sfxEnabled));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [sfxEnabled]);
+
+  // Restore the mute state before any sound can play when SFX was left off.
+  // (Only touch the engine for "muted" here: unmuting plays a confirmation clack.)
+  useEffect(() => {
+    if (!sfxEnabled) soundEngine.setMuted(true);
+    // Runs once on mount; later toggles are handled in handleToggleMute.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(MUSIC_ENABLED_STORAGE_KEY, String(musicEnabled));
+    } catch {
+      // Ignore storage errors
+    }
+    musicPlayer.setEnabled(musicEnabled);
+  }, [musicEnabled]);
+
+  useEffect(() => {
+    musicPlayer.setScene(screen === 'match' ? 'match' : 'menu');
+  }, [screen]);
 
   // Listen to room presence & online rematch events while in an online match
   useEffect(() => {
@@ -1253,9 +1303,13 @@ export default function App() {
   };
 
   const handleToggleMute = () => {
-    const next = !muted;
-    setMuted(next);
-    soundEngine.setMuted(next);
+    const next = !sfxEnabled;
+    setSfxEnabled(next);
+    soundEngine.setMuted(!next);
+  };
+
+  const handleToggleMusic = () => {
+    setMusicEnabled((prev) => !prev);
   };
 
   const handleToggleSkill = () => {
@@ -1305,8 +1359,10 @@ export default function App() {
           isMobileUi={isMobileUi}
           cueSensitivity={cueSensitivity}
           muted={muted}
+          musicEnabled={musicEnabled}
           onChangeSensitivity={handleChangeSensitivity}
           onToggleMute={handleToggleMute}
+          onToggleMusic={handleToggleMusic}
           onChangeLocale={handleChangeLocale}
           onClose={() => setSettingsOpen(false)}
         />
@@ -2522,8 +2578,10 @@ export default function App() {
         isMobileUi={isMobileUi}
         cueSensitivity={cueSensitivity}
         muted={muted}
+        musicEnabled={musicEnabled}
         onChangeSensitivity={handleChangeSensitivity}
         onToggleMute={handleToggleMute}
+        onToggleMusic={handleToggleMusic}
         onChangeLocale={handleChangeLocale}
         onClose={() => setSettingsOpen(false)}
       />
