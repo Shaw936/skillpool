@@ -7,12 +7,16 @@ import {
   evaluateSnookerShot,
 } from '../src/rules/snookerRules';
 import {
-  accumulateRecap, recordBestShot,
+  accumulateRecap, accumulateSeatRecap, recordBestShot,
+  EMPTY_SEAT_RECAP,
   EMPTY_SIDE_RECAP,
   getGrade,
+  getSeatGrade,
+  getSeatRecap,
   getSideRecap,
   GRADE_TUNING,
   type RecapShot,
+  type SeatRecap,
   type SideRecap,
 } from '../src/matchRecap';
 import {
@@ -323,6 +327,7 @@ check('fouls and illegal early eight-ball add nothing, even with finish/nominal 
     settlementKey: 'foul-scratch',
   });
   assert.equal(shot.evaluation.isFoul, true);
+  assert.equal(shot.evaluation.nextState.players[1].foulsCommitted, 1);
   state = shot.after;
   assert.deepEqual(getSideRecap(state, 1), EMPTY_SIDE_RECAP);
   assert.deepEqual(getSideRecap(state, 2), EMPTY_SIDE_RECAP);
@@ -343,6 +348,8 @@ check('fouls and illegal early eight-ball add nothing, even with finish/nominal 
   assert.equal(shot.evaluation.isFoul, true);
   assert.equal(shot.evaluation.nextState.phase, 'game_over');
   assert.equal(shot.evaluation.nextState.winner, 2);
+  assert.equal(shot.evaluation.nextState.players[1].foulsCommitted, 1,
+    'early eight-ball loss counts the same foul on the team and the shooter seat');
   assert.deepEqual(getSideRecap(shot.after, 1), EMPTY_SIDE_RECAP);
   assert.deepEqual(getSideRecap(shot.after, 2), EMPTY_SIDE_RECAP);
 
@@ -849,6 +856,152 @@ check('grading is win-light, skill-optional, mode-aware and covers every grade',
   };
   assert.equal(getGrade(make(sLine, 1), 1), 'S');
   assert.equal(getGrade(make(nearThreshold, 1), 1), 'B');
+});
+
+check('seat recap attributes strokes, fouls and scoring to the shooter only', () => {
+  const doublePot = baseRecapShot({
+    scoredCount: 2,
+    scoredBallIds: [1, 3],
+    telemetry: shotTelemetry([1, 3], 1, [1]),
+    detail: { bank: true, pots: 2, combo: 2, finish: false },
+  });
+  const foul = baseRecapShot({
+    isFoul: true,
+    scoredCount: 0,
+    scoredBallIds: [],
+    detail: { bank: false, pots: 0, combo: 0, finish: false },
+  });
+  const single = baseRecapShot({
+    scoredCount: 1,
+    scoredBallIds: [5],
+    telemetry: shotTelemetry([5], 5),
+    detail: { bank: false, pots: 1, combo: 1, finish: false },
+  });
+  const bigFinish = baseRecapShot({
+    scoredCount: 3,
+    scoredBallIds: [1, 3, 5],
+    telemetry: shotTelemetry([1, 3, 5], 1),
+    detail: { bank: false, pots: 3, combo: 3, finish: true },
+  });
+
+  let seats = accumulateSeatRecap(undefined, '1a', doublePot, false);
+  seats = accumulateSeatRecap(seats, '1b', foul, false);
+  seats = accumulateSeatRecap(seats, '1a', single, true);
+  seats = accumulateSeatRecap(seats, '1a', bigFinish, false);
+
+  assert.equal(seats['1a'].shotsTaken, 3);
+  assert.equal(seats['1a'].foulsCommitted, 0);
+  assert.equal(seats['1a'].pots, 6);
+  assert.equal(seats['1a'].banks, 1);
+  assert.equal(seats['1a'].skillPots, 0, 'skill UI flag alone is not a skill pot');
+  assert.equal(seats['1a'].highlights, 2);
+  assert.equal(seats['1a'].maxPots, 3);
+  assert.equal(seats['1a'].bestCombo, 3);
+  assert.deepEqual(seats['1a'].bestShot, {
+    bank: false, pots: 3, combo: 3, finish: true, number: 3, skill: false,
+  });
+
+  assert.equal(seats['1b'].shotsTaken, 1);
+  assert.equal(seats['1b'].foulsCommitted, 1);
+  assert.equal(seats['1b'].pots, 0);
+  assert.equal(seats['1b'].highlights, 0);
+  assert.equal(seats['1b'].bestShot, undefined, 'a foul never becomes a best shot');
+
+  // Team totals still accumulate the same strokes on the side, while each seat stays personal.
+  let side = accumulateRecap(undefined, doublePot);
+  side = accumulateRecap(side, foul);
+  side = accumulateRecap(side, single);
+  side = accumulateRecap(side, bigFinish);
+  assert.equal(side[1].pots, seats['1a'].pots + seats['1b'].pots);
+  assert.equal(side[1].highlights, seats['1a'].highlights + seats['1b'].highlights);
+
+  // A lower-weight later stroke never replaces the earlier best shot.
+  const kept = accumulateSeatRecap(
+    { '1a': seats['1a'] }, '1a', single, false
+  )['1a'];
+  assert.deepEqual(kept.bestShot, seats['1a'].bestShot);
+  assert.equal(kept.shotsTaken, 4);
+  assert.equal(kept.bestShot?.number, 3, 'best shot keeps its own stroke number');
+});
+
+check('seat recap travels with snapshots and legacy matches fall back to team totals', () => {
+  const side: SideRecap = {
+    pots: 4, bestCombo: 2, maxPots: 2, banks: 1, skillPots: 1, bestBreak: 4, highlights: 2,
+  };
+  const base = assigned8BallState();
+  const seatA: SeatRecap = {
+    ...side, shotsTaken: 5, foulsCommitted: 1,
+    bestShot: { bank: true, pots: 2, combo: 2, finish: false, number: 3, skill: true },
+  };
+  const match: MatchState = {
+    ...base,
+    winner: 1,
+    recap: { 1: side, 2: { ...EMPTY_SIDE_RECAP } },
+    bestShots: { 1: seatA.bestShot },
+    seatRecap: { '1a': seatA },
+  };
+  match.players[1].shotsTaken = 5;
+  match.players[1].foulsCommitted = 1;
+
+  const broadcastCopy = JSON.parse(JSON.stringify(match)) as MatchState;
+  assert.deepEqual(getSeatRecap(broadcastCopy, '1a', 1), seatA);
+  // Teammate has not shot yet: empty, never the team's totals.
+  assert.deepEqual(getSeatRecap(broadcastCopy, '1b', 1), EMPTY_SEAT_RECAP);
+  // The other team already has personal records: this team still falls back to its own totals.
+  const otherTeamOnly: MatchState = {
+    ...match,
+    seatRecap: { '2a': { ...EMPTY_SEAT_RECAP, shotsTaken: 2 } },
+  };
+  assert.equal(getSeatRecap(otherTeamOnly, '1b', 1).pots, side.pots);
+  assert.equal(getSeatRecap(otherTeamOnly, '2b', 2).pots, 0);
+  const exposed = getSeatRecap(broadcastCopy, '1a', 1);
+  exposed.pots = 99;
+  exposed.bestShot!.pots = 99;
+  assert.equal(getSeatRecap(broadcastCopy, '1a', 1).pots, 4);
+  assert.equal(getSeatRecap(broadcastCopy, '1a', 1).bestShot?.pots, 2);
+
+  // Snapshot from before seat tracking: each card shows the team totals instead of zeros.
+  const legacy: MatchState = { ...broadcastCopy };
+  delete legacy.seatRecap;
+  const legacySeat = getSeatRecap(legacy, '1a', 1);
+  assert.equal(legacySeat.pots, side.pots);
+  assert.equal(legacySeat.shotsTaken, 5);
+  assert.equal(legacySeat.foulsCommitted, 1);
+  assert.deepEqual(legacySeat.bestShot, seatA.bestShot);
+
+  const fresh = createInitialMatchState('P1', 'P2', 'zh');
+  assert.equal(fresh.seatRecap, undefined);
+  assert.deepEqual(getSeatRecap(fresh, '1a', 1), EMPTY_SEAT_RECAP);
+});
+
+check('seat grade uses personal totals and both winning teammates get the win bonus', () => {
+  const nearThreshold: SideRecap = {
+    pots: 6, bestCombo: 1, maxPots: 1, banks: 0, skillPots: 0, bestBreak: 0, highlights: 1,
+  };
+  const quiet: SeatRecap = { ...EMPTY_SEAT_RECAP, shotsTaken: 1 };
+  const base = assigned8BallState();
+  base.winner = 1;
+  const match: MatchState = {
+    ...base,
+    recap: { 1: { ...EMPTY_SIDE_RECAP }, 2: { ...EMPTY_SIDE_RECAP } },
+    seatRecap: {
+      '1a': { ...nearThreshold, shotsTaken: 3, foulsCommitted: 0 },
+      '1b': { ...nearThreshold, shotsTaken: 2, foulsCommitted: 1 },
+      '2a': { ...nearThreshold, shotsTaken: 4, foulsCommitted: 0 },
+      '2b': { ...quiet },
+    },
+  };
+  // nearThreshold alone is C; the win bonus moves only the winning seats to B.
+  assert.equal(getSeatGrade(match, '1a', 1), 'B');
+  assert.equal(getSeatGrade(match, '1b', 1), 'B');
+  assert.equal(getSeatGrade(match, '2a', 2), 'C');
+  assert.equal(getSeatGrade(match, '2b', 2), 'C');
+  // Team recap (empty) does not affect personal grades, and team grade stays independently computed.
+  assert.equal(getGrade(match, 1), 'C');
+
+  const legacy: MatchState = { ...match, seatRecap: undefined };
+  assert.equal(getSeatGrade(legacy, '1a', 1), getGrade(legacy, 1));
+  assert.equal(getSeatGrade(legacy, '2a', 2), getGrade(legacy, 2));
 });
 
 console.log(`\n${passed} recap checks passed`);

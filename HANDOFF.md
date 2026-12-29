@@ -1,6 +1,6 @@
 # HANDOFF
 
-> 最后更新：2026-12-28。新对话先读这里；选角文案细稿见 `docs/角色选角文案.md`，实际运行状态以 `git status -sb` 和当前源码为准。
+> 最后更新：2026-12-29。新对话先读这里；选角文案细稿见 `docs/角色选角文案.md`，实际运行状态以 `git status -sb` 和当前源码为准。
 
 ## 当前状态
 
@@ -17,11 +17,20 @@
 - 音效重调：`src/audio/soundEngine.ts` 调整了击球、碰库、爆炸、抓钩、高光音效的增益与层次，去掉旧的 `playVictory`；高光飘字的 `finish` 现在可被点击或按键跳过（`ShotCallout.tsx`）。
 - `scripts/check-recap.ts`（已并入 `npm run check`，12 项）：8 球 / 斯诺克 / 2v2 统计、犯规不计、快照携带、同杆去重、技能球归属、最佳杆、评级分档；`scripts/check-highlights.ts` 新增结算音效静音与 S / S+ 分层检查。
 
-### 背景音乐与分项声音开关（2026-12-28）
-- 主界面背景音乐：`music/skillpool -K.mp3` 复制为 `public/music/skillpool-k.mp3`（原文件留在用户放置的未跟踪 `music/`），在选角与联机大厅界面循环播放，默认音量 0.4。浏览器禁止无手势自动播放：首次点击/按键后自动补播，被拒不会报错。
-- 局内轮换已就位但暂无曲目：`src/audio/musicPlayer.ts` 的 `MUSIC_PLAYLISTS.match` 目前为空数组，进入对局会暂停主界面音乐、不播任何歌，回到选角恢复；以后只往 `match` 里加 `{ src: 'music/xxx.mp3' }` 即按顺序轮换、播完一首切下一首、末尾回绕，单曲列表自动重播。
+### 2v2 个人结算面板（2026-12-29）
+- `MatchState.seatRecap` 按座位 `1a/1b/2a/2b` 记录个人结算：合法进球、最高连击、单杆最多、翻袋、技能进球、最高单杆、高光杆数、出杆、犯规、最佳一杆。`accumulateSeatRecap` 在每次权威出杆结算时用 `activeSeatByTeamRef` 的当前出杆座位累计（在轮换前取座位），随 `match` 快照同步；原队伍级 `recap` / `bestShots` 保留不动，1v1 仍走原逻辑。
+- 结算界面在 2v2（以及 2v1 的双人一侧）按人显示卡片：每人独立姓名、角色、评级、统计、称号、最佳一杆。我的座位排最前并标「我 / 队友 / 对手」（观战为 P1/P2），胜方两名队员都有胜者标与金色卡面；评级、称号与结算提示音取自己的座位。
+- 布局：≥1100px 四列一行（`.results-many`，最大宽 1800px）；<1100px 2×2；≤650px 竖屏单列；横屏手机 2×2 可滚动；竖屏按钮底部吸底。四列英文「RIVAL + WINNER」在窄卡片会按需换行，不压评级球。
+- 旧快照（该队有统计但无 `seatRecap`）按队伍数据回退；一旦该队有座位记录，未出杆队友显示 0。
+- 追加修复：提前打进 8 号球（非清台阶段）现在也计 1 次犯规，与个人卡统计一致；中途加入观战者点「再来一局」时会清空旧的 `initialMatch` 等快照，避免把上一局状态带进新局。
+- `scripts/check-recap.ts` 增至 15 项：新增座位归属/犯规/最佳一杆、快照与按队回退、个人评级与胜方加分。
+- 已知未改（历史遗留）：斯诺克争黑阶段打进最后一颗黑球追平时，结算快照把 `currentBreak` 清零，`bestBreak` 会少算这杆的 7 分（队伍/个人统计都有）；「最佳一杆」仍只记录高光或技能球，普通单球不记，这是原设计。
+
+### 背景音乐与分项声音开关（2026-12-29）
+- 局外循环 K，局内随机播放 b、Come Together、L。每次进入对局重新洗牌，避开本次会话上次离场时的曲目。每轮三首不重复，跨轮不连播同一首。进出场交叉淡化 1 秒，回到局外续播 K。默认音量 0.4。
+- 原曲位于项目同级的 music/。public/music/ 下四首播放版以固定增益统一至 -16.5 LUFS，最高真峰值 -1.9 dBTP。L 已剪去末尾 7 秒，保留段最后 1.2 秒淡出。重新导出时从原曲处理。
 - 设置里两个独立开关：`音效`（控制全部合成音效与导流带音效）和`背景音乐`（关闭即暂停，重开从原位置继续），分别存 localStorage `skill-billiards-sfx-enabled` / `skill-billiards-music-enabled`，刷新后保留；HUD 的静音按钮仍只管音效。设置弹窗加了最大高度与内部滚动，横屏手机可点到新增开关。
-- `scripts/check-music.ts`（`npm run check:music`，8 组）：真实 MP3 资源、空局内列表静音、多曲顺序轮换与回绕、单曲重播、切场景、暂停/原位恢复、自动播放被拒后手势重试。
+- scripts/check-music.ts（npm run check:music）覆盖资源、随机轮换、切场淡化、快速切换、原位恢复与自动播放重试。
 
 ### 跳球削弱（2026-12-27）
 - 目的：保留跳球的“越过障碍球”特点，但让它更像一次有代价的控球手段，不再满力横跨整桌。
@@ -78,6 +87,7 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 验证与限制
 
+- 最近一次验证（2v2 个人结算面板，2026-12-29 22:12）：`tsc -b`、`npm run check`（含 `check-recap` 15 项、`check-highlights`、`check-music` 等全部通过）、`npm run build` 通过。Playwright 目检 30 项：2v2 中英文、旧快照回退、1v1 回归、斯诺克、观战，1920×1080 / 1366×768 / 1440×900 / 1280×720 / 2560×1440 桌面四列单行单屏，1024×768 / 768×1024 2×2，390×844 单列，844×390 横屏 2×2 可滚动；边界 17 项：1100–1440 宽度下英文胜/败方视角标签按需换行、不压评级球。临时 QA 脚本与截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交。
 - 最近一次验证（提交比赛结算/评级改动 + 背景音乐 + 独立开关时，2026-12-28 18:25）：`tsc -b`、`npm run check`（含 `check-recap` 12 项、`check-highlights` 16 项、`check-music` 8 组等）、`npm run build` 全部通过。注意：比赛结算界面与重调后的音效尚未单独做浏览器目检/听感验收，只经过自动检查与构建。
 - 背景音乐验证（2026-12-28 16:36）：Playwright 14 项通过：主界面主题解码时长 195.7 秒、首次手势起播、设置两开关互不影响、音乐暂停原位恢复、刷新后记住关闭状态、进入对局停主界面曲且返回恢复、中英文标签、844×390 横屏手机可滚动点到音乐开关。控制台只有仓库原有的 `favicon.ico` 404，与本次无关。临时 QA 脚本与截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\qa-music.mjs`，不在仓库内。
 - 常用脚本补充：`npm.cmd run check:music` 单独校验背景音乐播放器与资源；`check-recap` 目前通过 `npm run check` 末尾执行，没有单独的 npm 别名。
@@ -88,7 +98,8 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 下一步
 
-- 局内音乐素材就绪后，把曲目对象加进 `src/audio/musicPlayer.ts` 的 `MUSIC_PLAYLISTS.match` 即可开启局内轮换；若想调主界面音乐音量，改 `MusicPlayer` 的默认音量 0.4。
+- 曲目与淡化时间见 src/audio/musicPlayer.ts 的 MUSIC_PLAYLISTS 和 MUSIC_CROSSFADE_MS。
+- 如需修斯诺克争黑单杆最高分漏记：在 snookerRules 争黑返回里携带清零前的 `nextBreak`，`RecapShot`/`accumulateRecap` 优先用它更新 `bestBreak`，并补个人+队伍统计断言。
 - 继续等用户实际打几局 2v2 与技能飘字的反馈；若还有异常，优先确认是哪个角色/技能与哪颗球（己方花色还是对手花色）。
 - 文案以 `docs/角色选角文案.md` 为准；改文案后跑 `npm run check`，确认冷却不回到 bullets 中。
 - 新功能或改文案后优先跑 `npm run check`；涉及界面再跑本地浏览器验证并看桌面、横屏手机、竖屏手机三种尺寸。

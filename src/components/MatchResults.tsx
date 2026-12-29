@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Anchor, ArrowLeft, Bomb, ChevronsRight, Clock3, Crown, Eye, Flame, Ghost, Layers, RotateCcw, Snowflake, Sparkles, Zap } from 'lucide-react';
+import { Anchor, ArrowLeft, Bomb, ChevronsRight, Clock3, Crown, Eye, Flame, Ghost, Layers, RotateCcw, Snowflake, Zap } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { TRANSLATIONS, type Locale } from '../i18n/translations';
-import { getGrade, getSideRecap } from '../matchRecap';
+import { getGrade, getSeatGrade, getSeatRecap, getSideRecap, type BestShot, type SideRecap } from '../matchRecap';
+import type { TeamSeatId } from '../network/types';
 import { formatCharacterName } from '../skills/skillManager';
 import type { CharacterId, MatchState, PlayerId } from '../types/game';
 import './matchResults.css';
@@ -13,7 +14,7 @@ const identity = {
   mikasa: ['#51e6a8', Anchor], celeste: ['#ee91fc', ChevronsRight],
 } as const;
 
-type Member = { name: string; characterId: CharacterId; isMe?: boolean };
+type Member = { seatId?: TeamSeatId; name: string; characterId: CharacterId; isMe?: boolean };
 interface Props {
   match: MatchState;
   characters: Record<PlayerId, CharacterId>;
@@ -28,11 +29,9 @@ interface Props {
   replay: () => void;
 }
 
-function accolade(match: MatchState, id: PlayerId, zh: boolean) {
-  const r = getSideRecap(match, id);
-  const { shotsTaken, foulsCommitted } = match.players[id];
+function accolade(r: SideRecap, shotsTaken: number, foulsCommitted: number, snooker: boolean, zh: boolean) {
   const choices: [number, string, string][] = [
-    [match.snooker && r.bestBreak >= 15 ? r.bestBreak / 5 : 0, '得分指挥家', 'In Rhythm'],
+    [snooker && r.bestBreak >= 15 ? r.bestBreak / 5 : 0, '得分指挥家', 'In Rhythm'],
     [r.maxPots >= 2 ? r.maxPots * 1.7 : 0, '一杆多响', 'Pocket Party'],
     [r.banks * 2.6, '借墙高手', 'Rail Whisperer'],
     [r.skillPots * 2.4, '绝招入袋', 'Signature Touch'],
@@ -47,19 +46,84 @@ function accolade(match: MatchState, id: PlayerId, zh: boolean) {
   return best[zh ? 1 : 2];
 }
 
+function Laurel() {
+  return <svg className="rs-laurel" viewBox="0 0 27 32" fill="currentColor" aria-hidden="true">
+    <path d="M24 30Q3 23 8 5Q4 23 24 29Z"/>
+    <path d="M8 9Q6 4 12 0Q12 5 8 9M7 16Q1 13 2 6Q7 9 7 16M8 17Q8 10 14 8Q13 14 8 17M11 23Q3 22 0 15Q7 17 11 23M12 23Q9 17 16 14Q16 19 12 23M19 29Q10 31 5 24Q14 24 19 29M19 28Q13 24 19 19Q21 23 19 28"/>
+  </svg>;
+}
+
+// Keep frame updates local to the two rows of primary numbers.
+function ResultStats({ stats, instant }: { stats: [string, number, string?][]; instant: boolean }) {
+  const [progress, setProgress] = useState(0);
+  useEffect(() => {
+    if (instant) return;
+    const start = performance.now() + 430;
+    let frame: number;
+    function update(now: number) {
+      const t = Math.min(1, Math.max(0, (now - start) / 320));
+      setProgress(1 - (1 - t) ** 2);
+      if (t < 1) frame = requestAnimationFrame(update);
+    }
+    const timer = window.setTimeout(() => { frame = requestAnimationFrame(update); }, 420);
+    return () => {
+      window.clearTimeout(timer);
+      cancelAnimationFrame(frame);
+    };
+  }, [instant]);
+  return <div className="rs-stats">{stats.map(([label, value, prefix = '']) =>
+    <div key={label}>
+      <b aria-hidden="true">{prefix}{instant ? value : Math.round(value * progress)}</b>
+      <span className="sr-only">{prefix}{value} </span>{label}
+    </div>
+  )}</div>;
+}
+
 export function MatchResults({ match, characters, teams, locale, seconds, online, me, ready, invited, back, replay }: Props) {
   const zh = locale === 'zh';
   const { modal, online: room } = TRANSLATIONS[locale];
   const dialog = useRef<HTMLDialogElement>(null);
+  const [reduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [skip, setSkip] = useState(false);
   const winner = match.winner!;
   const sides: PlayerId[] = me === 2 ? [2,1] : [1,2];
   const snooker = match.snooker;
   const title = !me ? 'MATCH COMPLETE' : me === winner ? 'VICTORY!' : 'GOOD GAME';
-  const roster = (id: PlayerId) => teams[id] ?? [{ name: match.players[id].name, characterId: characters[id] }];
+  const roster = (id: PlayerId): Member[] => teams[id] ?? [{ name: match.players[id].name, characterId: characters[id] }];
   const name = (id: PlayerId) => roster(id).map(m => m.name).join(' / ');
-  const grades = (me ? [me] : sides).map(id => getGrade(match,id));
-  const grade = grades.includes('S+') ? 'S+' : grades.includes('S') ? 'S' : grades[0];
+  const paired = (id: PlayerId) => (teams[id]?.length ?? 0) > 1;
+  // 2v2 (and 2v1): one card per person, with that seat's own totals. 1v1 keeps exactly two team cards.
+  const cards = sides.flatMap(teamId =>
+    roster(teamId)
+      .slice()
+      .sort((a, b) => Number(!!b.isMe) - Number(!!a.isMe))
+      .map((member, index) => {
+        const p = match.players[teamId];
+        const seat = paired(teamId) && member.seatId ? member.seatId : null;
+        const seatRecap = seat ? getSeatRecap(match, seat, teamId) : null;
+        const r: SideRecap = seatRecap ?? getSideRecap(match, teamId);
+        const shotsTaken = seatRecap ? seatRecap.shotsTaken : p.shotsTaken;
+        const foulsCommitted = seatRecap ? seatRecap.foulsCommitted : p.foulsCommitted;
+        const shot: BestShot | undefined = seatRecap ? seatRecap.bestShot : match.bestShots?.[teamId];
+        return {
+          key: seat ?? `${teamId}-${index}`,
+          teamId,
+          member,
+          paired: paired(teamId),
+          won: winner === teamId,
+          recap: r,
+          shotsTaken,
+          foulsCommitted,
+          shot,
+          grade: seat ? getSeatGrade(match, seat, teamId) : getGrade(match, teamId),
+          award: accolade(r, shotsTaken, foulsCommitted, Boolean(snooker), zh),
+        };
+      })
+  );
+  const multiple = cards.length > 2;
+  const mine = cards.filter(c => c.member.isMe || (!c.paired && c.teamId === me));
+  const gradePool = (mine.length ? mine : cards).map(c => c.grade);
+  const grade = gradePool.includes('S+') ? 'S+' : gradePool.includes('S') ? 'S' : gradePool[0];
   const kind = !me ? 'local' : me === winner ? 'win' : 'good';
   useEffect(() => {
     const el = dialog.current!;
@@ -69,17 +133,18 @@ export function MatchResults({ match, characters, teams, locale, seconds, online
   }, []);
   useEffect(() => {
     if (skip) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const entry = reduced ? undefined : window.setTimeout(() => soundEngine.playResultEntry(kind), 60);
-    const stamp = window.setTimeout(() => soundEngine.playGradeReveal(grade), reduced ? 0 : 500);
+    const entry = reduced ? undefined : window.setTimeout(() => soundEngine.playResultEntry(kind), 110);
+    const stamp = window.setTimeout(() => soundEngine.playGradeReveal(grade), reduced ? 0 : 515);
+    const honor = reduced ? undefined : window.setTimeout(() => soundEngine.playHonorReveal(kind === 'good'), 840);
     return () => {
       window.clearTimeout(entry);
       window.clearTimeout(stamp);
+      window.clearTimeout(honor);
     };
-  }, [skip, kind, grade]);
+  }, [skip, kind, grade, reduced]);
   const duration = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2,'0')).join(':');
   return (
-    <dialog ref={dialog} className={'results' + (skip ? ' instant' : '')} aria-labelledby="result-title"
+    <dialog ref={dialog} style={{ '--winner-side': sides[0] === winner ? -1 : 1 } as CSSProperties} className={'results' + (multiple ? ' results-many' : '') + (skip ? ' instant' : '')} aria-labelledby="result-title"
       onCancel={e => { e.preventDefault(); setSkip(true); }}
       onClick={() => setSkip(true)} onKeyDown={() => setSkip(true)}>
       <div className="rs-wrap">
@@ -92,15 +157,10 @@ export function MatchResults({ match, characters, teams, locale, seconds, online
           <h2 id="result-title" className={!me ? "silver" : me === winner ? "gold" : "blue"} tabIndex={-1}>{title}</h2>
           <div className="rs-win"><Crown/>{zh ? name(winner) + ' 获胜' : name(winner) + ' wins'}{snooker && '  ·  ' + snooker.scores[winner] + ' – ' + snooker.scores[winner === 1 ? 2 : 1]}</div>
         </header>
-        <div className="rs-grid">
-          {sides.map(id => {
-            const r = getSideRecap(match, id);
-            const p = match.players[id];
-            const members = roster(id).slice().sort((a,b) => Number(!!b.isMe) - Number(!!a.isMe));
-            const [accent, Icon] = identity[members[0].characterId];
-            const grade = getGrade(match,id);
-            const award = accolade(match,id,zh);
-            const shot = match.bestShots?.[id];
+        <div className={'rs-grid' + (multiple ? ' rs-grid-many' : '')} style={{ '--cols': cards.length } as CSSProperties}>
+          {cards.map(card => {
+            const { teamId, member, paired, recap: r, grade, award, shot } = card;
+            const [accent, Icon] = identity[member.characterId];
             const moment = shot && [
               shot.bank && (zh ? '翻袋' : 'Bank'),
               shot.pots > 1 && (zh ? '一杆' + shot.pots + '球' : shot.pots + ' pots'),
@@ -108,36 +168,44 @@ export function MatchResults({ match, characters, teams, locale, seconds, online
               shot.skill && (zh ? '技能进球' : 'Skill pot'),
               shot.finish && (zh ? '收官' : 'Finish'),
             ].filter(Boolean).slice(0, 3).join(' · ');
-            const stats = [
-              [zh ? '合法进球' : 'Pots', r.pots], [zh ? '最高连击' : 'Best combo', '×' + r.bestCombo],
+            const stats: [string, number, string?][] = [
+              [zh ? '合法进球' : 'Pots', r.pots], [zh ? '最高连击' : 'Best combo', r.bestCombo, '×'],
               [zh ? '单杆最多' : 'Most in one', r.maxPots], [zh ? '高光杆数' : 'Highlights', r.highlights],
             ];
-            return <article key={id} style={{ '--accent': accent } as CSSProperties}>
+            const tag = member.isMe
+              ? zh ? '我' : 'YOU'
+              : paired
+                ? me === teamId
+                  ? zh ? '队友' : 'ALLY'
+                  : me ? zh ? '对手' : 'RIVAL' : 'P' + teamId
+                : me === teamId ? zh ? '我' : 'YOU' : 'P' + teamId;
+            return <article key={card.key} className={card.won ? 'rs-winner' : undefined} style={{ '--accent': accent } as CSSProperties}>
               <div className="rs-top">
                 <Icon className="rs-water" strokeWidth={1.25}/>
                 <div className="rs-id">
-                  <div className="rs-tag">{me === id ? members.length > 1 ? zh ? '我方' : 'MY TEAM' : zh ? '我' : 'YOU' : 'P' + id}
-                    {winner === id && <b><Crown/>{zh ? '胜者' : 'WINNER'}</b>}</div>
-                  <h3 title={name(id)}>{members.map(m => m.name).join(' / ')}</h3>
-                  <div className="rs-hero">{members.map(({characterId: c},i) => {
-                    const [color, Mark] = identity[c];
-                    return <span key={i} style={{color}}><Mark/>{formatCharacterName(c,locale)}</span>;
-                  })}</div>
+                  <div className="rs-tag">{tag}
+                    {card.won && <b><Crown/>{zh ? '胜者' : 'WINNER'}</b>}</div>
+                  <h3 title={member.name}>{member.name}</h3>
+                  <div className="rs-hero">
+                    <span style={{color: accent}}><Icon/>{formatCharacterName(member.characterId, locale)}</span>
+                  </div>
                 </div>
                 <div className={'rs-grade' + (grade.startsWith('S') ? ' rare' : '')} aria-label={(zh ? '评级 ' : 'Grade ') + grade}>
-                  <strong>{grade}</strong>
+                  <strong>{grade[0]}{grade === 'S+' && <sup>+</sup>}</strong>
                 </div>
               </div>
-              <div className="rs-stats">{stats.map(([label,value]) => <div key={label}><b>{value}</b>{label}</div>)}</div>
+              <ResultStats stats={stats} instant={skip || reduced} />
               <div className="rs-detail">
                 {snooker && <span>{zh ? '最高单杆' : 'Break'} <b>{r.bestBreak}</b></span>}
                 <span>{zh ? '翻袋' : 'Banks'} <b>{r.banks}</b></span>
                 <span>{zh ? '技能进球' : 'Skill pots'} <b>{r.skillPots}</b></span>
-                <span>{zh ? '出杆' : 'Shots'} <b>{p.shotsTaken}</b></span>
-                <span>{zh ? '犯规' : 'Fouls'} <b>{p.foulsCommitted}</b></span>
+                <span>{zh ? '出杆' : 'Shots'} <b>{card.shotsTaken}</b></span>
+                <span>{zh ? '犯规' : 'Fouls'} <b>{card.foulsCommitted}</b></span>
               </div>
-              {shot && <div className="rs-moment"><Zap/>{zh ? '第 ' + shot.number + ' 杆' : 'Shot ' + shot.number}　{moment}</div>}
-              <div className="rs-award"><strong><Sparkles/>{award}</strong></div>
+              <div className="rs-honors">
+                <div className="rs-award"><strong><Laurel/>{award}<Laurel/></strong></div>
+                {shot && <div className="rs-moment"><Zap/><span>{zh ? '第 ' + shot.number + ' 杆' : 'Shot ' + shot.number}</span>　{moment}</div>}
+              </div>
             </article>;
           })}
         </div>

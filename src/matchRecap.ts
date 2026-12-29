@@ -45,16 +45,59 @@ export interface BestShot extends ShotHighlightDetail {
   skill: boolean;
 }
 
+/** Personal totals for one seat in team modes. Stored on MatchState.seatRecap keyed by seat id. */
+export interface SeatRecap extends SideRecap {
+  shotsTaken: number;
+  foulsCommitted: number;
+  bestShot?: BestShot;
+}
+
+export const EMPTY_SEAT_RECAP: Readonly<SeatRecap> = Object.freeze({
+  ...EMPTY_SIDE_RECAP,
+  shotsTaken: 0,
+  foulsCommitted: 0,
+  bestShot: undefined,
+});
+
+/**
+ * Personal totals for one seat. Until a team has any seatRecap entry (old snapshot),
+ * both its cards fall back to the team totals; once it does, a missing teammate entry
+ * only means that teammate has not taken a stroke yet.
+ */
+export function getSeatRecap(match: MatchState, seatId: string, team: PlayerId): SeatRecap {
+  const saved = match.seatRecap?.[seatId];
+  if (saved) return { ...saved, bestShot: saved.bestShot ? { ...saved.bestShot } : undefined };
+  const teamKeyPrefix = team === 1 ? '1' : '2';
+  const teamTracked = Boolean(
+    match.seatRecap && Object.keys(match.seatRecap).some((key) => key.startsWith(teamKeyPrefix))
+  );
+  if (teamTracked) return { ...EMPTY_SEAT_RECAP };
+  const sideShot = match.bestShots?.[team];
+  return {
+    ...getSideRecap(match, team),
+    shotsTaken: match.players[team].shotsTaken,
+    foulsCommitted: match.players[team].foulsCommitted,
+    bestShot: sideShot ? { ...sideShot } : undefined,
+  };
+}
+
+function weight(shot: BestShot): number {
+  return 3 * (shot.pots - 1) + 2 * Number(shot.bank) +
+    Number(shot.skill) + Math.min(6, shot.combo - 1) + Number(shot.finish);
+}
+
+function betterShot(previous: BestShot | undefined, candidate: BestShot): BestShot {
+  return previous && weight(previous) > weight(candidate) ? previous : candidate;
+}
+
 // Keep one real stroke per side, never combine maxima from different shots.
 export function recordBestShot(before: MatchState, after: MatchState, id: PlayerId,
   detail: ShotHighlightDetail, skill: boolean): MatchState['bestShots'] {
   if (!detail.pots || (!skill && !isShotHighlight(detail))) return before.bestShots;
   const shot = { ...detail, number: after.players[id].shotsTaken, skill };
   const previous = before.bestShots?.[id];
-  const weight = (s: BestShot) => 3 * (s.pots - 1) + 2 * Number(s.bank) +
-    Number(s.skill) + Math.min(6, s.combo - 1) + Number(s.finish);
-  if (previous && weight(previous) > weight(shot)) return before.bestShots;
-  return { ...before.bestShots, [id]: shot };
+  const chosen = betterShot(previous, shot);
+  return chosen === previous ? before.bestShots : { ...before.bestShots, [id]: chosen };
 }
 
 export interface RecapShot {
@@ -78,23 +121,8 @@ export interface RecapShot {
   detail: ShotHighlightDetail;
 }
 
-/**
- * Accumulates one authoritative stroke settlement. Fouls (including illegal eight-ball
- * losses and break-shot fouls) add nothing. A legal game-ending eight-ball is a normal
- * scoring shot and is included. Free airborne grapple maneuvers never reach this function
- * because they are not strokes.
- */
-export function accumulateRecap(
-  prev: MatchState['recap'],
-  shot: RecapShot
-): Record<PlayerId, SideRecap> {
-  const next: Record<PlayerId, SideRecap> = {
-    1: prev?.[1] ? { ...prev[1] } : { ...EMPTY_SIDE_RECAP },
-    2: prev?.[2] ? { ...prev[2] } : { ...EMPTY_SIDE_RECAP },
-  };
-  if (shot.isFoul) return next;
-
-  const side = next[shot.shooterId];
+/** Adds one legal stroke's scoring totals to a private copy `side`. */
+function addLegalShot(side: SideRecap, shot: RecapShot): void {
   const pots = Math.max(0, Math.floor(shot.scoredCount));
   side.pots += pots;
   side.maxPots = Math.max(side.maxPots, pots);
@@ -126,8 +154,52 @@ export function accumulateRecap(
 
   // shotSettlement is de-duplicated by its caller, so each highlight stroke adds once.
   if (isShotHighlight(shot.detail)) side.highlights += 1;
+}
 
+/**
+ * Accumulates one authoritative stroke settlement. Fouls (including illegal eight-ball
+ * losses and break-shot fouls) add nothing. A legal game-ending eight-ball is a normal
+ * scoring shot and is included. Free airborne grapple maneuvers never reach this function
+ * because they are not strokes.
+ */
+export function accumulateRecap(
+  prev: MatchState['recap'],
+  shot: RecapShot
+): Record<PlayerId, SideRecap> {
+  const next: Record<PlayerId, SideRecap> = {
+    1: prev?.[1] ? { ...prev[1] } : { ...EMPTY_SIDE_RECAP },
+    2: prev?.[2] ? { ...prev[2] } : { ...EMPTY_SIDE_RECAP },
+  };
+  if (!shot.isFoul) addLegalShot(next[shot.shooterId], shot);
   return next;
+}
+
+/**
+ * Per-seat settlement for team modes: every stroke counts toward the shooter's own shot
+ * total, fouls add only to their foul total, and scoring totals / best shot stay with the
+ * seat that actually took the stroke.
+ */
+export function accumulateSeatRecap(
+  prev: MatchState['seatRecap'],
+  seatId: string,
+  shot: RecapShot,
+  skillPot: boolean
+): NonNullable<MatchState['seatRecap']> {
+  const current = prev?.[seatId] ?? { ...EMPTY_SEAT_RECAP };
+  const next: SeatRecap = {
+    ...current,
+    shotsTaken: current.shotsTaken + 1,
+    foulsCommitted: current.foulsCommitted + (shot.isFoul ? 1 : 0),
+  };
+  if (!shot.isFoul) addLegalShot(next, shot);
+  if (shot.detail.pots && (skillPot || isShotHighlight(shot.detail))) {
+    next.bestShot = betterShot(current.bestShot, {
+      ...shot.detail,
+      number: next.shotsTaken,
+      skill: skillPot,
+    });
+  }
+  return { ...prev, [seatId]: next };
 }
 
 /**
@@ -153,11 +225,8 @@ export const GRADE_TUNING = {
 
 export type SideGrade = 'S+' | 'S' | 'A' | 'B' | 'C';
 
-export function getGrade(match: MatchState, id: PlayerId): SideGrade {
-  const r = getSideRecap(match, id);
+function gradeFor(r: SideRecap, won: boolean, snooker: boolean): SideGrade {
   const t = GRADE_TUNING;
-  const snooker =
-    (match.ruleMode ?? (match.snooker ? 'snooker' : 'eight_ball')) === 'snooker';
   const score =
     r.pots * t.perPot +
     r.bestBreak *
@@ -167,11 +236,24 @@ export function getGrade(match: MatchState, id: PlayerId): SideGrade {
     r.banks * t.perBank +
     Math.min(Math.max(0, r.skillPots), t.skillPotCap) * t.perSkillPot +
     r.highlights * t.perHighlight +
-    (match.winner === id ? t.winBonus : 0);
+    (won ? t.winBonus : 0);
 
   if (score >= t.sPlusAt) return 'S+';
   if (score >= t.sAt) return 'S';
   if (score >= t.aAt) return 'A';
   if (score >= t.bAt) return 'B';
   return 'C';
+}
+
+function isSnookerMatch(match: MatchState): boolean {
+  return (match.ruleMode ?? (match.snooker ? 'snooker' : 'eight_ball')) === 'snooker';
+}
+
+export function getGrade(match: MatchState, id: PlayerId): SideGrade {
+  return gradeFor(getSideRecap(match, id), match.winner === id, isSnookerMatch(match));
+}
+
+/** Grade from a seat's own totals; both seats of the winning team receive the win bonus. */
+export function getSeatGrade(match: MatchState, seatId: string, team: PlayerId): SideGrade {
+  return gradeFor(getSeatRecap(match, seatId, team), match.winner === team, isSnookerMatch(match));
 }

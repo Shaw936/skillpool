@@ -1,6 +1,6 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import { soundEngine } from '../audio/soundEngine';
-import { accumulateRecap, recordBestShot } from '../matchRecap';
+import { accumulateRecap, accumulateSeatRecap, recordBestShot } from '../matchRecap';
 import { filterOwnTargetPotIds, findSkillPot } from '../skillPot';
 import { drawSkillPot, type SkillPotMark } from '../renderer/skillPotMark';
 import { pollGuideAudition } from '../audio/guideAudition';
@@ -3321,24 +3321,30 @@ export function BilliardsCanvas({
           // Accumulate settlement totals onto the authoritative next state (synced with match).
           // Duplicate settlements and the free airborne Mikasa grapple never reach here.
           if (!shotSettlement.duplicate && shotSettlement.detail) {
+            const recapShot = {
+              ruleMode: ruleModeRef.current,
+              shooterId: prevShooterId,
+              before: matchRef.current,
+              after: evaluation.nextState,
+              balls: ballsRef.current,
+              character,
+              skillActive,
+              isFoul: evaluation.isFoul,
+              scoredCount: evaluation.legallyPocketedOwnCount,
+              scoredBallIds,
+              telemetry: telemetryRef.current,
+              detail: shotSettlement.detail,
+            };
+            // 2v2: remember which seat actually took this stroke before the turn rotates below.
+            const shooterSeat = sess?.seats ? activeSeatByTeamRef.current[prevShooterId] : null;
             evaluation.nextState = {
               ...evaluation.nextState,
               bestShots: recordBestShot(matchRef.current, evaluation.nextState, prevShooterId,
                 shotSettlement.detail, Boolean(skillPot)),
-              recap: accumulateRecap(matchRef.current.recap, {
-                ruleMode: ruleModeRef.current,
-                shooterId: prevShooterId,
-                before: matchRef.current,
-                after: evaluation.nextState,
-                balls: ballsRef.current,
-                character,
-                skillActive,
-                isFoul: evaluation.isFoul,
-                scoredCount: evaluation.legallyPocketedOwnCount,
-                scoredBallIds,
-                telemetry: telemetryRef.current,
-                detail: shotSettlement.detail,
-              }),
+              recap: accumulateRecap(matchRef.current.recap, recapShot),
+              ...(shooterSeat ? {
+                seatRecap: accumulateSeatRecap(matchRef.current.seatRecap, shooterSeat, recapShot, Boolean(skillPot)),
+              } : {}),
             };
           }
 

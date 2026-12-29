@@ -1031,7 +1031,13 @@ export default function App() {
               seats: payload.seats ?? prev.seats,
               activeSeatByTeam: payload.activeSeatByTeam ?? prev.activeSeatByTeam,
               initialBalls: nextBalls,
+              // A rematch starts a fresh match; drop any mid-match snapshot kept for spectators.
+              initialMatch: undefined,
+              initialSkills: undefined,
               initialSeatSkills: undefined,
+              initialFrostDomain: undefined,
+              initialRezeBombs: undefined,
+              initialRudeusSavedClones: undefined,
               initialConveyorBelts: [],
               initialConveyorPreview: null,
             }
@@ -1104,7 +1110,12 @@ export default function App() {
             ...prev,
             activeSeatByTeam: startSeats,
             initialBalls: nextBalls,
+            initialMatch: undefined,
+            initialSkills: undefined,
             initialSeatSkills: undefined,
+            initialFrostDomain: undefined,
+            initialRezeBombs: undefined,
+            initialRudeusSavedClones: undefined,
             initialConveyorBelts: [],
             initialConveyorPreview: null,
           }

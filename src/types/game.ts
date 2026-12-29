@@ -1,4 +1,4 @@
-import type { SideRecap, BestShot } from '../matchRecap';
+import type { SideRecap, BestShot, SeatRecap } from '../matchRecap';
 
 export interface Vec2 {
   x: number;
@@ -359,6 +359,8 @@ export interface MatchState {
   /** Per-side settlement totals accumulated on the authoritative match and synced with it */
   recap?: Record<PlayerId, SideRecap>;
   bestShots?: Partial<Record<PlayerId, BestShot>>;
+  /** Per-seat personal totals in team modes, keyed by seat id ('1a' | '1b' | '2a' | '2b') */
+  seatRecap?: Record<string, SeatRecap>;
   /** Short-lived highlight toast synced across online peers */
   eventToast?:
     | 'dominant_streak'

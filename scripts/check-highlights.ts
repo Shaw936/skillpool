@@ -893,6 +893,9 @@ check('highlight SFX shares mute/master gain, raises pitch with combo, and ends 
 
 check('result cues share mute and S / S+ add distinct layers', () => {
   soundEngine.setMuted(false);
+  startedOscillators.length = 0;
+  soundEngine.playHonorReveal(true);
+  assert.ok(startedOscillators.length > 0);
   const counts = (['A', 'S', 'S+'] as const).map(grade => {
     startedOscillators.length = 0;
     soundEngine.playGradeReveal(grade);
@@ -903,6 +906,7 @@ check('result cues share mute and S / S+ add distinct layers', () => {
   startedOscillators.length = 0;
   soundEngine.playGradeReveal('S+');
   soundEngine.playResultEntry('win');
+  soundEngine.playHonorReveal(false);
   assert.equal(startedOscillators.length, 0);
 });
 

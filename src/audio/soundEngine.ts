@@ -822,8 +822,8 @@ class BilliardsSoundEngine {
       const t = ctx.currentTime;
       const soft = kind === 'good';
       this.rush(ctx, out, t, .29, soft ? .15 : .21, .75, 320, 2900);
-      this.rush(ctx, out, t + .07, .3, .13, -.65, 470, 1800);
-      this.hit(ctx, out, t + .18, soft ? 580 : 255, soft ? 515 : 102, soft ? .105 : .21, .27);
+      this.rush(ctx, out, t + .09, .3, .13, -.65, 470, 1800);
+      this.hit(ctx, out, t + .18, soft ? 580 : 255, soft ? 515 : 155, soft ? .105 : .18, .27);
       if (kind === 'win') this.hit(ctx, out, t + .205, 1780, 1720, .066, .41);
     });
   }
@@ -844,6 +844,17 @@ class BilliardsSoundEngine {
         this.hit(ctx, out, t + .14, 186, 64, .096, .38);
         this.hit(ctx, out, t + .19, 1850, 1820, .038, .54);
       }
+    });
+  }
+
+  /** A pair of quiet cue-tip taps with a short glass resonance as the title settles. */
+  public playHonorReveal(soft: boolean): void {
+    this.withRunningContext((ctx, out) => {
+      const t = ctx.currentTime;
+      const level = soft ? .085 : .115;
+      this.hit(ctx, out, t, 695, 590, level, .115, 'triangle');
+      this.hit(ctx, out, t + .064, 1060, 1020, level * .8, .22);
+      this.hit(ctx, out, t + .068, 2175, 2120, level * .34, .27);
     });
   }
 

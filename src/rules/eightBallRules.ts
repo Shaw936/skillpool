@@ -380,6 +380,7 @@ export function evaluateShot(
   // --- 3. Non-Break 8-Ball Pocketed (Instant Win or Instant Loss) ---
   if (eightPocketed) {
     if (!wasOnEightBall) {
+      nextPlayers[shooterId].foulsCommitted += 1;
       nextPlayers[shooterId].streakCount = 0;
       const reason = b.earlyEightLoss(shooter.name);
       return {
