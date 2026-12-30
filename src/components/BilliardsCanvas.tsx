@@ -93,6 +93,7 @@ import {
   disarmAllSkills,
   getOpponentGroup,
   onShotFiredSkillUpdate,
+  onTurnEndedSkillUpdate,
   reduceRudeusCooldown,
   refreshEsdeathCooldown,
   refreshLawrenceCooldown,
@@ -811,7 +812,6 @@ export function BilliardsCanvas({
     celesteBeltsRef.current = [];
     celestePreviewRef.current = null;
     celestePlacingRef.current = false;
-    celesteCastThisTurnRef.current = false;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
     celesteBeltContactsRef.current.clear();
@@ -957,8 +957,7 @@ export function BilliardsCanvas({
       ...skillsRef.current,
       [shooterId]: onShotFiredSkillUpdate(
         armedSkillForUpdate,
-        matchRef.current.ruleMode ?? 'eight_ball',
-        celesteCastThisTurnRef.current
+        matchRef.current.ruleMode ?? 'eight_ball'
       ),
     };
 
@@ -3321,6 +3320,11 @@ export function BilliardsCanvas({
           // Accumulate settlement totals onto the authoritative next state (synced with match).
           // Duplicate settlements and the free airborne Mikasa grapple never reach here.
           if (!shotSettlement.duplicate && shotSettlement.detail) {
+            const breakAfterShot =
+              'breakAfterShot' in evaluation &&
+              typeof evaluation.breakAfterShot === 'number'
+                ? evaluation.breakAfterShot
+                : undefined;
             const recapShot = {
               ruleMode: ruleModeRef.current,
               shooterId: prevShooterId,
@@ -3334,6 +3338,7 @@ export function BilliardsCanvas({
               scoredBallIds,
               telemetry: telemetryRef.current,
               detail: shotSettlement.detail,
+              ...(breakAfterShot !== undefined ? { breakAfterShot } : {}),
             };
             // 2v2: remember which seat actually took this stroke before the turn rotates below.
             const shooterSeat = sess?.seats ? activeSeatByTeamRef.current[prevShooterId] : null;
@@ -3581,12 +3586,22 @@ export function BilliardsCanvas({
               matchRef.current.phase === 'game_over'
             );
           }
-          // Once Madeline's casting turn ends (control passes to opponent), unfreeze her cooldown
-          // so shots & streaks on her next turn decrement cooldown normally.
+          // Madeline's cooldown settles once when her turn actually ends (control passes
+          // to the opponent): streak shots and pots never reduce it during her own turn.
           if (
             matchRef.current.currentPlayer !== prevShooterId &&
             matchRef.current.phase !== 'game_over'
           ) {
+            const settledSkill = onTurnEndedSkillUpdate(
+              skillsRef.current[prevShooterId],
+              celesteCastThisTurnRef.current
+            );
+            if (settledSkill !== skillsRef.current[prevShooterId]) {
+              skillsRef.current = {
+                ...skillsRef.current,
+                [prevShooterId]: settledSkill,
+              };
+            }
             celesteCastThisTurnRef.current = false;
           }
 
@@ -3831,9 +3846,7 @@ export function BilliardsCanvas({
 
       const cueBall = ballsRef.current.find((b) => b.id === 0);
       const currentShotMode = shotModeRef.current;
-      const previewPower = aimRef.current.isCharging
-        ? Math.max(0.18, aimRef.current.power)
-        : 0.6;
+      const previewPower = aimRef.current.isCharging ? aimRef.current.power : 0.6;
       const previewPowerMult = isLawrenceArmed
         ? GAME_CONFIG.skills.lawrence.powerMultiplier
         : 1;

@@ -236,6 +236,12 @@ export function createInitialSnookerMatchState(
 export interface SnookerEvaluationResult extends ShotEvaluationResult {
   /** Colored ball IDs (21..26) that must be respotted onto their spots after this shot */
   respotBallIds: number[];
+  /**
+   * Break points actually earned on this stroke when a rules-mandated reset hides
+   * them from nextState.snooker.currentBreak (respotted black tie or a Reze burn
+   * that ends the visit). Used by recap.
+   */
+  breakAfterShot?: number;
 }
 
 export interface EvaluateSnookerOptions {
@@ -418,6 +424,7 @@ export function evaluateSnookerShot(
     const pts = pocketedReds.length + (wasRezeBlast ? sumColorPts(pocketedColors) : 0);
     const totalCount = pocketedReds.length + (wasRezeBlast ? pocketedColors.length : 0);
     nextScores[shooterId] += pts;
+    const nextBreak = snooker.currentBreak + pts;
 
     // Scoring ONLY via Reze's Bomb Missile burn adds points cleanly, but does NOT grant streak/extra turn;
     // passive Table Bomb burns DO grant streak!
@@ -457,10 +464,10 @@ export function evaluateSnookerShot(
         legallyPocketedOwnCount: totalCount,
         isFoul: false,
         dominantStreakTriggered: false,
+        breakAfterShot: nextBreak,
       };
     }
 
-    const nextBreak = snooker.currentBreak + pts;
     nextPlayers[shooterId].streakCount += normalPocketedReds.length;
 
     const nextTargetPhase: 'red' | 'color' | 'endgame' =
@@ -525,6 +532,7 @@ export function evaluateSnookerShot(
     const effectiveRemainingReds = remainingRedsCount + respotRedsForLawrence.length;
     nextScores[shooterId] += pts;
     const nextTargetPhase: 'red' | 'endgame' = effectiveRemainingReds > 0 ? 'red' : 'endgame';
+    const nextBreak = snooker.currentBreak + pts;
 
     // Scoring ONLY via Reze's Bomb Missile burn adds points cleanly, but does NOT grant streak/extra turn;
     // passive Table Bomb burns DO grant streak!
@@ -563,10 +571,10 @@ export function evaluateSnookerShot(
         legallyPocketedOwnCount: totalCount,
         isFoul: false,
         dominantStreakTriggered: false,
+        breakAfterShot: nextBreak,
       };
     }
 
-    const nextBreak = snooker.currentBreak + pts;
     nextPlayers[shooterId].streakCount += normalPocketedColors.length;
     const nextTargetLabel = formatNextTargetLabel(nextTargetPhase, 21, locale);
 
@@ -664,6 +672,7 @@ export function evaluateSnookerShot(
           legallyPocketedOwnCount: pocketedColors.length,
           isFoul: false,
           dominantStreakTriggered: false,
+          breakAfterShot: nextBreak,
         };
       }
 
@@ -746,6 +755,7 @@ export function evaluateSnookerShot(
         legallyPocketedOwnCount: pocketedColors.length,
         isFoul: false,
         dominantStreakTriggered: false,
+        breakAfterShot: nextBreak,
       };
     }
 

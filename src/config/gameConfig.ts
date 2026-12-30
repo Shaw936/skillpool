@@ -117,6 +117,8 @@ export const GAME_CONFIG = {
       targetGuideMaxLength: 1400,
       cueDeflectionMaxLength: 260,
       limitByPower: true,
+      /** Normal shots always preview the reachable length at full power. */
+      useFullPower: true,
     } satisfies TrajectoryPreviewOptions,
     /** Yun skill preview: ghost pass-through + 1 rail warp (no target-ball yellow guide) */
     yunPreview: {
@@ -190,8 +192,12 @@ export const GAME_CONFIG = {
       cooldownShots: 3,
       /** Ready at match start */
       initialCooldown: 0,
-      /** Lateral perpendicular distance (px) from real cue ball center to each clone center */
-      cloneLateralOffset: 30,
+      /**
+       * Lateral perpendicular distance (px) from real cue ball center to each clone center.
+       * One ball diameter farther than the old 30px (~2px gap); clones now leave roughly
+       * one full ball width of clearance from the real cue ball at spawn.
+       */
+      cloneLateralOffset: 58,
     },
     esdeath: {
       id: 'esdeath' as const,

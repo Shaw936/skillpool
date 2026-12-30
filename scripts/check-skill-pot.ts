@@ -6,6 +6,7 @@ import {
   stepMikasaGrapple,
   stepPhysics,
 } from '../src/engine/physics';
+import { computeRudeusClonePreviews } from '../src/engine/trajectory';
 import type {
   ConveyorPhysicsContext,
   GhostConductionState,
@@ -218,7 +219,8 @@ check('the same rim ball without pocket enlargement is not captured or credited'
 // ---------------------------------------------------------------------------
 
 check('Rudeus clone contact seeds the struck ball and credits its real pot', () => {
-  const cue = makeBall(0, 530, 400, 0, -900);
+  const cloneOffset = GAME_CONFIG.skills.rudeus.cloneLateralOffset;
+  const cue = makeBall(0, 500 + cloneOffset, 400, 0, -900);
   const balls = [cue];
   spawnRudeusClones(balls, -Math.PI / 2);
   const leftClone = balls.find((b) => b.id === -1);
@@ -232,6 +234,44 @@ check('Rudeus clone contact seeds the struck ball and credits its real pot', () 
   assert.ok(telemetry.pocketedBallIds.includes(3), `ball 3 should be potted: ${telemetry.pocketedBallIds}`);
   assert.equal(findSkillPot('rudeus', true, [3], telemetry), 3);
   assert.equal(findSkillPot('rudeus', false, [3], telemetry), null);
+});
+
+check('Rudeus clones spawn one ball farther out and preview full-length guides', () => {
+  const r = GAME_CONFIG.physics.ballRadius;
+  const offset = GAME_CONFIG.skills.rudeus.cloneLateralOffset;
+  assert.ok(
+    offset - 2 * r >= 2 * r - 1e-9,
+    `clone edge gap ${offset - 2 * r} should be at least one ball diameter ${2 * r}`
+  );
+  const cue = makeBall(0, 120, 250);
+  const guides = computeRudeusClonePreviews(cue, 0, [cue]);
+  assert.equal(guides.length, 2, 'both unobstructed clones should preview');
+  for (const guide of guides) {
+    assert.ok(
+      Math.abs(Math.hypot(guide.position.x - cue.x, guide.position.y - cue.y) - offset) < 1e-6,
+      'guide clone should sit at the configured lateral spawn offset'
+    );
+    const first = guide.preview.cuePath[0];
+    const last = guide.preview.cuePath[guide.preview.cuePath.length - 1];
+    const len = Math.hypot(last.to.x - first.from.x, last.to.y - first.from.y);
+    assert.ok(len > 700, `clone guide should extend to the far rail, got ${len.toFixed(1)} px`);
+  }
+
+  const rightPos = guides[1].position;
+  const target = makeBall(3, 520, rightPos.y);
+  const aimed = computeRudeusClonePreviews(cue, 0, [cue, target]);
+  assert.equal(aimed.length, 2);
+  const ghost = aimed[1].preview.ghostBall;
+  assert.ok(ghost && Math.abs(ghost.x - (520 - 2 * r)) < 2, 'clone guide should mark its own contact point');
+  assert.equal(aimed[0].preview.hitBallId, null, 'the other clone should not hit the target');
+  assert.ok(
+    !aimed[0].preview.ghostBall || aimed[0].preview.ghostBall.x > 700,
+    'the other clone guide should continue to the far rail'
+  );
+
+  const blocked = computeRudeusClonePreviews(cue, 0, [cue, makeBall(4, guides[0].position.x, guides[0].position.y)]);
+  assert.equal(blocked.length, 1, 'a clone whose spawn spot is occupied should not be previewed');
+  assert.ok(blocked[0].position.x === guides[1].position.x);
 });
 
 check('the real cue ball potting the same ball without clones is not a Rudeus skill pot', () => {

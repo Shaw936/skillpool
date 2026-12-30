@@ -21,6 +21,7 @@ import {
   createInitialSkillState,
   formatCharacterName,
   onShotFiredSkillUpdate,
+  onTurnEndedSkillUpdate,
 } from '../src/skills/skillManager';
 import type { Ball, BallGroup, ConveyorBeltState } from '../src/types/game';
 
@@ -115,22 +116,35 @@ check('identity and initial state', () => {
   assert.equal(initial.cooldownRemaining, 0);
 });
 
-check('cast consumes the skill, freezes cooldown on the casting turn, then decrements normally on next turn', () => {
+check('cast consumes the skill; pots/streaks never tick cooldown, only non-cast turn end does', () => {
   const armed = { ...createInitialSkillState('celeste'), isArmed: true };
   const shot = computeShotExecutionParams(armed, 0.42, 0.8);
   assert.equal(shot.triggeredSkill, 'celeste');
   assert.equal(shot.powerMultiplier, 1);
-  let state = onShotFiredSkillUpdate(armed, 'eight_ball', false);
+  let state = onShotFiredSkillUpdate(armed, 'eight_ball');
   assert.equal(state.isArmed, false);
   assert.equal(state.cooldownRemaining, cooldownShots);
-  // Streak shots within the casting turn (freezeCelesteCooldown = true) must NOT reduce cooldown
-  state = onShotFiredSkillUpdate(state, 'eight_ball', true);
+  // Streak shots (including potting shots) within the casting turn must NOT reduce cooldown.
+  state = onShotFiredSkillUpdate(state, 'eight_ball');
   assert.equal(state.cooldownRemaining, cooldownShots);
-  // Once the casting turn has ended (next turn: freezeCelesteCooldown = false), shots & streaks decrement normally
-  state = onShotFiredSkillUpdate(state, 'eight_ball', false);
+  // Ending the casting turn starts the cooldown without decrementing it.
+  state = onTurnEndedSkillUpdate(state, true);
+  assert.equal(state.cooldownRemaining, cooldownShots);
+  // Next turn: even a multi-pot streak does not tick cooldown while it is happening.
+  state = onShotFiredSkillUpdate(state, 'eight_ball');
+  assert.equal(state.cooldownRemaining, cooldownShots);
+  state = onShotFiredSkillUpdate(state, 'eight_ball');
+  assert.equal(state.cooldownRemaining, cooldownShots);
+  // Only the end of that non-casting turn reduces it by exactly 1.
+  state = onTurnEndedSkillUpdate(state, false);
   assert.equal(state.cooldownRemaining, 1);
-  state = onShotFiredSkillUpdate(state, 'eight_ball', false);
+  state = onShotFiredSkillUpdate(state, 'eight_ball');
+  assert.equal(state.cooldownRemaining, 1);
+  state = onTurnEndedSkillUpdate(state, false);
   assert.equal(state.cooldownRemaining, 0);
+  // Other characters are untouched by the turn-end helper.
+  const lawrence = createInitialSkillState('lawrence');
+  assert.equal(onTurnEndedSkillUpdate(lawrence, false), lawrence);
 });
 
 check('belt may overhang table edges; only its anchor is clamped, and aiming never moves it', () => {

@@ -1,6 +1,6 @@
 # HANDOFF
 
-> 最后更新：2026-12-29。新对话先读这里；选角文案细稿见 `docs/角色选角文案.md`，实际运行状态以 `git status -sb` 和当前源码为准。
+> 最后更新：2026-12-30。新对话先读这里；选角文案细稿见 `docs/角色选角文案.md`，实际运行状态以 `git status -sb` 和当前源码为准。
 
 ## 当前状态
 
@@ -9,6 +9,14 @@
 - 当前已并入远端 2v2 联机更新（`42fb64f`、`6b3a6b4`，基于 `1262c1e`），并保留跳球/杰布森/播报/精彩球/技能飘字优化；提交与推送记录见 `git log`。
 
 ## 最近关键决定
+
+### 争黑单杆修复与平衡调整（2026-12-30）
+- 斯诺克争黑加赛：打进最后一颗黑球追平时，`SnookerEvaluationResult.breakAfterShot` 携带清零前的 `nextBreak`，`RecapShot.breakAfterShot` 传入结算，`addLegalShot` 优先用它更新 `bestBreak`；队伍与个人座位统计都保留这杆 7 分，下一回合仍从 0 开始。Reze 导弹灼烧导致换手/清零 `currentBreak` 的三个合法得分分支也补传 `breakAfterShot`。`check-recap` 新增队伍+座位回归断言（现 18 项）。
+- 鲁迪乌斯：`cloneLateralOffset` 30 → 58px（中心距多一个球径；母球与分身表面间距从约 2px 变为约 30px，约一个球）。新增 `computeRudeusClonePreviews`（`src/engine/trajectory.ts`）：按真实生成条件跳过被挡分身，为每个分身绘制完整普通辅助线（到首次碰撞/库边、落点幽灵球、短分离线），保持原有青绿色 `rgba(45, 212, 191, ...)` 不变；主瞄准线仍为白色。`check-skill-pot` 增至 32 项，覆盖间距与完整辅助线。
+- 杰布森普通球：`GAME_CONFIG.aim.jebsonPreview.useFullPower = true`，普通杆预览无论当前蓄力多少都按满力计算可滚距离（仍保留按力度截断的物理计算，测试用 `useFullPower:false` 单独校验）；跳球/弧线仍按当前力度预览。
+- 杰布森弧线球：`computeCurvePreview` 改为按真实物理的 60Hz × 16 子步（约 1/960s）积分，顺序与 `stepPhysics` 对齐（曲线加速→位置→碰撞→阻力/摩擦）；用连续线段-圆求交得到准确接触点和法线，目标球速度按 `v·n × (1+e)/2` 计算，并用共享 `traceRollingBallPath` 输出真实滚动距离/1 次碰库预测（`targetPath`），取代原固定 180px 方向提示；黄色目标球辅助线随之绘制。预览仍在母球首次碰库时停止，不模拟多库；蓄力时使用实际力度（不再抬高到 18% 下限）。`check-jebson` 增至 7 项，含全中/切球与 8% 低力度对照真实物理引擎。
+- 玛德琳：冷却改回“回合结束结算”——施放当回合及后续连杆（含连续进球）不逐杆减 CD；每个未施放的己方回合结束时减 1 杆（`onTurnEndedSkillUpdate`）。在换手结算、2v2 座位轮换/seatSkills 同步之前执行；每杆开始不再清 `celesteCastThisTurnRef`（只在换手/重置时清），避免施放回合连杆后误减。`check-celeste` 已更新相应断言。
+- 评分：`GRADE_TUNING.perSnookerFoul = 0.5`，仅斯诺克扣分；队伍评级用 `players[id].foulsCommitted`，个人座位评级用 `seatRecap[seat].foulsCommitted`。美式八球仅降低高评分门槛：S `23 → 20`、S+ `32 → 28`（约半档），B/A 门槛与斯诺克门槛不变。`check-recap` 已更新。
 
 ### 比赛结算与评级（2026-12-28）
 - 权威结算数据：`src/matchRecap.ts` 的 `accumulateRecap` 在每杆合法结算后累计 `MatchState.recap`（合法进球、最高连击、单杆最多进球、翻袋、技能进球、最高单杆、高光杆数），`recordBestShot` 每方保留一杆最佳表现；数据随 `MatchState` 进入联机快照，旧快照缺字段按 0 处理。犯规杆（含开球犯规与非法 8 号球）不计入；2v2 两名队友的贡献按出杆方归入同一队。
@@ -24,7 +32,7 @@
 - 旧快照（该队有统计但无 `seatRecap`）按队伍数据回退；一旦该队有座位记录，未出杆队友显示 0。
 - 追加修复：提前打进 8 号球（非清台阶段）现在也计 1 次犯规，与个人卡统计一致；中途加入观战者点「再来一局」时会清空旧的 `initialMatch` 等快照，避免把上一局状态带进新局。
 - `scripts/check-recap.ts` 增至 15 项：新增座位归属/犯规/最佳一杆、快照与按队回退、个人评级与胜方加分。
-- 已知未改（历史遗留）：斯诺克争黑阶段打进最后一颗黑球追平时，结算快照把 `currentBreak` 清零，`bestBreak` 会少算这杆的 7 分（队伍/个人统计都有）；「最佳一杆」仍只记录高光或技能球，普通单球不记，这是原设计。
+- 已知未改：「最佳一杆」仍只记录高光或技能球，普通单球不记，这是原设计。
 
 ### 背景音乐与分项声音开关（2026-12-29）
 - 局外循环 K，局内随机播放 b、Come Together、L。每次进入对局重新洗牌，避开本次会话上次离场时的曲目。每轮三首不重复，跨轮不连播同一首。进出场交叉淡化 1 秒，回到局外续播 K。默认音量 0.4。
@@ -87,6 +95,7 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 验证与限制
 
+- 最近一次验证（争黑单杆修复、鲁迪乌斯/杰布森/玛德琳/评分平衡，2026-12-30）：`tsc -b` 通过；`npm run check` 全部通过（`check-jebson` 7 项、`check-celeste` 29 项、`check-recap` 18 项、`check-skill-pot` 32 项等）；`npm run build` 通过。Playwright 目检：临时脚本 `qa-balance-visual.mjs` / `qa-balance-curve-hit.mjs`（位于 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交）无页面错误，截图 `shots\balance\` 确认鲁迪乌斯分身间距与青绿色完整辅助线、杰布森满力普通预览与弧线预览正常。DeepSeek 独立复查发现并修复：玛德琳连杆标记被每杆清除、Reze 无连击得分分支漏传 `breakAfterShot`、低力度弧线预览沿用 18% 下限；均已补断言。
 - 最近一次验证（2v2 个人结算面板，2026-12-29 22:12）：`tsc -b`、`npm run check`（含 `check-recap` 15 项、`check-highlights`、`check-music` 等全部通过）、`npm run build` 通过。Playwright 目检 30 项：2v2 中英文、旧快照回退、1v1 回归、斯诺克、观战，1920×1080 / 1366×768 / 1440×900 / 1280×720 / 2560×1440 桌面四列单行单屏，1024×768 / 768×1024 2×2，390×844 单列，844×390 横屏 2×2 可滚动；边界 17 项：1100–1440 宽度下英文胜/败方视角标签按需换行、不压评级球。临时 QA 脚本与截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交。
 - 最近一次验证（提交比赛结算/评级改动 + 背景音乐 + 独立开关时，2026-12-28 18:25）：`tsc -b`、`npm run check`（含 `check-recap` 12 项、`check-highlights` 16 项、`check-music` 8 组等）、`npm run build` 全部通过。注意：比赛结算界面与重调后的音效尚未单独做浏览器目检/听感验收，只经过自动检查与构建。
 - 背景音乐验证（2026-12-28 16:36）：Playwright 14 项通过：主界面主题解码时长 195.7 秒、首次手势起播、设置两开关互不影响、音乐暂停原位恢复、刷新后记住关闭状态、进入对局停主界面曲且返回恢复、中英文标签、844×390 横屏手机可滚动点到音乐开关。控制台只有仓库原有的 `favicon.ico` 404，与本次无关。临时 QA 脚本与截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\qa-music.mjs`，不在仓库内。
@@ -98,8 +107,9 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 下一步
 
+- 弧线球预览的已知边界：`computeCurvePreview` 为单杆目标预测，母球首次碰库即停止，不模拟多库路线或复杂球堆的二次碰撞传播；若实战反馈需要，可复用 `stepPhysics` 做缓存推演。
 - 曲目与淡化时间见 src/audio/musicPlayer.ts 的 MUSIC_PLAYLISTS 和 MUSIC_CROSSFADE_MS。
-- 如需修斯诺克争黑单杆最高分漏记：在 snookerRules 争黑返回里携带清零前的 `nextBreak`，`RecapShot`/`accumulateRecap` 优先用它更新 `bestBreak`，并补个人+队伍统计断言。
+- 收到结算/平衡实测反馈后，优先确认鲁迪乌斯分身可生成位置与杰布森弧线预测在球堆附近的表现。
 - 继续等用户实际打几局 2v2 与技能飘字的反馈；若还有异常，优先确认是哪个角色/技能与哪颗球（己方花色还是对手花色）。
 - 文案以 `docs/角色选角文案.md` 为准；改文案后跑 `npm run check`，确认冷却不回到 bullets 中。
 - 新功能或改文案后优先跑 `npm run check`；涉及界面再跑本地浏览器验证并看桌面、横屏手机、竖屏手机三种尺寸。

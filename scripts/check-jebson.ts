@@ -6,11 +6,17 @@ import {
   stepPhysics,
   strikeCueBall,
 } from '../src/engine/physics';
-import { computeRollingDistance, computeTrajectoryPreview } from '../src/engine/trajectory';
+import {
+  computeCurvePreview,
+  computeRollingDistance,
+  computeTrajectoryPreview,
+} from '../src/engine/trajectory';
 import type { Ball, BallGroup, TrajectorySegment } from '../src/types/game';
 
 const P = GAME_CONFIG.physics;
 const JEB = GAME_CONFIG.aim.jebsonPreview;
+/** Same guide with the old power-sensitive truncation, for physics-cut checks. */
+const POWERED_JEB = { ...JEB, useFullPower: false };
 let passed = 0;
 
 function check(name: string, fn: () => void): void {
@@ -57,7 +63,7 @@ check('Jebson target guide stops where a 50%-power full hit actually stops', () 
     cue,
     0,
     [cue, target],
-    JEB,
+    POWERED_JEB,
     TABLE_GEOMETRY,
     null,
     false,
@@ -91,7 +97,7 @@ check('cut shots get a shorter target guide than full hits at the same power', (
     fullCue,
     0,
     [fullCue, fullTarget],
-    JEB,
+    POWERED_JEB,
     TABLE_GEOMETRY,
     null,
     false,
@@ -103,7 +109,7 @@ check('cut shots get a shorter target guide than full hits at the same power', (
     cutCue,
     0,
     [cutCue, cutTarget],
-    JEB,
+    POWERED_JEB,
     TABLE_GEOMETRY,
     null,
     false,
@@ -128,7 +134,7 @@ check('Jebson cue guide stops at the cue ball rolling limit when the shot is too
     cue,
     0,
     [cue, farTarget],
-    JEB,
+    POWERED_JEB,
     TABLE_GEOMETRY,
     null,
     false,
@@ -151,7 +157,7 @@ check('Jebson cue guide stops at the cue ball rolling limit when the shot is too
     cue,
     0,
     [cue, farTarget],
-    JEB,
+    POWERED_JEB,
     TABLE_GEOMETRY,
     null,
     false,
@@ -185,7 +191,7 @@ check('struck-ball guide loses speed on a cushion bounce and still stops before 
     cue,
     0,
     [cue, target],
-    JEB,
+    POWERED_JEB,
     TABLE_GEOMETRY,
     null,
     false,
@@ -201,6 +207,161 @@ check('struck-ball guide loses speed on a cushion bounce and still stops before 
     pathLength(preview.targetPath) < JEB.targetGuideMaxLength,
     'bounced guide must still stop where the ball loses its speed'
   );
+});
+
+check('production Jebson normal guide always shows full-power reach', () => {
+  assert.equal(JEB.useFullPower, true);
+  const cue = makeBall(0, 'cue', 100, 250);
+  const farTarget = makeBall(1, 'solid', 800, 250);
+  const atWeakCharge = computeTrajectoryPreview(
+    cue,
+    0,
+    [cue, farTarget],
+    JEB,
+    TABLE_GEOMETRY,
+    null,
+    false,
+    0,
+    0.18,
+    1
+  );
+  const atFullPower = computeTrajectoryPreview(
+    cue,
+    0,
+    [cue, farTarget],
+    JEB,
+    TABLE_GEOMETRY,
+    null,
+    false,
+    0,
+    1,
+    1
+  );
+  assert.deepEqual(atWeakCharge, atFullPower, 'charge must not shorten the normal guide');
+  assert.equal(atWeakCharge.hitBallId, 1, 'weak charge still shows the full-power hit');
+  assert.ok(atWeakCharge.targetPath.length > 0);
+  const weakPowered = computeTrajectoryPreview(
+    cue,
+    0,
+    [cue, farTarget],
+    POWERED_JEB,
+    TABLE_GEOMETRY,
+    null,
+    false,
+    0,
+    0.18,
+    1
+  );
+  assert.equal(weakPowered.hitBallId, null, 'power-limited mode still stops before the far target');
+});
+
+check('Jebson curve preview target path matches the real physics engine', () => {
+  const cue = makeBall(0, 'cue', 180, 250);
+  const emptyPreview = computeCurvePreview(
+    cue,
+    0,
+    0.45,
+    1,
+    'curve_left',
+    [cue],
+    null,
+    false,
+    true
+  );
+  assert.ok(emptyPreview.points.length > 10, 'curve preview should trace the arc');
+
+  // Place a target across the curved path, 2R after a mid-arc contact point.
+  let arc = 0;
+  let sampleIndex = 1;
+  const targetArc = 170;
+  for (let i = 1; i < emptyPreview.points.length; i++) {
+    const prev = emptyPreview.points[i - 1];
+    const cur = emptyPreview.points[i];
+    arc += Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    if (arc >= targetArc) {
+      sampleIndex = i;
+      break;
+    }
+  }
+  const sample = emptyPreview.points[sampleIndex];
+  const before = emptyPreview.points[Math.max(0, sampleIndex - 1)];
+  const tangentLen = Math.hypot(sample.x - before.x, sample.y - before.y) || 1;
+  const tx = (sample.x - before.x) / tangentLen;
+  const ty = (sample.y - before.y) / tangentLen;
+  const r = P.ballRadius;
+
+  for (const cutOffset of [0, 8]) {
+    const target = makeBall(
+      1,
+      'solid',
+      sample.x + tx * r * 2 - ty * cutOffset,
+      sample.y + ty * r * 2 + tx * cutOffset
+    );
+    const balls = [cue, target];
+    const preview = computeCurvePreview(
+      cue,
+      0,
+      0.45,
+      1,
+      'curve_left',
+      balls,
+      null,
+      false,
+      true
+    );
+    assert.ok(preview.ghostBall, `curve should hit target (cut ${cutOffset})`);
+    assert.ok(preview.targetPath.length > 0, `target guide must exist (cut ${cutOffset})`);
+    const guideEnd = preview.targetPath[preview.targetPath.length - 1].to;
+    const guideLength = pathLength(preview.targetPath);
+    assert.ok(
+      guideLength > 190,
+      `target guide must show its real rolling length, got ${guideLength.toFixed(1)}`
+    );
+
+    const engineBalls = [makeBall(0, 'cue', cue.x, cue.y), makeBall(1, 'solid', target.x, target.y)];
+    strikeCueBall(engineBalls, 0, 0.45, 1, 'curve_left');
+    settle(engineBalls);
+    const actual = engineBalls.find((b) => b.id === 1)!;
+    const error = Math.hypot(actual.x - guideEnd.x, actual.y - guideEnd.y);
+    assert.ok(
+      error < 12,
+      `cut ${cutOffset}: engine target ends at (${actual.x.toFixed(1)}, ${actual.y.toFixed(1)}), guide at (${guideEnd.x.toFixed(1)}, ${guideEnd.y.toFixed(1)}), error ${error.toFixed(1)}px`
+    );
+  }
+});
+
+check('Jebson low-power curve preview matches an actual 8% shot', () => {
+  const cue = makeBall(0, 'cue', 180, 250);
+  const r = P.ballRadius;
+  for (const cutOffset of [0, -6]) {
+    const target = makeBall(1, 'solid', cue.x + r * 2 + 12, cue.y + cutOffset);
+    const preview = computeCurvePreview(
+      cue,
+      0,
+      0.08,
+      1,
+      'curve_left',
+      [cue, target],
+      null,
+      false,
+      true
+    );
+    assert.ok(preview.ghostBall, `low-power curve should hit target (cut ${cutOffset})`);
+    assert.ok(preview.targetPath.length > 0);
+    const guideEnd = preview.targetPath[preview.targetPath.length - 1].to;
+    const engineBalls = [
+      makeBall(0, 'cue', cue.x, cue.y),
+      makeBall(1, 'solid', target.x, target.y),
+    ];
+    strikeCueBall(engineBalls, 0, 0.08, 1, 'curve_left');
+    settle(engineBalls);
+    const actual = engineBalls.find((b) => b.id === 1)!;
+    const error = Math.hypot(actual.x - guideEnd.x, actual.y - guideEnd.y);
+    assert.ok(
+      error < 5,
+      `8% curve cut ${cutOffset}: guide (${guideEnd.x.toFixed(1)}, ${guideEnd.y.toFixed(1)}) vs engine (${actual.x.toFixed(1)}, ${actual.y.toFixed(1)}), error ${error.toFixed(1)}px`
+    );
+  }
 });
 
 console.log(`\nJebson preview checks passed: ${passed}`);

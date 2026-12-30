@@ -189,14 +189,13 @@ export function refreshEsdeathCooldown(skill: PlayerSkillState): PlayerSkillStat
 /**
  * Updates cooldown at the exact moment a shot is fired:
  * - If armed: disarms and enters character's cooldown.
- * - If not armed (normal shot): decrements remaining cooldown by 1 down to 0,
- *   except for Celeste (Madeline) during the same turn she cast her belt (`freezeCelesteCooldown = true`).
- *   Once her casting turn ends, subsequent turns & streaks decrement cooldown normally on each shot.
+ * - If not armed (normal shot): decrements remaining cooldown by 1 down to 0.
+ * - Celeste (Madeline) never ticks on shots; her cooldown settles once per turn
+ *   via onTurnEndedSkillUpdate so a potting streak cannot speed it up.
  */
 export function onShotFiredSkillUpdate(
   skill: PlayerSkillState,
-  ruleMode: RuleMode = 'eight_ball',
-  freezeCelesteCooldown = false
+  ruleMode: RuleMode = 'eight_ball'
 ): PlayerSkillState {
   const maxCooldown =
     skill.characterId === 'jebson' && ruleMode === 'snooker'
@@ -211,11 +210,28 @@ export function onShotFiredSkillUpdate(
     };
   }
 
-  // Madeline's cooldown stays frozen during the turn she cast her belt; next turn onwards decrements normally.
-  if (skill.characterId === 'celeste' && freezeCelesteCooldown) {
+  // Madeline's cooldown is settled at turn end, not by shooting or pocketing.
+  if (skill.characterId === 'celeste') {
     return skill;
   }
 
+  return {
+    ...skill,
+    cooldownRemaining: Math.max(0, skill.cooldownRemaining - 1),
+  };
+}
+
+/**
+ * Settles turn-based cooldown when control passes to the opponent.
+ * Celeste (Madeline) never loses cooldown during her own turn or streak;
+ * each non-casting turn of hers that finishes reduces it by exactly 1.
+ */
+export function onTurnEndedSkillUpdate(
+  skill: PlayerSkillState,
+  castThisTurn: boolean
+): PlayerSkillState {
+  if (skill.characterId !== 'celeste') return skill;
+  if (castThisTurn || skill.cooldownRemaining <= 0) return skill;
   return {
     ...skill,
     cooldownRemaining: Math.max(0, skill.cooldownRemaining - 1),

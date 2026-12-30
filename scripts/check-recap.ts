@@ -5,6 +5,7 @@ import {
   createInitialSnookerMatchState,
   createSnookerRack,
   evaluateSnookerShot,
+  type SnookerEvaluationResult,
 } from '../src/rules/snookerRules';
 import {
   accumulateRecap, accumulateSeatRecap, recordBestShot,
@@ -109,6 +110,7 @@ interface PlayShotOptions {
   settlementKey: string;
   character?: CharacterId;
   skillActive?: boolean;
+  seatId?: string;
 }
 
 /** Mirrors the authoritative settlement path in BilliardsCanvas (minus visuals). */
@@ -139,22 +141,38 @@ function playShot(opts: PlayShotOptions) {
   });
   let after = evaluation.nextState;
   if (!settlement.duplicate && settlement.detail) {
+    const breakAfterShot =
+      'breakAfterShot' in evaluation && typeof evaluation.breakAfterShot === 'number'
+        ? evaluation.breakAfterShot
+        : undefined;
+    const recapShot: RecapShot = {
+      ruleMode: opts.ruleMode,
+      shooterId,
+      before: opts.state,
+      after: evaluation.nextState,
+      balls: opts.balls,
+      character: opts.character ?? 'esdeath',
+      skillActive: opts.skillActive ?? false,
+      isFoul: evaluation.isFoul,
+      scoredCount: evaluation.legallyPocketedOwnCount,
+      scoredBallIds,
+      telemetry: opts.telemetry,
+      detail: settlement.detail,
+      ...(breakAfterShot !== undefined ? { breakAfterShot } : {}),
+    };
     after = {
       ...after,
-      recap: accumulateRecap(opts.state.recap, {
-        ruleMode: opts.ruleMode,
-        shooterId,
-        before: opts.state,
-        after: evaluation.nextState,
-        balls: opts.balls,
-        character: opts.character ?? 'esdeath',
-        skillActive: opts.skillActive ?? false,
-        isFoul: evaluation.isFoul,
-        scoredCount: evaluation.legallyPocketedOwnCount,
-        scoredBallIds,
-        telemetry: opts.telemetry,
-        detail: settlement.detail,
-      }),
+      recap: accumulateRecap(opts.state.recap, recapShot),
+      ...(opts.seatId
+        ? {
+            seatRecap: accumulateSeatRecap(
+              opts.state.seatRecap,
+              opts.seatId,
+              recapShot,
+              false
+            ),
+          }
+        : {}),
     };
   }
   return { evaluation, scoredBallIds, settlement, after };
@@ -777,6 +795,7 @@ check('grading is win-light, skill-optional, mode-aware and covers every grade',
   assert.equal(GRADE_TUNING.winBonus, 2);
 
   // A strong loser outranks a weak winner: win/loss is a small weight.
+  // 20.5 points is now S in eight-ball (high tiers lowered ~half a step).
   const strongLoser: SideRecap = {
     pots: 8,
     bestCombo: 3,
@@ -795,7 +814,7 @@ check('grading is win-light, skill-optional, mode-aware and covers every grade',
     bestBreak: 0,
     highlights: 1,
   };
-  assert.equal(getGrade(make(strongLoser, 2), 1), 'A');
+  assert.equal(getGrade(make(strongLoser, 2), 1), 'S');
   assert.equal(getGrade(make(weakWinner, 1), 1), 'C');
 
   // S+ is reachable with zero skill pots in both modes.
@@ -856,6 +875,22 @@ check('grading is win-light, skill-optional, mode-aware and covers every grade',
   };
   assert.equal(getGrade(make(sLine, 1), 1), 'S');
   assert.equal(getGrade(make(nearThreshold, 1), 1), 'B');
+
+  // Eight-ball S+ is reachable at 28 (was 32); snooker thresholds stay unchanged.
+  const sPlusLine: SideRecap = {
+    pots: 8,
+    bestCombo: 5,
+    maxPots: 2,
+    banks: 3,
+    skillPots: 0,
+    bestBreak: 7,
+    highlights: 4,
+  };
+  assert.equal(getGrade(make(sPlusLine, 1), 1), 'S+');
+  assert.equal(GRADE_TUNING.eightBallSAt, 20);
+  assert.equal(GRADE_TUNING.eightBallSPlusAt, 28);
+  assert.equal(GRADE_TUNING.sAt, 23);
+  assert.equal(GRADE_TUNING.sPlusAt, 32);
 });
 
 check('seat recap attributes strokes, fouls and scoring to the shooter only', () => {
@@ -1002,6 +1037,163 @@ check('seat grade uses personal totals and both winning teammates get the win bo
   const legacy: MatchState = { ...match, seatRecap: undefined };
   assert.equal(getSeatGrade(legacy, '1a', 1), getGrade(legacy, 1));
   assert.equal(getSeatGrade(legacy, '2a', 2), getGrade(legacy, 2));
+});
+
+check('snooker respotted-black tie keeps the full potting break in team and seat recaps', () => {
+  let state = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  state = {
+    ...state,
+    snooker: {
+      targetPhase: 'endgame',
+      endgameNextColorId: 26,
+      scores: { 1: 40, 2: 47 },
+      currentBreak: 15,
+    },
+  };
+  state.players[1].streakCount = 5;
+  const balls = [makeBall(0, 'cue', 300, 250), makeBall(26, 'color', 500, 250, true)];
+  const shot = playShot({
+    ruleMode: 'snooker',
+    state,
+    balls,
+    telemetry: shotTelemetry([26], 26),
+    tracker: createShotHighlightTracker('recap-test'),
+    settlementKey: 'respotted-black',
+    seatId: '1a',
+  });
+  assert.equal(shot.evaluation.isFoul, false);
+  const evaluation = shot.evaluation as SnookerEvaluationResult;
+  assert.deepEqual(evaluation.respotBallIds, [26]);
+  assert.equal(evaluation.breakAfterShot, 22, '15 + black 7 before the respotted-black reset');
+  const next = shot.after;
+  assert.equal(next.snooker?.currentBreak, 0, 'next visit starts a new break');
+  assert.equal(next.snooker?.scores[1], 47);
+  assert.equal(next.snooker?.scores[2], 47);
+  assert.equal(getSideRecap(next, 1).bestBreak, 22);
+  assert.equal(getSideRecap(next, 2).bestBreak, 0);
+  assert.equal(getSeatRecap(next, '1a', 1).bestBreak, 22);
+  assert.equal(getSeatRecap(next, '1a', 1).pots, 1);
+});
+
+check('snooker Reze no-streak scores keep their break in team and seat recaps', () => {
+  const cases: Array<{
+    label: string;
+    targetPhase: 'red' | 'color' | 'endgame';
+    burnedId: number;
+    balls: Ball[];
+    startBreak: number;
+    expectedBreak: number;
+  }> = [
+    {
+      label: 'red',
+      targetPhase: 'red',
+      burnedId: 1,
+      balls: [makeBall(0, 'cue', 300, 250), makeBall(1, 'red', 500, 250, true)],
+      startBreak: 15,
+      expectedBreak: 16,
+    },
+    {
+      label: 'color',
+      targetPhase: 'color',
+      burnedId: 26,
+      balls: [makeBall(0, 'cue', 300, 250), makeBall(26, 'color', 500, 250, true)],
+      startBreak: 15,
+      expectedBreak: 22,
+    },
+    {
+      label: 'endgame',
+      targetPhase: 'endgame',
+      burnedId: 21,
+      balls: [
+        makeBall(0, 'cue', 300, 250),
+        makeBall(21, 'color', 500, 250, true),
+        makeBall(26, 'color', 700, 250),
+      ],
+      startBreak: 15,
+      expectedBreak: 17,
+    },
+  ];
+  for (const c of cases) {
+    const base = createInitialSnookerMatchState('P1', 'P2', 'zh');
+    const state: MatchState = {
+      ...base,
+      snooker: {
+        targetPhase: c.targetPhase,
+        endgameNextColorId: 21,
+        scores: { 1: 10, 2: 20 },
+        currentBreak: c.startBreak,
+      },
+    };
+    const telemetry = shotTelemetry([c.burnedId], c.burnedId);
+    telemetry.rezeMissileDetonated = true;
+    telemetry.rezeMissileBurnedBallId = c.burnedId;
+    const shot = playShot({
+      ruleMode: 'snooker',
+      state,
+      balls: c.balls,
+      telemetry,
+      tracker: createShotHighlightTracker('recap-test'),
+      settlementKey: `reze-no-streak-${c.label}`,
+      character: 'reze',
+      skillActive: true,
+      seatId: '1a',
+    });
+    assert.equal(shot.evaluation.isFoul, false, `${c.label} burn is legal`);
+    assert.equal(shot.evaluation.nextState.snooker?.currentBreak, 0, `${c.label} resets visit`);
+    assert.equal(
+      (shot.evaluation as SnookerEvaluationResult).breakAfterShot,
+      c.expectedBreak,
+      `${c.label} break override`
+    );
+    assert.equal(getSideRecap(shot.after, 1).bestBreak, c.expectedBreak);
+    assert.equal(getSeatRecap(shot.after, '1a', 1).bestBreak, c.expectedBreak);
+  }
+});
+
+check('snooker fouls lightly reduce grades; personal fouls drive seat grades', () => {
+  const baseRecap: SideRecap = {
+    pots: 7,
+    bestCombo: 2,
+    maxPots: 1,
+    banks: 0,
+    skillPots: 0,
+    bestBreak: 4,
+    highlights: 2,
+  };
+  assert.equal(GRADE_TUNING.perSnookerFoul, 0.5);
+
+  const makeSnooker = (fouls: number, winner: PlayerId | null = null): MatchState => {
+    const base = createInitialSnookerMatchState('P1', 'P2', 'zh');
+    return {
+      ...base,
+      winner,
+      players: {
+        ...base.players,
+        1: { ...base.players[1], foulsCommitted: fouls },
+      },
+      recap: { 1: { ...baseRecap }, 2: { ...EMPTY_SIDE_RECAP } },
+    };
+  };
+  // Base score 7 + 0.8 + 0.75 + 1 = 9.55: B. Two fouls cost 1 point; four cost 2.
+  assert.equal(getGrade(makeSnooker(0), 1), 'B');
+  assert.equal(getGrade(makeSnooker(2), 1), 'B');
+  assert.equal(getGrade(makeSnooker(4), 1), 'C');
+  // The same fouls are ignored in eight-ball.
+  const eightBall = { ...makeSnooker(4), ruleMode: 'eight_ball' as const };
+  assert.equal(getGrade(eightBall, 1), 'B');
+
+  const seat = (fouls: number): SeatRecap => ({
+    ...baseRecap,
+    shotsTaken: 3,
+    foulsCommitted: fouls,
+  });
+  const seatMatch: MatchState = {
+    ...createInitialSnookerMatchState('P1', 'P2', 'zh'),
+    recap: { 1: { ...baseRecap }, 2: { ...EMPTY_SIDE_RECAP } },
+    seatRecap: { '1a': seat(0), '1b': seat(4) },
+  };
+  assert.equal(getSeatGrade(seatMatch, '1a', 1), 'B');
+  assert.equal(getSeatGrade(seatMatch, '1b', 1), 'C');
 });
 
 console.log(`\n${passed} recap checks passed`);

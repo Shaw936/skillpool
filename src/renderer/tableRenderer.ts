@@ -6,10 +6,13 @@ import {
 } from '../config/gameConfig';
 import {
   buildSealedPocketSegment,
-  computeRudeusClonePositions,
   getFrostSealedPocketIds,
 } from '../engine/physics';
-import type { CurvePreview, JumpPreview } from '../engine/trajectory';
+import {
+  computeRudeusClonePreviews,
+  type CurvePreview,
+  type JumpPreview,
+} from '../engine/trajectory';
 import {
   CONVEYOR_SHRINK_TOTAL_MS,
   conveyorBeltSizeScale,
@@ -256,7 +259,7 @@ export function renderBilliardsScene(
     if (powerMultiplier > 1) {
       drawLawrenceArmedAura(ctx, cueBall);
     } else if (isRudeusArmed) {
-      drawRudeusClonePreview(ctx, cueBall, aim.angle);
+      drawRudeusClonePreview(ctx, cueBall, aim.angle, balls);
     }
   }
 
@@ -1581,35 +1584,53 @@ function drawPhysicsDebug(ctx: CanvasRenderingContext2D, geometry: TableGeometry
 function drawRudeusClonePreview(
   ctx: CanvasRenderingContext2D,
   cueBall: Ball,
-  angleRad: number
+  angleRad: number,
+  balls: Ball[]
 ): void {
   const r = GAME_CONFIG.physics.ballRadius;
   const { playWidth: W, playHeight: H } = GAME_CONFIG.table;
-  const [leftPos, rightPos] = computeRudeusClonePositions(
-    { x: cueBall.x, y: cueBall.y },
-    angleRad
-  );
+  const guides = computeRudeusClonePreviews(cueBall, angleRad, balls);
   const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.008);
-  const dx = Math.cos(angleRad);
-  const dy = Math.sin(angleRad);
 
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, W, H);
   ctx.clip();
 
-  for (const pos of [leftPos, rightPos]) {
-    if (Math.hypot(pos.x - cueBall.x, pos.y - cueBall.y) < r * 1.9) continue;
-
-    // Parallel dashed guide ray from each clone
+  for (const { position: pos, preview } of guides) {
+    // Full normal-style cue guide for this clone, keeping the existing teal color.
     ctx.beginPath();
-    ctx.moveTo(pos.x, pos.y);
-    ctx.lineTo(pos.x + dx * 185, pos.y + dy * 185);
+    for (const seg of preview.cuePath) {
+      ctx.moveTo(seg.from.x, seg.from.y);
+      ctx.lineTo(seg.to.x, seg.to.y);
+    }
     ctx.strokeStyle = 'rgba(45, 212, 191, 0.58)';
     ctx.lineWidth = 1.6;
     ctx.setLineDash([6, 6]);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    if (preview.ghostBall) {
+      ctx.beginPath();
+      ctx.arc(preview.ghostBall.x, preview.ghostBall.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(45, 212, 191, 0.08)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(45, 212, 191, 0.58)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+    if (preview.cueDeflectionPath.length > 0) {
+      ctx.beginPath();
+      for (const seg of preview.cueDeflectionPath) {
+        ctx.moveTo(seg.from.x, seg.from.y);
+        ctx.lineTo(seg.to.x, seg.to.y);
+      }
+      ctx.strokeStyle = 'rgba(45, 212, 191, 0.4)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     // Cyan-teal holographic clone silhouette
     const haloR = r + 7 + pulse * 3;
@@ -1990,14 +2011,21 @@ function drawCurvePreview(
     ctx.lineWidth = 1.8;
     ctx.stroke();
 
-    if (preview.targetHint) {
+    if (preview.targetPath.length > 0) {
       ctx.beginPath();
-      ctx.moveTo(preview.targetHint.from.x, preview.targetHint.from.y);
-      ctx.lineTo(preview.targetHint.to.x, preview.targetHint.to.y);
+      for (const seg of preview.targetPath) {
+        ctx.moveTo(seg.from.x, seg.from.y);
+        ctx.lineTo(seg.to.x, seg.to.y);
+      }
       ctx.strokeStyle = 'rgba(250, 204, 21, 0.92)';
       ctx.lineWidth = 2.4;
       ctx.lineCap = 'round';
       ctx.stroke();
+      const tip = preview.targetPath[preview.targetPath.length - 1].to;
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.95)';
+      ctx.fill();
     }
   }
 

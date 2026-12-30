@@ -1,5 +1,6 @@
 import { GAME_CONFIG, TABLE_GEOMETRY } from '../config/gameConfig';
 import {
+  computeRudeusClonePositions,
   computeRailWarpMapping,
   computeShotSpeed,
   isFlatMainRailNormal,
@@ -42,10 +43,15 @@ export interface CurvePreview {
   /** Truncated short curved trend points (~120px) for normal (non-Jebson) curve aiming */
   shortPoints: Vec2[];
   ghostBall: Vec2 | null;
-  /** Optional target ball initial path shown ONLY when Jebson Insight is active */
-  targetHint: TrajectorySegment | null;
+  /** Accurate struck-ball path shown ONLY when Jebson Insight is active */
+  targetPath: TrajectorySegment[];
   direction: 'left' | 'right';
   isJebsonEnhanced: boolean;
+}
+
+export interface RudeusCloneGuide {
+  position: Vec2;
+  preview: TrajectoryPreview;
 }
 
 interface RayHit {
@@ -261,6 +267,71 @@ function speedAfterRolling(speed: number, distance: number): number | null {
 }
 
 /**
+ * Traces a struck ball after impact using real equal-mass collision speed,
+ * felt rolling limits and cushion restitution. Shared by standard Jebson
+ * previews and Jebson curve-shot target predictions.
+ */
+function traceRollingBallPath(
+  origin: Vec2,
+  dir: Vec2,
+  initialSpeed: number,
+  ignoreBallIds: Set<number>,
+  balls: Ball[],
+  maxBounces: number,
+  maxLength: number,
+  geometry: TableGeometry,
+  limitByPower: boolean
+): TrajectorySegment[] {
+  const path: TrajectorySegment[] = [];
+  let tOrigin: Vec2 = origin;
+  let tDir: Vec2 = dir;
+  let targetSpeed = initialSpeed;
+  let remainingLen = maxLength;
+
+  for (let bounce = 0; bounce <= maxBounces && remainingLen > 1; bounce++) {
+    const segmentLimit = limitByPower
+      ? Math.min(remainingLen, computeRollingDistance(targetSpeed))
+      : remainingLen;
+    if (segmentLimit <= 1) break;
+    const tHit = castBallRay(tOrigin, tDir, balls, ignoreBallIds, segmentLimit, geometry);
+    if (!tHit) {
+      path.push({
+        from: tOrigin,
+        to: {
+          x: tOrigin.x + tDir.x * segmentLimit,
+          y: tOrigin.y + tDir.y * segmentLimit,
+        },
+      });
+      break;
+    }
+
+    path.push({ from: tOrigin, to: tHit.point });
+    remainingLen -= tHit.t;
+    if (limitByPower) {
+      const speedAtHit = speedAfterRolling(targetSpeed, tHit.t);
+      if (speedAtHit === null) break;
+      targetSpeed = speedAtHit;
+    }
+
+    if (tHit.kind !== 'cushion' || bounce === maxBounces) {
+      break;
+    }
+
+    const tBounceRestitution = tHit.isJaw
+      ? GAME_CONFIG.physics.jawRestitution
+      : GAME_CONFIG.physics.cushionRestitution;
+    const reflected = reflectWithRestitution(tDir, tHit.normal, tBounceRestitution);
+    tDir = reflected.dir;
+    if (limitByPower) targetSpeed *= reflected.speedScale;
+    tOrigin = {
+      x: tHit.point.x + tHit.normal.x * 0.05,
+      y: tHit.point.y + tHit.normal.y * 0.05,
+    };
+  }
+  return path;
+}
+
+/**
  * Pure trajectory preview function shared by:
  * - Normal aiming (0 bounces, short target/deflection stub)
  * - Jebson's "Trajectory Insight" skill (up to 2 cue-ball cushion bounces +
@@ -311,7 +382,8 @@ export function computeTrajectoryPreview(
   let currDir: Vec2 = { x: Math.cos(angleRad), y: Math.sin(angleRad) };
   let remainingWarps = railWarpCount;
   const limitByPower = options.limitByPower === true;
-  let cueSpeed = computeShotSpeed(normalizedPower, powerMultiplier);
+  const previewPower = options.useFullPower ? 1 : normalizedPower;
+  let cueSpeed = computeShotSpeed(previewPower, powerMultiplier);
 
   let ghostBall: Vec2 | null = null;
   let hitBallId: number | null = null;
@@ -408,12 +480,9 @@ export function computeTrajectoryPreview(
     // v_target = v_cue * (1 + e) / 2 * cos(cut angle). Cut shots therefore get less speed.
     const dot = impactDir.x * targetDir.x + impactDir.y * targetDir.y;
     const transfer = 0.5 * (1 + GAME_CONFIG.physics.ballRestitution);
-    let targetSpeed = cueSpeed * transfer * Math.max(0, dot);
+    const targetSpeed = cueSpeed * transfer * Math.max(0, dot);
 
     // Trace target ball path (supports up to maxTargetBounces cushion bounces + Yun Ghost Conduction)
-    let tOrigin: Vec2 = { x: hitTargetBall.x, y: hitTargetBall.y };
-    let tDir: Vec2 = targetDir;
-    let remainingLen = options.targetGuideMaxLength;
     const ignoreTarget = new Set<number>([cueBall.id, hitTargetBall.id]);
     if (ghostPassGroup || ghostPassEight) {
       for (const b of balls) {
@@ -425,47 +494,19 @@ export function computeTrajectoryPreview(
         }
       }
     }
-
-    for (let bounce = 0; bounce <= options.maxTargetBounces && remainingLen > 1; bounce++) {
-      const segmentLimit = limitByPower
-        ? Math.min(remainingLen, computeRollingDistance(targetSpeed))
-        : remainingLen;
-      if (segmentLimit <= 1) break;
-      const tHit = castBallRay(tOrigin, tDir, balls, ignoreTarget, segmentLimit, geometry);
-      if (!tHit) {
-        targetPath.push({
-          from: tOrigin,
-          to: {
-            x: tOrigin.x + tDir.x * segmentLimit,
-            y: tOrigin.y + tDir.y * segmentLimit,
-          },
-        });
-        break;
-      }
-
-      targetPath.push({ from: tOrigin, to: tHit.point });
-      remainingLen -= tHit.t;
-      if (limitByPower) {
-        const speedAtHit = speedAfterRolling(targetSpeed, tHit.t);
-        if (speedAtHit === null) break;
-        targetSpeed = speedAtHit;
-      }
-
-      if (tHit.kind !== 'cushion' || bounce === options.maxTargetBounces) {
-        break;
-      }
-
-      const tBounceRestitution = tHit.isJaw
-        ? GAME_CONFIG.physics.jawRestitution
-        : GAME_CONFIG.physics.cushionRestitution;
-      const reflected = reflectWithRestitution(tDir, tHit.normal, tBounceRestitution);
-      tDir = reflected.dir;
-      if (limitByPower) targetSpeed *= reflected.speedScale;
-      tOrigin = {
-        x: tHit.point.x + tHit.normal.x * 0.05,
-        y: tHit.point.y + tHit.normal.y * 0.05,
-      };
-    }
+    targetPath.push(
+      ...traceRollingBallPath(
+        { x: hitTargetBall.x, y: hitTargetBall.y },
+        targetDir,
+        targetSpeed,
+        ignoreTarget,
+        balls,
+        options.maxTargetBounces,
+        options.targetGuideMaxLength,
+        geometry,
+        limitByPower
+      )
+    );
 
     // Cue ball post-impact deflection direction using exact physics ballRestitution:
     // v_cue_after = v_in - 0.5 * (1 + e_ball) * (v_in · targetDir) * targetDir
@@ -506,6 +547,47 @@ export function computeTrajectoryPreview(
     cueDeflectionPath,
     railWarp,
   };
+}
+
+/**
+ * Full aiming guides for the two clone cue balls Rudeus previews while armed.
+ * Uses the normal guide style (not Jebson's complete multi-bounce forecast) and
+ * skips a clone that would be blocked at spawn, matching spawnRudeusClones().
+ */
+export function computeRudeusClonePreviews(
+  cueBall: Ball,
+  angleRad: number,
+  balls: Ball[],
+  geometry: TableGeometry = TABLE_GEOMETRY
+): RudeusCloneGuide[] {
+  const r = GAME_CONFIG.physics.ballRadius;
+  const [leftPos, rightPos] = computeRudeusClonePositions(
+    { x: cueBall.x, y: cueBall.y },
+    angleRad
+  );
+  const obstacles = balls.filter((b) => b.id > 0 && !b.pocketed);
+  const guides: RudeusCloneGuide[] = [];
+
+  for (const position of [leftPos, rightPos]) {
+    const blocked = balls.some(
+      (other) =>
+        !other.pocketed &&
+        Math.hypot(position.x - other.x, position.y - other.y) < r * 1.9
+    );
+    if (blocked) continue;
+    const cloneCue: Ball = { ...cueBall, id: -1, x: position.x, y: position.y };
+    guides.push({
+      position,
+      preview: computeTrajectoryPreview(
+        cloneCue,
+        angleRad,
+        obstacles,
+        GAME_CONFIG.aim.normalPreview,
+        geometry
+      ),
+    });
+  }
+  return guides;
 }
 
 /**
@@ -587,10 +669,67 @@ export function computeJumpPreview(
   };
 }
 
+interface CurveBallContact {
+  t: number;
+  ball: Ball;
+  point: Vec2;
+  normal: Vec2;
+}
+
+/** Exact segment-vs-circle contact along one physics substep, returning the earliest ball hit. */
+function findCurveBallContact(
+  p0: Vec2,
+  p1: Vec2,
+  balls: Ball[],
+  cueId: number,
+  ghostPassGroup: GhostPassGroup | null,
+  ghostPassEight: boolean
+): CurveBallContact | null {
+  const r = GAME_CONFIG.physics.ballRadius;
+  const minDist = r * 2;
+  const minDistSq = minDist * minDist;
+  const dx = p1.x - p0.x;
+  const dy = p1.y - p0.y;
+  const a = dx * dx + dy * dy;
+  if (a < 1e-12) return null;
+
+  let best: CurveBallContact | null = null;
+  for (const ball of balls) {
+    if (ball.id === cueId || ball.pocketed) continue;
+    if (
+      (ghostPassGroup !== null && ball.group === ghostPassGroup) ||
+      (ghostPassEight && ball.group === 'eight')
+    ) {
+      continue;
+    }
+    const fx = p0.x - ball.x;
+    const fy = p0.y - ball.y;
+    const c = fx * fx + fy * fy - minDistSq;
+    const bTerm = 2 * (fx * dx + fy * dy);
+    const disc = bTerm * bTerm - 4 * a * c;
+    if (disc < 0) continue;
+    const sqrtD = Math.sqrt(disc);
+    let t = c <= 0 ? 0 : (-bTerm - sqrtD) / (2 * a);
+    if (t < -1e-9 || t > 1 + 1e-9) continue;
+    t = Math.max(0, Math.min(1, t));
+    if (best && t >= best.t) continue;
+
+    const point = { x: p0.x + dx * t, y: p0.y + dy * t };
+    let nx = ball.x - point.x;
+    let ny = ball.y - point.y;
+    const nLen = Math.hypot(nx, ny) || 1;
+    nx /= nLen;
+    ny /= nLen;
+    best = { t, ball, point, normal: { x: nx, y: ny } };
+  }
+  return best;
+}
+
 /**
  * Computes the curved cue-ball trajectory preview for a Curve / Massé Shot (E).
  * Normal mode only displays `shortPoints` (a short directional bend trend);
- * Jebson's Trajectory Insight unlocks the full `points`, `ghostBall`, and `targetHint`.
+ * Jebson's Trajectory Insight unlocks the full `points`, `ghostBall`, and the
+ * struck ball's real rolling path (`targetPath`).
  */
 export function computeCurvePreview(
   cueBall: Ball,
@@ -603,7 +742,7 @@ export function computeCurvePreview(
   ghostPassEight = false,
   isJebsonEnhanced = false
 ): CurvePreview {
-  const p = Math.max(0.18, Math.min(1, normalizedPower));
+  const p = Math.max(0, Math.min(1, normalizedPower));
   const {
     ballRadius,
     curveHorizontalScale,
@@ -613,6 +752,11 @@ export function computeCurvePreview(
     rollingFriction,
     linearDrag,
     stopSpeedThreshold,
+    fixedDt,
+    minSubSteps,
+    maxSubSteps,
+    maxDisplacementPerSubStepRatio,
+    ballRestitution,
   } = GAME_CONFIG.physics;
   const { playWidth, playHeight } = GAME_CONFIG.table;
 
@@ -625,45 +769,101 @@ export function computeCurvePreview(
   let curveAccel = sign * (curveMinAccel + (curveMaxAccel - curveMinAccel) * p);
 
   const points: Vec2[] = [{ x, y }];
-  const shortPoints: Vec2[] = [{ x, y }];
-  let shortAccumLen = 0;
   const shortMaxLen = 122;
+  let pathLength = 0;
   let ghostBall: Vec2 | null = null;
-  let targetHint: TrajectorySegment | null = null;
+  let targetPath: TrajectorySegment[] = [];
 
-  const dt = 0.012;
-  const dragFactor = Math.exp(-linearDrag * dt);
-  const curveDecay = Math.exp(-curveSpinDecay * dt);
-  const minBallDistSq = (ballRadius * 2) ** 2;
+  // Use the same fixed 60Hz frame + adaptive substep count as stepPhysics so the
+  // preview's curve acceleration, drag and friction match the real shot.
+  const neededSteps = Math.ceil(
+    (speed0 * fixedDt) / (ballRadius * maxDisplacementPerSubStepRatio)
+  );
+  const subSteps = Math.max(minSubSteps, Math.min(maxSubSteps, neededSteps));
+  const h = fixedDt / subSteps;
+  const dragFactor = Math.exp(-linearDrag * h);
+  const curveDecay = Math.exp(-curveSpinDecay * h);
+  const decel = rollingFriction * h;
+  const sampleEvery = 8;
+  let sampleCounter = 0;
+  let stoppedAtBarrier = false;
 
-  for (let step = 0; step < 68; step++) {
+  const pushSample = (px: number, py: number): void => {
+    const last = points[points.length - 1];
+    const step = Math.hypot(px - last.x, py - last.y);
+    if (step <= 0.05) return;
+    points.push({ x: px, y: py });
+    pathLength += step;
+  };
+
+  const maxSteps = Math.ceil(8 / h);
+  for (let step = 0; step < maxSteps; step++) {
     const sp = Math.hypot(vx, vy);
-    if (sp <= stopSpeedThreshold) break;
+    if (sp <= stopSpeedThreshold) {
+      vx = 0;
+      vy = 0;
+      curveAccel = 0;
+      break;
+    }
 
-    if (Math.abs(curveAccel) >= 12) {
+    if (curveAccel !== 0) {
       const ux = vx / sp;
       const uy = vy / sp;
-      const dv = curveAccel * dt;
+      const dv = curveAccel * h;
       vx += -uy * dv;
       vy += ux * dv;
       curveAccel *= curveDecay;
+      if (Math.abs(curveAccel) < 12) curveAccel = 0;
     }
 
-    const prevX = x;
-    const prevY = y;
-    x += vx * dt;
-    y += vy * dt;
+    const prev = { x, y };
+    x += vx * h;
+    y += vy * h;
 
-    // Friction
-    vx *= dragFactor;
-    vy *= dragFactor;
-    const nextSp = Math.hypot(vx, vy);
-    if (nextSp <= rollingFriction * dt) break;
-    const scale = (nextSp - rollingFriction * dt) / nextSp;
-    vx *= scale;
-    vy *= scale;
+    // Object-ball impact: exact contact point/normal within this substep.
+    const contact = findCurveBallContact(
+      prev,
+      { x, y },
+      balls,
+      cueBall.id,
+      ghostPassGroup,
+      ghostPassEight
+    );
+    if (contact) {
+      pushSample(contact.point.x, contact.point.y);
+      ghostBall = contact.point;
+      const dot = vx * contact.normal.x + vy * contact.normal.y;
+      const targetSpeed =
+        Math.max(0, dot) * 0.5 * (1 + ballRestitution);
+      if (isJebsonEnhanced && targetSpeed > stopSpeedThreshold) {
+        const ignoreTarget = new Set<number>([cueBall.id, contact.ball.id]);
+        if (ghostPassGroup || ghostPassEight) {
+          for (const b of balls) {
+            if (
+              (ghostPassGroup !== null && b.group === ghostPassGroup) ||
+              (ghostPassEight && b.group === 'eight')
+            ) {
+              ignoreTarget.add(b.id);
+            }
+          }
+        }
+        targetPath = traceRollingBallPath(
+          { x: contact.ball.x, y: contact.ball.y },
+          contact.normal,
+          targetSpeed,
+          ignoreTarget,
+          balls,
+          GAME_CONFIG.aim.jebsonPreview.maxTargetBounces,
+          GAME_CONFIG.aim.jebsonPreview.targetGuideMaxLength,
+          TABLE_GEOMETRY,
+          true
+        );
+      }
+      stoppedAtBarrier = true;
+      break;
+    }
 
-    // Stop at rail cushions
+    // Stop at rail cushions (same visual boundary as before).
     if (
       x <= ballRadius ||
       x >= playWidth - ballRadius ||
@@ -672,61 +872,51 @@ export function computeCurvePreview(
     ) {
       const cx = Math.max(ballRadius, Math.min(playWidth - ballRadius, x));
       const cy = Math.max(ballRadius, Math.min(playHeight - ballRadius, y));
-      points.push({ x: cx, y: cy });
-      if (shortAccumLen < shortMaxLen) {
-        shortPoints.push({ x: cx, y: cy });
-      }
+      pushSample(cx, cy);
       ghostBall = { x: cx, y: cy };
+      stoppedAtBarrier = true;
       break;
     }
 
-    // Stop at first solid object ball
-    let hitBall: Ball | null = null;
-    for (const b of balls) {
-      if (b.id === 0 || b.pocketed) continue;
-      if (
-        (ghostPassGroup !== null && b.group === ghostPassGroup) ||
-        (ghostPassEight && b.group === 'eight')
-      ) {
-        continue;
-      }
-      const dx = x - b.x;
-      const dy = y - b.y;
-      if (dx * dx + dy * dy <= minBallDistSq) {
-        hitBall = b;
-        ghostBall = { x, y };
-        break;
-      }
+    sampleCounter++;
+    if (sampleCounter >= sampleEvery) {
+      sampleCounter = 0;
+      pushSample(x, y);
     }
 
-    points.push({ x, y });
-    if (shortAccumLen < shortMaxLen) {
-      shortAccumLen += Math.hypot(x - prevX, y - prevY);
-      shortPoints.push({ x, y });
-    }
-
-    if (hitBall) {
-      if (isJebsonEnhanced) {
-        const tdx = hitBall.x - x;
-        const tdy = hitBall.y - y;
-        const tLen = Math.hypot(tdx, tdy) || 1;
-        targetHint = {
-          from: { x: hitBall.x, y: hitBall.y },
-          to: {
-            x: hitBall.x + (tdx / tLen) * 180,
-            y: hitBall.y + (tdy / tLen) * 180,
-          },
-        };
-      }
+    // Felt drag and rolling friction, in the same order as stepPhysics.
+    vx *= dragFactor;
+    vy *= dragFactor;
+    const nextSp = Math.hypot(vx, vy);
+    if (nextSp <= stopSpeedThreshold || nextSp <= decel) {
+      vx = 0;
+      vy = 0;
+      curveAccel = 0;
       break;
     }
+    const scale = (nextSp - decel) / nextSp;
+    vx *= scale;
+    vy *= scale;
+
+    if (!isJebsonEnhanced && pathLength >= shortMaxLen) break;
+  }
+
+  if (!stoppedAtBarrier) pushSample(x, y);
+
+  const shortPoints: Vec2[] = [points[0]];
+  let shortAccum = 0;
+  for (let i = 1; i < points.length; i++) {
+    const prev = shortPoints[shortPoints.length - 1];
+    shortAccum += Math.hypot(points[i].x - prev.x, points[i].y - prev.y);
+    shortPoints.push(points[i]);
+    if (shortAccum >= shortMaxLen) break;
   }
 
   return {
     points,
     shortPoints,
     ghostBall,
-    targetHint,
+    targetPath,
     direction: shotMode === 'curve_left' ? 'left' : 'right',
     isJebsonEnhanced,
   };

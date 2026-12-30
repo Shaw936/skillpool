@@ -119,6 +119,8 @@ export interface RecapShot {
   scoredBallIds: readonly number[];
   telemetry: ShotTelemetry;
   detail: ShotHighlightDetail;
+  /** Explicit break points when the rules reset currentBreak after the stroke (respotted black). */
+  breakAfterShot?: number;
 }
 
 /** Adds one legal stroke's scoring totals to a private copy `side`. */
@@ -148,7 +150,7 @@ function addLegalShot(side: SideRecap, shot: RecapShot): void {
   // Snooker: points in the current visit. Eight-ball: own balls potted in the current visit.
   const breakNow =
     shot.ruleMode === 'snooker'
-      ? shot.after.snooker?.currentBreak ?? 0
+      ? shot.breakAfterShot ?? shot.after.snooker?.currentBreak ?? 0
       : shot.after.players[shot.shooterId]?.streakCount ?? 0;
   side.bestBreak = Math.max(side.bestBreak, Math.max(0, Math.floor(breakNow)));
 
@@ -217,15 +219,25 @@ export const GRADE_TUNING = {
   skillPotCap: 3,
   perHighlight: 0.5,
   winBonus: 2,
+  /** Small grade-score deduction per snooker foul (not applied to eight-ball). */
+  perSnookerFoul: 0.5,
   sPlusAt: 32,
   sAt: 23,
+  /** Eight-ball high tiers are about half a tier easier than snooker's scale. */
+  eightBallSPlusAt: 28,
+  eightBallSAt: 20,
   aAt: 15,
   bAt: 8,
 } as const;
 
 export type SideGrade = 'S+' | 'S' | 'A' | 'B' | 'C';
 
-function gradeFor(r: SideRecap, won: boolean, snooker: boolean): SideGrade {
+function gradeFor(
+  r: SideRecap,
+  won: boolean,
+  snooker: boolean,
+  fouls = 0
+): SideGrade {
   const t = GRADE_TUNING;
   const score =
     r.pots * t.perPot +
@@ -236,10 +248,13 @@ function gradeFor(r: SideRecap, won: boolean, snooker: boolean): SideGrade {
     r.banks * t.perBank +
     Math.min(Math.max(0, r.skillPots), t.skillPotCap) * t.perSkillPot +
     r.highlights * t.perHighlight +
-    (won ? t.winBonus : 0);
+    (won ? t.winBonus : 0) -
+    (snooker ? Math.max(0, fouls) * t.perSnookerFoul : 0);
 
-  if (score >= t.sPlusAt) return 'S+';
-  if (score >= t.sAt) return 'S';
+  const sPlusAt = snooker ? t.sPlusAt : t.eightBallSPlusAt;
+  const sAt = snooker ? t.sAt : t.eightBallSAt;
+  if (score >= sPlusAt) return 'S+';
+  if (score >= sAt) return 'S';
   if (score >= t.aAt) return 'A';
   if (score >= t.bAt) return 'B';
   return 'C';
@@ -250,10 +265,23 @@ function isSnookerMatch(match: MatchState): boolean {
 }
 
 export function getGrade(match: MatchState, id: PlayerId): SideGrade {
-  return gradeFor(getSideRecap(match, id), match.winner === id, isSnookerMatch(match));
+  const snooker = isSnookerMatch(match);
+  return gradeFor(
+    getSideRecap(match, id),
+    match.winner === id,
+    snooker,
+    snooker ? match.players[id].foulsCommitted : 0
+  );
 }
 
 /** Grade from a seat's own totals; both seats of the winning team receive the win bonus. */
 export function getSeatGrade(match: MatchState, seatId: string, team: PlayerId): SideGrade {
-  return gradeFor(getSeatRecap(match, seatId, team), match.winner === team, isSnookerMatch(match));
+  const snooker = isSnookerMatch(match);
+  const recap = getSeatRecap(match, seatId, team);
+  return gradeFor(
+    recap,
+    match.winner === team,
+    snooker,
+    snooker ? recap.foulsCommitted : 0
+  );
 }

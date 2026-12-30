@@ -278,6 +278,8 @@ export interface TrajectoryPreviewOptions {
    * shot power, felt friction, cut-angle energy transfer and cushion restitution.
    */
   limitByPower?: boolean;
+  /** Preview the guide at full shot power regardless of the current charge. */
+  useFullPower?: boolean;
 }
 
 export interface TrajectoryPreview {
