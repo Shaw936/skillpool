@@ -37,6 +37,7 @@ import {
   ALL_TEAM_SEATS,
   MAX_PLAYERS,
   MAX_SPECTATORS,
+  createMatchId,
   getTeamSeats,
   getTeammateSeat,
   type RoomSnapshot,
@@ -61,6 +62,7 @@ import type {
 
 export interface OnlineMatchStartConfig {
   roomCode: string;
+  matchId?: string;
   myPlayerId: PlayerId | null;
   mySeatId: TeamSeatId | null;
   isSpectator: boolean;
@@ -135,6 +137,7 @@ export function OnlineLobbyPanel({
         }));
       onStartOnlineMatch({
         roomCode: snap.roomCode,
+        matchId: payload.matchId,
         myPlayerId: snap.myPlayerId,
         mySeatId: snap.mySeatId,
         isSpectator: snap.myRole === 'spectator',
@@ -158,6 +161,7 @@ export function OnlineLobbyPanel({
       }
       onStartOnlineMatch({
         roomCode: snap.roomCode,
+        matchId: payload.matchId,
         myPlayerId: null,
         mySeatId: null,
         isSpectator: true,
@@ -323,9 +327,11 @@ export function OnlineLobbyPanel({
     };
     const t1Lead = snapshot.seatPeers[team1Seats[0]]!;
     const t2Lead = snapshot.seatPeers[team2Seats[0]]!;
+    const matchId = createMatchId();
 
     const payload = {
       startedBy: snapshot.myPlayerId,
+      matchId,
       ruleMode: roomRuleMode,
       characters: { 1: t1Lead.character, 2: t2Lead.character } as Record<PlayerId, CharacterId>,
       names: { 1: t1Lead.name, 2: t2Lead.name } as Record<PlayerId, string>,
@@ -338,6 +344,7 @@ export function OnlineLobbyPanel({
 
     onStartOnlineMatch({
       roomCode: snapshot.roomCode,
+      matchId,
       myPlayerId: snapshot.myPlayerId,
       mySeatId: snapshot.mySeatId,
       isSpectator: false,

@@ -14,6 +14,14 @@ import type { ConveyorPreviewState } from '../skills/celeste';
 
 export type GameMode = 'local' | 'online';
 
+/** Unique per online match/rematch; also the database idempotency key. */
+export function createMatchId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `match-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export type RoomPeerRole = 'player' | 'spectator';
 
 export type TeamSeatId = '1a' | '1b' | '2a' | '2b';
@@ -132,6 +140,8 @@ export function fromWireShotMode(
 export interface RealtimeBroadcastMap {
   match_start: {
     startedBy: PlayerId;
+    /** Host-generated unique id for this match (and each rematch). */
+    matchId?: string;
     ruleMode?: RuleMode;
     characters: Record<PlayerId, CharacterId>;
     names: Record<PlayerId, string>;
@@ -247,6 +257,7 @@ export interface RealtimeBroadcastMap {
   /** Sent by the host (or active P1) in response to spectator_sync_request during an active match */
   spectator_sync_state: {
     targetClientId: string;
+    matchId?: string;
     ruleMode: RuleMode;
     characters: Record<PlayerId, CharacterId>;
     names: Record<PlayerId, string>;

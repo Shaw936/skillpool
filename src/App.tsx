@@ -65,10 +65,12 @@ import {
 import { splitBannerMessage } from './i18n/bannerCallout';
 import { MatchResults } from './components/MatchResults';
 import { ShotCallout, useShotCallout } from './components/ShotCallout';
+import { buildOnlineMatchRecord, uploadOnlineMatch } from './network/onlineStats';
 import { readRoomCodeFromUrl, realtimeRoom } from './network/realtimeRoom';
 import {
   ALL_TEAM_SEATS,
   MAX_SPECTATORS,
+  createMatchId,
   getTeamSeats,
   type GameMode,
   type RoomSnapshot,
@@ -938,6 +940,7 @@ export default function App() {
   const cycleCurveRef = useRef<(() => void) | null>(null);
   const surrenderRef = useRef<(() => void) | null>(null);
   const powerSliderApiRef = useRef<MobilePowerSliderApi | null>(null);
+  const uploadedOnlineMatchRef = useRef<string | null>(null);
 
   useEffect(() => {
     document.title = TRANSLATIONS[locale].documentTitle;
@@ -1027,6 +1030,7 @@ export default function App() {
         prev
           ? {
               ...prev,
+              matchId: payload.matchId ?? prev.matchId,
               ruleMode: nextRule,
               seats: payload.seats ?? prev.seats,
               activeSeatByTeam: payload.activeSeatByTeam ?? prev.activeSeatByTeam,
@@ -1093,8 +1097,10 @@ export default function App() {
         }
       : undefined;
 
+    const nextMatchId = createMatchId();
     void realtimeRoom.broadcast('match_start', {
       startedBy: onlineSession.myPlayerId ?? 1,
+      matchId: nextMatchId,
       ruleMode: rematchRule,
       characters,
       names: playerNames,
@@ -1108,6 +1114,7 @@ export default function App() {
       prev
         ? {
             ...prev,
+            matchId: nextMatchId,
             activeSeatByTeam: startSeats,
             initialBalls: nextBalls,
             initialMatch: undefined,
@@ -1227,6 +1234,28 @@ export default function App() {
     setHud(snapshot);
   }, []);
 
+  // Upload every finished seated-player online match once. Other clients may race
+  // to insert the same match_id; the database primary key keeps exactly one record.
+  useEffect(() => {
+    if (!onlineSession || onlineSession.isSpectator || onlineSession.myPlayerId === null) return;
+    const matchId = onlineSession.matchId;
+    if (!matchId || uploadedOnlineMatchRef.current === matchId) return;
+    if (hud.match.phase !== 'game_over' || hud.match.winner === null || elapsed === null) {
+      return;
+    }
+    const record = buildOnlineMatchRecord({
+      matchId,
+      match: hud.match,
+      seats: onlineSession.seats,
+      characters,
+      ruleMode: onlineSession.ruleMode ?? ruleMode,
+      durationSeconds: elapsed,
+    });
+    if (!record) return;
+    uploadedOnlineMatchRef.current = matchId;
+    void uploadOnlineMatch(record);
+  }, [hud.match, onlineSession, characters, ruleMode, elapsed]);
+
   const handleStartLocalMatch = () => {
     soundEngine.unlock();
     setOnlineSession(null);
@@ -1242,6 +1271,7 @@ export default function App() {
     setPlayerNames(config.names);
     setOnlineSession({
       roomCode: config.roomCode,
+      matchId: config.matchId,
       myPlayerId: config.myPlayerId,
       mySeatId: config.mySeatId,
       isSpectator: config.isSpectator,

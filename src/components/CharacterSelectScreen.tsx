@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import {
   Anchor,
+  BarChart3,
   Bomb,
   Check,
   ChevronsRight,
@@ -32,6 +34,7 @@ import {
   OnlineLobbyPanel,
   type OnlineMatchStartConfig,
 } from './OnlineLobbyPanel';
+import { OnlineStatsPanel } from './OnlineStatsPanel';
 
 interface CharacterSelectScreenProps {
   locale: Locale;
@@ -73,6 +76,7 @@ export function CharacterSelectScreen({
   const t = TRANSLATIONS[locale].select;
   const ts = TRANSLATIONS[locale].settings;
   const to = TRANSLATIONS[locale].online;
+  const [statsOpen, setStatsOpen] = useState(false);
 
   const profiles: Array<{
     id: CharacterId;
@@ -291,6 +295,16 @@ export function CharacterSelectScreen({
           </div>
 
           <div className="flex items-center gap-2">
+            {mode === 'online' && (
+              <button
+                type="button"
+                onClick={() => setStatsOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-900/80 border border-white/10 hover:border-emerald-400/50 text-slate-200 hover:text-white text-xs font-bold backdrop-blur-md shadow-md transition cursor-pointer"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
+                {to.statsButton}
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleUiMode}
@@ -550,6 +564,11 @@ export function CharacterSelectScreen({
             </div>
           </>
         )}
+        <OnlineStatsPanel
+          open={statsOpen}
+          locale={locale}
+          onClose={() => setStatsOpen(false)}
+        />
       </div>
     </div>
   );

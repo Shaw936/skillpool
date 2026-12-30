@@ -256,6 +256,33 @@ export interface Translations {
     opponentWantsRematch: string;
     acceptRematch: string;
     waitingRematchConfirm: string;
+    statsButton: string;
+    statsTitle: string;
+    statsSubtitle: string;
+    statsClose: string;
+    statsRefresh: string;
+    statsModeLabel: string;
+    statsModeAll: string;
+    statsModeEightBall: string;
+    statsModeSnooker: string;
+    statsVersionLabel: string;
+    statsVersionAll: string;
+    statsLoading: string;
+    statsNoData: string;
+    statsNotConfigured: string;
+    statsNotInitialized: string;
+    statsLoadError: string;
+    statsMatches: (n: number) => string;
+    statsSamples: (n: number) => string;
+    statsCharacter: string;
+    statsUsage: string;
+    statsPickRate: string;
+    statsWinRate: string;
+    statsTotalPots: string;
+    statsAvgPots: string;
+    statsAvgGrade: string;
+    statsGradeHint: string;
+    statsEmptyHint: string;
     errors: {
       not_configured: string;
       invalid_code: string;
@@ -696,6 +723,34 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       opponentWantsRematch: '对手请求再来一局！点击下方按钮立即重新开局。',
       acceptRematch: '同意再来一局',
       waitingRematchConfirm: '等待对手确认…',
+      statsButton: '对战统计',
+      statsTitle: '联机对战数据统计',
+      statsSubtitle: '了解各角色在联机对局中的选用与表现，辅助平衡调整。只统计已完成的联机对局。',
+      statsClose: '关闭',
+      statsRefresh: '刷新',
+      statsModeLabel: '游戏模式',
+      statsModeAll: '全部模式',
+      statsModeEightBall: '美式八球',
+      statsModeSnooker: '斯诺克',
+      statsVersionLabel: '游戏版本',
+      statsVersionAll: '全部版本',
+      statsLoading: '正在加载统计…',
+      statsNoData: '暂无符合条件的联机对局记录',
+      statsNotConfigured: '尚未配置 Supabase 环境变量，暂时无法读取联机统计。',
+      statsNotInitialized:
+        '统计数据库尚未初始化：请先在 Supabase Dashboard → SQL Editor 执行 supabase/online_stats.sql。',
+      statsLoadError: '统计加载失败，请检查网络后重试。',
+      statsMatches: (n) => `${n} 场对局`,
+      statsSamples: (n) => `${n} 人次`,
+      statsCharacter: '角色',
+      statsUsage: '使用次数',
+      statsPickRate: '选用率',
+      statsWinRate: '胜率',
+      statsTotalPots: '总进球',
+      statsAvgPots: '场均进球',
+      statsAvgGrade: '平均评分',
+      statsGradeHint: '平均评分按 C=0、B=1、A=2、S=3、S+=4 折算；选用率按全部角色出场人次计算。',
+      statsEmptyHint: '对局结束后会自动上传结果，同一场对局只会保存一次。',
       errors: {
         not_configured: '未检测到有效的 Supabase 配置，请检查 .env 文件。',
         invalid_code: '请输入有效的 6 位房间号。',
@@ -1116,6 +1171,34 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       opponentWantsRematch: 'Opponent wants a rematch! Click below to start immediately.',
       acceptRematch: 'Accept Rematch',
       waitingRematchConfirm: 'Waiting for opponent…',
+      statsButton: 'Match Stats',
+      statsTitle: 'Online Match Statistics',
+      statsSubtitle: 'See how each character is picked and performs in online matches. Finished online matches only.',
+      statsClose: 'Close',
+      statsRefresh: 'Refresh',
+      statsModeLabel: 'Game Mode',
+      statsModeAll: 'All Modes',
+      statsModeEightBall: '8-Ball',
+      statsModeSnooker: 'Snooker',
+      statsVersionLabel: 'Game Version',
+      statsVersionAll: 'All Versions',
+      statsLoading: 'Loading stats…',
+      statsNoData: 'No finished online matches match these filters yet',
+      statsNotConfigured: 'Supabase credentials are not configured, so online stats cannot be loaded.',
+      statsNotInitialized:
+        'Stats database is not initialized. Run supabase/online_stats.sql in Supabase Dashboard → SQL Editor first.',
+      statsLoadError: 'Failed to load stats. Check your connection and try again.',
+      statsMatches: (n) => `${n} ${n === 1 ? 'match' : 'matches'}`,
+      statsSamples: (n) => `${n} picks`,
+      statsCharacter: 'Character',
+      statsUsage: 'Picks',
+      statsPickRate: 'Pick Rate',
+      statsWinRate: 'Win Rate',
+      statsTotalPots: 'Total Pots',
+      statsAvgPots: 'Avg Pots',
+      statsAvgGrade: 'Avg Rating',
+      statsGradeHint: 'Average rating uses C=0, B=1, A=2, S=3, S+=4. Pick rate is based on all character picks.',
+      statsEmptyHint: 'Finished matches upload automatically; duplicate submissions are ignored.',
       errors: {
         not_configured: 'Supabase credentials are missing. Check your .env file.',
         invalid_code: 'Please enter a valid 6-character room code.',

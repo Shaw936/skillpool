@@ -10,6 +10,16 @@
 
 ## 最近关键决定
 
+### 联机对战统计（2026-12-30）
+- 目的：按角色统计联机对局表现，支持按游戏模式（美式八球 / 斯诺克）与游戏版本筛选；无账号、无防作弊、不重构现有 Realtime 联机流程。
+- 数据链路：Supabase 沿用现有 `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`（无需新增环境变量）。`match_start` 增加 host 生成的 `matchId`（UUID，再来一局重新生成）；联机对局结束（结算/投降）后，所有在场非观战玩家把同一份记录插入 `online_matches`，本地 `uploadOnlineMatch` 按 matchId 缓存 promise，数据库以 `match_id` 为主键，冲突 `23505` 视为已上传；`uploadOnlineMatch` 对网络/5xx 重试一次。观战者与本地双人不触发上传。
+- 保存内容：`raw_data` 为完整 `OnlineMatchRecord`：`raw_match`（最终权威 `MatchState`，含 recap/seatRecap/bestShots/比分/胜者）、座位名单、`participants`（每座位 team/character/won/pots/grade 摘要）、模式、版本、时长。当前没有逐杆时间线，故“原始对局”指最终完整对局状态，不含逐杆录像。
+- 统计口径（与结算面板一致）：单座位队伍用队伍 recap/getGrade，多座位队伍用个人 seatRecap/getSeatGrade；使用次数 = 角色出场座位数；选用率 = 出场座位数 ÷ 全部角色出场座位数；胜率 = 所在队获胜的出场数 ÷ 出场数（胜队两个座位都计胜）；总进球 = 合法进球和；场均进球 = 总进球 ÷ 出场数；平均评分 = C=0/B=1/A=2/S=3/S+=4 的平均值，UI 四舍五入到最近档位并显示两位小数。
+- Supabase 配置：新增 [supabase/online_stats.sql](supabase/online_stats.sql)，需在 Supabase Dashboard → SQL Editor 手动执行一次。脚本建 `online_matches`（RLS 仅允许 anon/authenticated INSERT，原始数据无 SELECT/UPDATE/DELETE 策略）、聚合 RPC `get_online_character_stats(p_game_mode, p_game_version)` 与 `get_online_match_versions()`、索引并通知 PostgREST reload schema。详见 [docs/online-stats.md](docs/online-stats.md)。未建表时联机与实时对战不受影响，上传仅 console.warn，统计弹窗提示未初始化。
+- 游戏版本：`package.json` 的 `version` 经 Vite `define.__APP_VERSION__` 注入（`src/network/gameVersion.ts`，Node 检查回退 `0.1.0`）；发版前改 `package.json` 版本重新构建即可让新对局归入新版本。
+- UI：在线联机大厅顶部栏新增「对战统计」入口（`CharacterSelectScreen`），打开 `OnlineStatsPanel` 弹窗：模式/版本下拉筛选、刷新、总场次/总出场人次摘要、8 个角色完整表格（0 出场也显示）、空态/未配置/数据库未初始化/网络错误提示；移动端弹窗自适应，表格内部横向滚动。中英文文案已补齐。
+- 测试：`scripts/check-stats.ts`（`npm run check:stats`，6 项）覆盖 2v2 / 1v1 / 1v2 归属与评级、原始对局序列化、`match_id` 唯一性、统计行补齐排序、平均评分映射；已加入 `npm run check`。
+
 ### 争黑单杆修复与平衡调整（2026-12-30）
 - 斯诺克争黑加赛：打进最后一颗黑球追平时，`SnookerEvaluationResult.breakAfterShot` 携带清零前的 `nextBreak`，`RecapShot.breakAfterShot` 传入结算，`addLegalShot` 优先用它更新 `bestBreak`；队伍与个人座位统计都保留这杆 7 分，下一回合仍从 0 开始。Reze 导弹灼烧导致换手/清零 `currentBreak` 的三个合法得分分支也补传 `breakAfterShot`。`check-recap` 新增队伍+座位回归断言（现 18 项）。
 - 鲁迪乌斯：`cloneLateralOffset` 30 → 58px（中心距多一个球径；母球与分身表面间距从约 2px 变为约 30px，约一个球）。新增 `computeRudeusClonePreviews`（`src/engine/trajectory.ts`）：按真实生成条件跳过被挡分身，为每个分身绘制完整普通辅助线（到首次碰撞/库边、落点幽灵球、短分离线），保持原有青绿色 `rgba(45, 212, 191, ...)` 不变；主瞄准线仍为白色。`check-skill-pot` 增至 32 项，覆盖间距与完整辅助线。
@@ -95,6 +105,7 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 验证与限制
 
+- 最近一次验证（联机对战统计，2026-12-30）：`tsc -b` 通过；`npm run check` 全部通过（含新增 `check-stats` 6 项）；`npm run build` 通过。Playwright 目检（临时脚本 `qa-stats.mjs` / `qa-stats-upload.mjs` / `qa-stats-unconfigured.mjs` 在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交）：以 `https://example.supabase.co` + 拦截 RPC 模拟数据验证 28 项（桌面/390×844 移动端入口、表格、模式/版本筛选请求参数、缺失 schema 提示、关闭/Escape、无页面错误）；上传函数 mock 验证 4 项（行结构与 anon header；同 matchId 缓存去重与 23505 视为成功；缺失表跳过；5xx 重试一次）；未配置环境变量时统计弹窗显示配置步骤 1 项。**注意：尚未在真实 Supabase 项目执行 SQL 或跑真实两客户端联机上传；SQL 与 RPC 需按上述步骤在 Supabase 实测确认。**
 - 最近一次验证（争黑单杆修复、鲁迪乌斯/杰布森/玛德琳/评分平衡，2026-12-30）：`tsc -b` 通过；`npm run check` 全部通过（`check-jebson` 7 项、`check-celeste` 29 项、`check-recap` 18 项、`check-skill-pot` 32 项等）；`npm run build` 通过。Playwright 目检：临时脚本 `qa-balance-visual.mjs` / `qa-balance-curve-hit.mjs`（位于 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交）无页面错误，截图 `shots\balance\` 确认鲁迪乌斯分身间距与青绿色完整辅助线、杰布森满力普通预览与弧线预览正常。DeepSeek 独立复查发现并修复：玛德琳连杆标记被每杆清除、Reze 无连击得分分支漏传 `breakAfterShot`、低力度弧线预览沿用 18% 下限；均已补断言。
 - 最近一次验证（2v2 个人结算面板，2026-12-29 22:12）：`tsc -b`、`npm run check`（含 `check-recap` 15 项、`check-highlights`、`check-music` 等全部通过）、`npm run build` 通过。Playwright 目检 30 项：2v2 中英文、旧快照回退、1v1 回归、斯诺克、观战，1920×1080 / 1366×768 / 1440×900 / 1280×720 / 2560×1440 桌面四列单行单屏，1024×768 / 768×1024 2×2，390×844 单列，844×390 横屏 2×2 可滚动；边界 17 项：1100–1440 宽度下英文胜/败方视角标签按需换行、不压评级球。临时 QA 脚本与截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交。
 - 最近一次验证（提交比赛结算/评级改动 + 背景音乐 + 独立开关时，2026-12-28 18:25）：`tsc -b`、`npm run check`（含 `check-recap` 12 项、`check-highlights` 16 项、`check-music` 8 组等）、`npm run build` 全部通过。注意：比赛结算界面与重调后的音效尚未单独做浏览器目检/听感验收，只经过自动检查与构建。
@@ -107,6 +118,8 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 下一步
 
+- 在真实 Supabase 项目执行 `supabase/online_stats.sql` 后，用两个浏览器完成一局联机对战，确认 `online_matches` 仅落一条，再打开大厅「对战统计」核对 8 个角色统计与模式/版本筛选；如需新版本分组，修改 `package.json` 的 `version` 后重新部署。
+- 统计页只展示聚合结果，不显示玩家昵称；查看原始对局可在 Supabase Table Editor / SQL Editor 查询 `public.online_matches.raw_data`。
 - 弧线球预览的已知边界：`computeCurvePreview` 为单杆目标预测，母球首次碰库即停止，不模拟多库路线或复杂球堆的二次碰撞传播；若实战反馈需要，可复用 `stepPhysics` 做缓存推演。
 - 曲目与淡化时间见 src/audio/musicPlayer.ts 的 MUSIC_PLAYLISTS 和 MUSIC_CROSSFADE_MS。
 - 收到结算/平衡实测反馈后，优先确认鲁迪乌斯分身可生成位置与杰布森弧线预测在球堆附近的表现。

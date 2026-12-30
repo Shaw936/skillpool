@@ -151,6 +151,7 @@ type TurnSettledPayload = RealtimeBroadcastMap['turn_settled'] & {
 
 export interface OnlineCanvasSession {
   roomCode: string;
+  matchId?: string;
   myPlayerId: PlayerId | null;
   mySeatId?: TeamSeatId | null;
   isSpectator?: boolean;
@@ -1806,6 +1807,7 @@ export function BilliardsCanvas({
         }));
       void realtimeRoom.broadcast('spectator_sync_state', {
         targetClientId: payload.requesterClientId,
+        matchId: sess.matchId,
         ruleMode: matchRef.current.ruleMode ?? sess.ruleMode ?? 'eight_ball',
         characters: {
           1: skillsRef.current[1].characterId,
