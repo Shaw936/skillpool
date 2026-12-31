@@ -509,7 +509,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '本杆被母球直接撞到、经过导流带并合法落袋的球，每颗都会让导流带缩至当前尺寸的 80%，最多缩小 3 次。',
           '对手回合开始时，导流带会播放约 0.8 秒的回充动画，并从上次缩小后的尺寸回充一档（例如 64% → 80%、80% → 100%）；双方均可利用，直到再次轮到自己时消失。',
         ],
-        cooldown: '2 杆。施放当回合冻结冷却；之后每个己方回合结束时减 1 杆，合法进球并继续出杆时再减 1 杆。',
+        cooldown: '2 杆。施放当回合冻结冷却；之后每出杆减 1 杆（进球续杆也计），回合结束不减。',
       },
     },
     hud: {
@@ -957,7 +957,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'Each legally potted ball that was directly hit by the cue ball and travelled over the belt shrinks it to 80% of its current size, up to 3 times.',
           'When your opponent\'s turn begins, the belt plays a roughly 0.8-second recharge animation and recovers one step from its last reduced size (e.g. 64% → 80%, 80% → 100%). Both players can use it until your next turn begins.',
         ],
-        cooldown: '2 shots. Cooldown is frozen on the casting turn; each later own turn end reduces it by 1, and each legal scoring shot that keeps you at the table reduces it by 1 more.',
+        cooldown: '2 shots. Cooldown is frozen on the casting turn; afterwards each shot fired reduces it by 1 (including continuation shots after a pot), with no reduction at turn end.',
       },
     },
     hud: {

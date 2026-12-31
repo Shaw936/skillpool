@@ -1,6 +1,6 @@
 # HANDOFF
 
-> 最后更新：2026-12-30。新对话先读这里；选角文案细稿见 `docs/角色选角文案.md`，实际运行状态以 `git status -sb` 和当前源码为准。
+> 最后更新：2026-12-31。新对话先读这里；选角文案细稿见 `docs/角色选角文案.md`，实际运行状态以 `git status -sb` 和当前源码为准。
 
 ## 当前状态
 
@@ -11,12 +11,12 @@
 ## 最近关键决定
 
 ### 玛德琳冷却改版 + 三笠库边落点避让削弱（2026-12-31）
-- 玛德琳冷却（现行）：施放当回合完全冻结（当回合合法进球与回合结束均不减）；之后普通出杆不减 CD，合法打进己方球并继续出杆时每次减 1 杆，己方回合结束交权时再减 1 杆（同一回合可各触发一次，最低 0）。`onShotFiredSkillUpdate` 对玛德琳不再逐杆减；`reduceCelesteCooldown` 负责合法续杆进球，`onTurnEndedSkillUpdate` 负责回合结束。结算按 `!isFoul && legallyPocketedOwnCount > 0 && currentPlayer === prevShooterId && phase !== 'game_over'` 判定，2v2 仍在座位轮换前结算。
+- 玛德琳冷却（现行）：施放当回合完全冻结（当回合内所有出杆，包括进球续杆都不减）；从下一回合起每次实际出杆减 1（犯规、未进球、合法进球续杆都按一次出杆计），回合结束不再减冷却，最低 0。`onShotFiredSkillUpdate` 在 `castThisTurn` 为真时冻结玛德琳，否则每次出杆减 1；`applyShotSkillUpdate` 记录施放标记，标记在换手/重置时清理，并继续经 `turn_settled` 与观战快照同步。已移除 `reduceCelesteCooldown`、`settleCelesteCooldownAfterShot`、`onTurnEndedSkillUpdate` 及回合结算里的冷却处理。
 - 导流带回充（增强版）：`advanceConveyorBeltsAfterTurn` 在己方回合首次交给对手时回充一档（`0.8^step → 0.8^(step-1)`，即 64%→80%、80%→100%，100% 不变；已等待的带不重复回充）。带在对手回合保持回充后的尺寸，主人下次拿回回合时仍按原规则消失；己方续杆/对手续杆不改变档位。沿用现有 800ms restore 动画（100+550+150ms）与 `playConveyorRecharge()` 音效。
 - 联机同步：`turn_settled.conveyorRecharge?: Array<{ beltId, owner, fromScale }>` 携带回充前尺寸，远端与观战据此从 64%→80% 等正确起点播放 800ms 回充动画并只响一次音效；旧客户端缺该字段时，纯函数 `computeConveyorScaleTransitions` 按 `owner + beltId` 匹配前后快照回退（镜像对局不会串带）。本地动画缓存键也改为 `owner:id`，避免镜像同 ID 带子串动画。`spectator_sync_state` 另同步 `celesteCastThisTurn`，中途加入的观战者不会在施放回合续杆时误显示冷却下降。
 - 三笠库边落点避让：现有代码没有独立的钩索撞球反弹；“被阻挡而偏移”实际是落点避让。新增 `findMikasaLandingSpot` / `mikasaLandingClearance`，仅用于三笠开出锚点与空中拉回（本机、远端共 3 处）：默认中心距 `2R+1.5 = 29.5px`，贴着库边的球额外增加 14px（满值 43.5px），向台内 28px 范围线性衰减。普通复位、自由球、8 号重摆仍用原 29.5px 间距。测试场景：挡在原落点的贴库球会把最近落位从目标点外移约 32px→44px（+12px）；锚点射线和拉回路径不变。
 - 文案：`src/i18n/translations.ts` 与 `docs/角色选角文案.md` 已同步中英文玛德琳冷却与三笠“库边球扩大落点避让”说明。
-- 测试：`check-celeste` 31 项更新覆盖“施放回合冻结→普通出杆不减→合法续杆进球减→回合结束减”，以及 `settleCelesteCooldownAfterShot` 对犯规、未续杆、零进球、终局和施放回合的守卫；新增 `scripts/check-mikasa.ts` 4 项（`npm run check:mikasa`，已并入 `npm run check`），覆盖贴库球避让增幅、普通落位不变、向内衰减与多球阻挡。
+- 测试：`check-celeste` 31 项更新覆盖“施放回合冻结（含续杆）→之后每次出杆减 1（含进球续杆）→最低 0→再次施放重置并冻结”，并验证回合切换仅清标记、回合结束不减 CD、其他角色仍按杆减；`scripts/check-mikasa.ts` 4 项（`npm run check:mikasa`，已并入 `npm run check`），覆盖贴库球避让增幅、普通落位不变、向内衰减与多球阻挡。
 
 ### 联机对战统计（2026-12-30）
 - 目的：按角色统计联机对局表现，支持按游戏模式（美式八球 / 斯诺克）与游戏版本筛选；无账号、无防作弊、不重构现有 Realtime 联机流程。
@@ -113,7 +113,7 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 验证与限制
 
-- 最近一次验证（玛德琳冷却改版 + 三笠库边落点避让，2026-12-31）：`tsc -b` 通过；`npm run check` 全部通过（`check-celeste` 31 项、`check-mikasa` 4 项、`check-online` 5 项、`check-copy` 4 项等）；`npm run build` 通过。DeepSeek 独立复查确认无阻断问题；按复查建议补了玛德琳结算守卫（犯规/未续杆/零进球/终局/施放回合）与三笠多球阻挡断言。未做真实双端联机目检，仅通过逻辑检查、类型检查与构建验证。
+- 最近一次验证（玛德琳改为施放回合冻结、之后逐杆减 1 CD，2026-12-31）：`tsc -b` 通过；`npm run check` 全部通过（`check-celeste` 31 项、`check-mikasa` 4 项、`check-online` 5 项、`check-copy` 4 项等）；`npm run build` 通过（仅原有 chunk 体积警告）。未做真实双端联机目检，仅通过逻辑检查、类型检查与构建验证。
 - 前一次验证（玛德琳逐杆冷却恢复与对手回合回充，2026-12-31）：`tsc -b` 通过；`npm run check` 全部通过（`check-celeste` 31 项、`check-online` 5 项、`check-copy` 4 项等）；`npm run build` 通过。DeepSeek 独立复查确认无阻断问题；按复查意见补齐了真实击球更新路径测试、`owner + beltId` 回退匹配、旧客户端回充提示和观战中途加入的 `celesteCastThisTurn` 同步。
 - 最近一次验证（联机对战统计，2026-12-30）：`tsc -b` 通过；`npm run check` 全部通过（含新增 `check-stats` 6 项）；`npm run build` 通过。Playwright 目检（临时脚本 `qa-stats.mjs` / `qa-stats-upload.mjs` / `qa-stats-unconfigured.mjs` 在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交）：以 `https://example.supabase.co` + 拦截 RPC 模拟数据验证 28 项（桌面/390×844 移动端入口、表格、模式/版本筛选请求参数、缺失 schema 提示、关闭/Escape、无页面错误）；上传函数 mock 验证 4 项（行结构与 anon header；同 matchId 缓存去重与 23505 视为成功；缺失表跳过；5xx 重试一次）；未配置环境变量时统计弹窗显示配置步骤 1 项。**注意：尚未在真实 Supabase 项目执行 SQL 或跑真实两客户端联机上传；SQL 与 RPC 需按上述步骤在 Supabase 实测确认。**
 - 最近一次验证（争黑单杆修复、鲁迪乌斯/杰布森/玛德琳/评分平衡，2026-12-30）：`tsc -b` 通过；`npm run check` 全部通过（`check-jebson` 7 项、`check-celeste` 29 项、`check-recap` 18 项、`check-skill-pot` 32 项等）；`npm run build` 通过。Playwright 目检：临时脚本 `qa-balance-visual.mjs` / `qa-balance-curve-hit.mjs`（位于 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交）无页面错误，截图 `shots\balance\` 确认鲁迪乌斯分身间距与青绿色完整辅助线、杰布森满力普通预览与弧线预览正常。DeepSeek 独立复查发现并修复：玛德琳连杆标记被每杆清除、Reze 无连击得分分支漏传 `breakAfterShot`、低力度弧线预览沿用 18% 下限；均已补断言。
