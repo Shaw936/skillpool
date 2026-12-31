@@ -175,7 +175,7 @@ export interface RezeMissileDetonationEvent {
 
 export interface RezeBombTriggerEvent {
   point: Vec2;
-  kind: 'cue_boost' | 'own_burn' | 'opp_shockwave';
+  kind: 'boost' | 'own_burn';
   ballId: number;
   owner: PlayerId;
 }

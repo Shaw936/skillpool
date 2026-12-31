@@ -1430,12 +1430,7 @@ export function stepPhysics(
 
       // 3a-bis. Reze Passive Table Bombs contact detection
       if (rezeCtx && rezeCtx.bombs.length > 0) {
-        const {
-          bombCueSpeedMultiplier,
-          bombSmallShockwaveRadius,
-          bombSmallShockwaveMaxImpulse,
-          bombSmallShockwaveMinImpulse,
-        } = GAME_CONFIG.skills.reze;
+        const { bombSpeedMultiplier } = GAME_CONFIG.skills.reze;
 
         for (let bi = rezeCtx.bombs.length - 1; bi >= 0; bi--) {
           const bomb = rezeCtx.bombs[bi];
@@ -1458,20 +1453,25 @@ export function stepPhysics(
           rezeCtx.bombs.splice(bi, 1);
           const blastPoint = { x: bomb.x, y: bomb.y };
 
-          if (triggeredBall.id === 0 || triggeredBall.isClone) {
-            // Cue ball touching bomb: +20% speed boost keeping direction unchanged
-            triggeredBall.vx *= bombCueSpeedMultiplier;
-            triggeredBall.vy *= bombCueSpeedMultiplier;
+          if (
+            triggeredBall.id === 0 ||
+            triggeredBall.isClone ||
+            !rezeCtx.isOwnersBall(triggeredBall, bomb.owner)
+          ) {
+            // Cue balls and non-owned balls keep their direction and only speed up,
+            // so opponents can deliberately use Reze's bombs as boost pads.
+            triggeredBall.vx *= bombSpeedMultiplier;
+            triggeredBall.vy *= bombSpeedMultiplier;
             if (triggeredBall.vx !== 0 || triggeredBall.vy !== 0) {
               markSkillInfluence(telemetry, 'reze', triggeredBall.id, bomb.owner);
             }
             rezeBombTriggers.push({
               point: blastPoint,
-              kind: 'cue_boost',
+              kind: 'boost',
               ballId: triggeredBall.id,
               owner: bomb.owner,
             });
-          } else if (rezeCtx.isOwnersBall(triggeredBall, bomb.owner)) {
+          } else {
             // Reze's own ball touching bomb: incinerated directly (counts as scored/pocketed)
             triggeredBall.pocketed = true;
             triggeredBall.sinkProgress = 1;
@@ -1495,41 +1495,6 @@ export function stepPhysics(
             rezeBombTriggers.push({
               point: blastPoint,
               kind: 'own_burn',
-              ballId: triggeredBall.id,
-              owner: bomb.owner,
-            });
-          } else {
-            // Opponent's ball touching bomb: small-range radial shockwave
-            for (const other of balls) {
-              if (other.pocketed) continue;
-              const sdx = other.x - blastPoint.x;
-              const sdy = other.y - blastPoint.y;
-              const sDist = Math.hypot(sdx, sdy);
-              if (sDist < bombSmallShockwaveRadius) {
-                let nx = 1;
-                let ny = 0;
-                if (sDist > 1e-4) {
-                  nx = sdx / sDist;
-                  ny = sdy / sDist;
-                } else {
-                  const spd = Math.hypot(other.vx, other.vy);
-                  if (spd > 1e-4) {
-                    nx = -other.vx / spd;
-                    ny = -other.vy / spd;
-                  }
-                }
-                const falloff = Math.pow(1 - sDist / bombSmallShockwaveRadius, 1.1);
-                const push =
-                  bombSmallShockwaveMinImpulse +
-                  (bombSmallShockwaveMaxImpulse - bombSmallShockwaveMinImpulse) * falloff;
-                other.vx += nx * push;
-                other.vy += ny * push;
-                markSkillInfluence(telemetry, 'reze', other.id, bomb.owner);
-              }
-            }
-            rezeBombTriggers.push({
-              point: blastPoint,
-              kind: 'opp_shockwave',
               ballId: triggeredBall.id,
               owner: bomb.owner,
             });

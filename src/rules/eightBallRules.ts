@@ -33,6 +33,8 @@ export interface ShotEvaluationResult {
 export interface EvaluateShotOptions {
   /** True when the shot was fired with Lawrence's Power Smash active */
   lawrenceSkillActive?: boolean;
+  /** True when the shot was fired with Rudeus's Triple Split active: ignore scratch and wrong first contact */
+  rudeusSkillActive?: boolean;
 }
 
 export function getOpponent(player: PlayerId): PlayerId {
@@ -216,27 +218,28 @@ export function evaluateShot(
   // --- 1. Foul Detection ---
   // Prefer the real cue ball's first object-ball contact when available (prevents a Rudeus side clone
   // grazing an opponent ball slightly earlier from invalidating a clean real-cue-ball hit).
+  const rudeusSkillActive = Boolean(options?.rudeusSkillActive);
   const firstHit =
     telemetry.realCueFirstContactBallId != null
       ? telemetry.realCueFirstContactBallId
       : telemetry.firstContactBallId;
   let foulReason: FoulReason | null = null;
 
-  if (scratched && !lawrenceSkillActive) {
+  if (scratched && !lawrenceSkillActive && !rudeusSkillActive) {
     foulReason = 'scratch';
   } else if (firstHit === null) {
     foulReason = 'no_hit';
   } else if (state.isBreakShot || state.tableState === 'open') {
-    if (firstHit === 8) {
+    if (firstHit === 8 && !rudeusSkillActive) {
       foulReason = 'wrong_first_contact';
     }
   } else if (state.tableState === 'assigned') {
     if (wasOnEightBall) {
-      if (firstHit !== 8) {
+      if (firstHit !== 8 && !rudeusSkillActive) {
         foulReason = 'wrong_first_contact';
       }
     } else {
-      if (getBallGroup(firstHit) !== shooter.group) {
+      if (getBallGroup(firstHit) !== shooter.group && !rudeusSkillActive) {
         foulReason = 'wrong_first_contact';
       }
     }

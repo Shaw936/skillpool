@@ -150,7 +150,7 @@ export const GAME_CONFIG = {
       /** Screen shake amplitude on release / shockwave (px) */
       screenShakeIntensity: 7.5,
       /** Max pocket radius multiplier at 100% charge while Power Smash is active (scales linearly from 1.0) */
-      pocketScaleMax: 1.55,
+      pocketScaleMax: 1.35,
     },
     jebson: {
       id: 'jebson' as const,
@@ -188,8 +188,8 @@ export const GAME_CONFIG = {
       id: 'rudeus' as const,
       name: 'Rudeus',
       title: '分身型 · 三重分身',
-      /** Cooldown in own shots/turns after activation (resets to 0 if own ball legally pocketed) */
-      cooldownShots: 3,
+      /** Cooldown in own shots/turns after activation (each legally potted own ball reduces it by 1) */
+      cooldownShots: 2,
       /** Ready at match start */
       initialCooldown: 0,
       /**
@@ -246,14 +246,8 @@ export const GAME_CONFIG = {
       maxActiveBombsPerPlayer: 3,
       /** Duration (seconds) of the ball burning-to-ash incineration animation */
       incinerationAnimDuration: 1.0,
-      /** Cue ball speed multiplier when touching a passive bomb (+20% speed, same direction) */
-      bombCueSpeedMultiplier: 1.2,
-      /** Small shockwave radius (px) when an opponent ball touches Reze's bomb */
-      bombSmallShockwaveRadius: 120,
-      /** Peak radial impulse (px/s) for small bomb shockwave */
-      bombSmallShockwaveMaxImpulse: 420,
-      /** Minimum radial impulse (px/s) at edge of small bomb shockwave */
-      bombSmallShockwaveMinImpulse: 120,
+      /** Speed multiplier when a cue ball, clone, or non-owned ball touches a passive bomb (+20%, same direction) */
+      bombSpeedMultiplier: 1.2,
     },
     mikasa: {
       id: 'mikasa' as const,

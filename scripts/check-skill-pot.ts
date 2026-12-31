@@ -17,6 +17,12 @@ import type {
 import { createConveyorBelt } from '../src/skills/celeste';
 import { filterOwnTargetPotIds, findSkillPot } from '../src/skillPot';
 import { createInitialMatchState } from '../src/rules/eightBallRules';
+import {
+  applyShotSkillUpdate,
+  createInitialSkillState,
+  isRezeBombBurnBall,
+  shouldSpawnRezeBomb,
+} from '../src/skills/skillManager';
 import type {
   Ball,
   BallGroup,
@@ -407,16 +413,67 @@ check('Reze missile shockwave credits the pushed pot but never the directly burn
   assert.equal(findSkillPot('reze', true, [1, 2], telemetry), 2);
 });
 
-check('Reze passive bomb blast credits its pot even without an active missile shot', () => {
+check('Reze passive bomb keeps direction and only boosts the cue or a non-owned ball', () => {
+  const cueBomb: RezeBombState = {
+    id: 1,
+    owner: 1,
+    x: 300,
+    y: 250,
+    radius: GAME_CONFIG.skills.reze.bombRadius,
+  };
+  const cue = makeBall(0, 271, 250, 300, 0);
+  const neighbor = makeBall(2, 300, 295);
+  const cueTelemetry = createEmptyShotTelemetry();
+  const cueCtx: RezePhysicsContext = {
+    missileArmed: false,
+    bombs: [cueBomb],
+    isOwnersBall: () => true,
+  };
+  const cueResult = stepOnce([cue, neighbor], cueTelemetry, { rezeCtx: cueCtx });
+  assert.equal(cueCtx.bombs.length, 0, 'bomb is consumed');
+  assert.equal(cueResult.rezeBombTriggers?.[0]?.kind, 'boost');
+  assert.equal(cueResult.rezeBombTriggers?.[0]?.ballId, 0);
+  const cueSpeed = Math.hypot(cue.vx, cue.vy);
+  assert.ok(cueSpeed > 300 * 1.18 && cueSpeed < 300 * 1.21, `cue speed ${cueSpeed}`);
+  assert.ok(cue.vx > 0 && cue.vy === 0, 'cue direction is unchanged');
+  assert.equal(neighbor.vx, 0, 'a nearby ball is not shoved');
+  assert.equal(neighbor.vy, 0);
+  assert.deepEqual(cueTelemetry.rezeBurnedBallIds ?? [], [], 'cue contact never burns a ball');
+
+  const ballBomb: RezeBombState = { ...cueBomb, x: 400, y: 250 };
+  const objectBall = makeBall(2, 371, 250, 250, 0, 'stripe');
+  const neighbor2 = makeBall(3, 400, 295);
+  const ballTelemetry = createEmptyShotTelemetry();
+  const ballCtx: RezePhysicsContext = {
+    missileArmed: false,
+    bombs: [ballBomb],
+    isOwnersBall: () => false,
+  };
+  const ballResult = stepOnce([objectBall, neighbor2], ballTelemetry, { rezeCtx: ballCtx });
+  assert.equal(ballCtx.bombs.length, 0, 'bomb is consumed');
+  assert.equal(ballResult.rezeBombTriggers?.[0]?.kind, 'boost');
+  assert.equal(ballResult.rezeBombTriggers?.[0]?.ballId, 2);
+  const ballSpeed = Math.hypot(objectBall.vx, objectBall.vy);
+  assert.ok(ballSpeed > 250 * 1.18 && ballSpeed < 250 * 1.21, `object speed ${ballSpeed}`);
+  assert.ok(objectBall.vx > 0 && objectBall.vy === 0, 'object ball keeps its line');
+  assert.equal(objectBall.y, 250);
+  assert.equal(neighbor2.vx, 0, 'no radial shockwave');
+  assert.equal(neighbor2.vy, 0);
+  assert.deepEqual(ballTelemetry.rezeBurnedBallIds ?? [], []);
+  assert.equal(ballTelemetry.pocketedBallIds.length, 0);
+});
+
+check('Reze passive bomb boost credits a ball that pots along the boosted line', () => {
   const bomb: RezeBombState = {
     id: 1,
     owner: 1,
-    x: 70,
-    y: 70,
+    x: 45,
+    y: 45,
     radius: GAME_CONFIG.skills.reze.bombRadius,
   };
-  const balls = [makeBall(0, 700, 250, 30, 0), makeBall(2, 55, 55)];
+  const balls = [makeBall(0, 700, 250), makeBall(2, 80, 80, -250, -250)];
   const telemetry = createEmptyShotTelemetry();
+  telemetry.shooterId = 1;
   const rezeCtx: RezePhysicsContext = {
     missileArmed: false,
     bombs: [bomb],
@@ -425,10 +482,9 @@ check('Reze passive bomb blast credits its pot even without an active missile sh
   settle(balls, telemetry, { rezeCtx });
   assert.equal(rezeCtx.bombs.length, 0, 'bomb should have been consumed');
   const ids = influenced(telemetry, 'reze');
-  assert.ok(ids.includes(2), `passive blast seed missing: ${ids}`);
+  assert.ok(ids.includes(2), `passive boost seed missing: ${ids}`);
   assert.ok(telemetry.pocketedBallIds.includes(2), `ball 2 should be potted: ${telemetry.pocketedBallIds}`);
   assert.equal(findSkillPot('reze', false, [2], telemetry), 2);
-  assert.equal(findSkillPot('reze', true, [2], telemetry), 2);
 });
 
 check('Reze passive own-ball burn is a direct incineration and never attributed', () => {
@@ -653,18 +709,100 @@ check('propagation never runs backwards to an earlier collision when a ghost see
   assert.ok(!influenced(telemetry, 'yun').includes(2), 'earlier collision partner must not be back-filled');
 });
 
-check('an opposing bomb still moves and pots the ball without earning BOOM', () => {
+check('an opposing bomb boosts an opponent ball along its line without earning BOOM', () => {
   const telemetry = createEmptyShotTelemetry();
   telemetry.shooterId = 2;
-  settle([makeBall(0, 700, 250, 30, 0), makeBall(2, 55, 55)], telemetry, {
+  const target = makeBall(2, 371, 250, 200, 0);
+  stepOnce([target], telemetry, {
     rezeCtx: {
       missileArmed: false,
-      bombs: [{ id: 1, owner: 1, x: 70, y: 70, radius: GAME_CONFIG.skills.reze.bombRadius }],
+      bombs: [{ id: 1, owner: 1, x: 400, y: 250, radius: GAME_CONFIG.skills.reze.bombRadius }],
       isOwnersBall: () => false,
     },
   });
-  assert.ok(telemetry.pocketedBallIds.includes(2));
+  assert.ok(target.vx > 200, 'opponent ball speeds up');
+  assert.equal(target.vy, 0, 'direction is unchanged');
+  assert.equal(influenced(telemetry, 'reze').includes(2), false, 'opponent never gets Reze BOOM credit');
   assert.equal(findSkillPot('reze', true, [2], telemetry), null);
+});
+
+check('Rudeus and Lawrence balance config: CD 2 and max pocket scale 1.35', () => {
+  assert.equal(GAME_CONFIG.skills.rudeus.cooldownShots, 2);
+  assert.equal(GAME_CONFIG.skills.lawrence.pocketScaleMax, 1.35);
+  const initial = createInitialSkillState('rudeus');
+  const fired = applyShotSkillUpdate(initial, 'eight_ball', false, 'rudeus').skill;
+  assert.equal(fired.cooldownRemaining, 2, 'firing Triple Split starts a two-shot cooldown');
+  const afterOne = applyShotSkillUpdate(fired, 'eight_ball', false, null).skill;
+  assert.equal(afterOne.cooldownRemaining, 1);
+  const afterTwo = applyShotSkillUpdate(afterOne, 'eight_ball', false, null).skill;
+  assert.equal(afterTwo.cooldownRemaining, 0);
+});
+
+check('Reze passive burn ownership: only Reze turn burns; opponent turn always boosts', () => {
+  const base = {
+    ruleMode: 'eight_ball' as const,
+    currentPlayer: 1 as const,
+    owner: 1 as const,
+    ownerGroup: 'solid' as const,
+    remainingOwnGroupCount: 3,
+    ball: makeBall(1, 0, 0),
+  };
+  assert.equal(isRezeBombBurnBall(base), true, 'own group on own turn burns');
+  assert.equal(isRezeBombBurnBall({ ...base, currentPlayer: 2 }), false, 'opponent turn never burns');
+  assert.equal(
+    isRezeBombBurnBall({ ...base, ball: makeBall(9, 0, 0, 0, 0, 'stripe') }),
+    false,
+    'opponent group on own turn only boosts'
+  );
+  assert.equal(
+    isRezeBombBurnBall({ ...base, ball: makeBall(8, 0, 0, 0, 0, 'eight'), remainingOwnGroupCount: 0 }),
+    true,
+    'cleared onto the 8-ball on own turn burns'
+  );
+  assert.equal(
+    isRezeBombBurnBall({ ...base, ball: makeBall(8, 0, 0, 0, 0, 'eight'), remainingOwnGroupCount: 1 }),
+    false
+  );
+  assert.equal(
+    isRezeBombBurnBall({
+      ...base,
+      ruleMode: 'snooker',
+      ball: makeBall(1, 0, 0, 0, 0, 'red'),
+    }),
+    true,
+    'snooker own turn burns any object ball'
+  );
+  assert.equal(
+    isRezeBombBurnBall({
+      ...base,
+      ruleMode: 'snooker',
+      currentPlayer: 2,
+      ball: makeBall(1, 0, 0, 0, 0, 'red'),
+    }),
+    false,
+    'snooker opponent turn only boosts'
+  );
+});
+
+check('Reze missile burns do not plant a new passive bomb', () => {
+  const base = {
+    characterId: 'reze' as const,
+    isFoul: false,
+    legallyPocketedOwnCount: 1,
+    isGameOver: false,
+    missileBurnBallId: null,
+    activeOwnedBombCount: 0,
+  };
+  assert.equal(shouldSpawnRezeBomb(base), true, 'normal legal score plants a bomb');
+  assert.equal(shouldSpawnRezeBomb({ ...base, missileBurnBallId: 1 }), false, 'missile burn never plants');
+  assert.equal(
+    shouldSpawnRezeBomb({ ...base, activeOwnedBombCount: GAME_CONFIG.skills.reze.maxActiveBombsPerPlayer }),
+    false,
+    'at the active cap no bomb is planted'
+  );
+  assert.equal(shouldSpawnRezeBomb({ ...base, isFoul: true }), false);
+  assert.equal(shouldSpawnRezeBomb({ ...base, legallyPocketedOwnCount: 0 }), false);
+  assert.equal(shouldSpawnRezeBomb({ ...base, characterId: 'lawrence' }), false);
 });
 
 check('an opposing conveyor moves the ball without earning BOOST', () => {

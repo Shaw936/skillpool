@@ -2,6 +2,7 @@ import { GAME_CONFIG } from '../config/gameConfig';
 import type { Locale } from '../i18n/translations';
 import type {
   AssignedGroup,
+  Ball,
   CharacterId,
   PlayerId,
   PlayerSkillState,
@@ -173,6 +174,43 @@ export function reduceRudeusCooldown(
     ...skill,
     cooldownRemaining: Math.max(0, skill.cooldownRemaining - Math.max(1, amount)),
   };
+}
+
+/** Reze leaves a passive bomb after legal scoring, but never on a shot where the missile burned a ball. */
+export function shouldSpawnRezeBomb(input: {
+  characterId: CharacterId;
+  isFoul: boolean;
+  legallyPocketedOwnCount: number;
+  isGameOver: boolean;
+  missileBurnBallId: number | null | undefined;
+  activeOwnedBombCount: number;
+}): boolean {
+  return (
+    input.characterId === 'reze' &&
+    !input.isFoul &&
+    input.legallyPocketedOwnCount > 0 &&
+    !input.isGameOver &&
+    input.missileBurnBallId == null &&
+    input.activeOwnedBombCount < GAME_CONFIG.skills.reze.maxActiveBombsPerPlayer
+  );
+}
+
+/** Only Reze's own turn can burn balls on a passive bomb; the opponent always gets a same-direction boost. */
+export function isRezeBombBurnBall(input: {
+  ruleMode: RuleMode;
+  currentPlayer: PlayerId;
+  owner: PlayerId;
+  ownerGroup: AssignedGroup;
+  remainingOwnGroupCount: number;
+  ball: Pick<Ball, 'id' | 'group'>;
+}): boolean {
+  if (input.currentPlayer !== input.owner) return false;
+  if (input.ruleMode === 'snooker') return input.ball.id > 0;
+  if (input.ownerGroup !== null) {
+    if (input.ball.group === input.ownerGroup) return true;
+    return input.ball.group === 'eight' && input.remainingOwnGroupCount === 0;
+  }
+  return input.ball.group !== 'eight';
 }
 
 /**

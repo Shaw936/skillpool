@@ -459,9 +459,10 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         bullets: [
           '开启技能后，母球左右各生成一个分身，以相同的速度和方向一起击出。位置被挡住时，可能少生成分身。',
           '本体与分身彼此不碰撞，分身进袋不算犯规。',
+          '施放分身球的这一杆，母球进袋或首次撞错球不判犯规、不扣分；若无其他犯规，进袋的母球会在袋口旁重新出现。',
           '下次出杆前，可以从本体和剩余分身中任选一颗作为母球，其余分身消失。',
         ],
-        cooldown: '3 杆。每合法打进一颗己方球，冷却减少 1 杆。',
+        cooldown: '2 杆。每合法打进一颗己方球，冷却减少 1 杆。',
       },
       esdeath: {
         roleTag: '控场型',
@@ -480,12 +481,12 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         summary: '有些球，不一定非要打进袋里。',
         bullets: [
           '主动：本杆母球化为导弹，消除首次撞到的球（黑八除外），并震开周围的球。导弹消除的球不计入连击，也不会带来续杆。',
-          '被动：合法得分后在台面留下一颗炸弹，每杆最多生成一颗，同时最多存在 3 颗。',
-          '母球碰到炸弹时速度提升 20%；己方球碰到炸弹会被消除并正常得分，可计入连击。',
-          '其他球碰到炸弹时会引发小范围冲击波，震开周围的球，但不会消除它们。',
+          '被动：合法得分后在台面留下一颗炸弹，每杆最多生成一颗，同时最多存在 3 颗；导弹烧毁不生成新桌雷。',
+          '母球碰到炸弹时速度提升 20%；自己回合中，己方球碰到炸弹会被消除并正常得分，可计入连击。',
+          '其他球碰到炸弹不会改变方向，只会沿原方向加速 20%；对手也可以主动利用。',
         ],
         cooldown: '主动技能 3 杆。',
-        snookerNote: '斯诺克：导弹可以消除任何目标球。自己回合中，任意非母球碰到炸弹都会被消除；对手回合中则只会引发冲击波。',
+        snookerNote: '斯诺克：导弹可以消除任何目标球。自己回合中，任意非母球碰到炸弹都会被消除；对手回合中，母球或受击球碰到炸弹只会沿原方向加速 20%。',
       },
       mikasa: {
         roleTag: '机动型',
@@ -907,9 +908,10 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         bullets: [
           'Activate the skill to spawn a clone on each side of the cue ball, launching all three at the same speed and direction. Blocked spots may prevent clones from spawning.',
           'The original cue ball and its clones never collide with one another. Pocketing a clone isn\'t a foul.',
+          'On the shot where you activate Triple Split, scratching or striking the wrong ball first is not a foul and gives no penalty; with no other foul, a pocketed original cue ball reappears beside the pocket.',
           'Before your next shot, choose the original or any surviving clone as your cue ball. The others disappear.',
         ],
-        cooldown: '3 shots. Each legally potted ball from your group reduces the cooldown by 1 shot.',
+        cooldown: '2 shots. Each legally potted ball from your group reduces the cooldown by 1 shot.',
       },
       esdeath: {
         roleTag: 'Control',
@@ -928,12 +930,12 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         summary: 'Not every ball needs to go into a pocket.',
         bullets: [
           'Active: Turn the cue ball into a missile for this shot. It destroys the first ball it hits, except the 8-ball, and blasts nearby balls away. Missile eliminations do not count toward your streak or grant another shot.',
-          'Passive: Legal scoring leaves one bomb per shot, with up to 3 bombs on the table at once.',
-          'The cue ball gains 20% speed when touching a bomb. Your own balls are removed for points and count toward your streak as normal.',
-          'Other balls trigger a small shockwave that pushes nearby balls away without removing them.',
+          'Passive: Legal scoring leaves one bomb per shot, with up to 3 bombs on the table at once. Missile burns do not plant a new bomb.',
+          'The cue ball gains 20% speed when touching a bomb. On your turn, your own balls touching a bomb are incinerated for points and count toward your streak as normal.',
+          'Other balls touching a bomb keep their direction and only speed up by 20%, so opponents can use bombs too.',
         ],
         cooldown: '3 shots for the active skill.',
-        snookerNote: 'Snooker: The missile can destroy any object ball. On your turn, object balls touching bombs are removed. On your opponent\'s turn, they only trigger a shockwave.',
+        snookerNote: 'Snooker: The missile can destroy any object ball. On your turn, any non-cue object ball touching a bomb is incinerated. On your opponent\'s turn, their cue ball or struck ball only speeds up by 20% in the same direction.',
       },
       mikasa: {
         roleTag: 'Mobility',

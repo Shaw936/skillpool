@@ -94,10 +94,12 @@ import {
   createInitialSkillState,
   disarmAllSkills,
   getOpponentGroup,
+  isRezeBombBurnBall,
   onShotFiredSkillUpdate,
   reduceRudeusCooldown,
   refreshEsdeathCooldown,
   refreshLawrenceCooldown,
+  shouldSpawnRezeBomb,
   toggleSkillArmed,
 } from '../skills/skillManager';
 import {
@@ -2555,24 +2557,17 @@ export function BilliardsCanvas({
               missileArmed: rezeMissileArmedRef.current,
               bombs: rezeBombsRef.current,
               isOwnersBall: (ball, owner) => {
-                if (ruleModeRef.current === 'snooker') {
-                  // In Snooker, during Reze's own turn any object ball hitting her bomb burns to score;
-                  // during the opponent's turn, it triggers the disruptive small shockwave.
-                  return matchRef.current.currentPlayer === owner && ball.id > 0;
-                }
                 const ownerGroup = matchRef.current.players[owner].group;
-                if (ownerGroup !== null) {
-                  if (ball.group === ownerGroup) return true;
-                  // Passive Table Bombs CAN incinerate the 8-ball once Reze has cleared her group!
-                  if (ball.group === 'eight') {
-                    return (
-                      matchRef.current.currentPlayer === owner &&
-                      getRemainingBallsForGroup(ballsRef.current, ownerGroup).length === 0
-                    );
-                  }
-                  return false;
-                }
-                return ball.group !== 'eight' && matchRef.current.currentPlayer === owner;
+                return isRezeBombBurnBall({
+                  ruleMode: ruleModeRef.current,
+                  currentPlayer: matchRef.current.currentPlayer,
+                  owner,
+                  ownerGroup,
+                  remainingOwnGroupCount: ownerGroup
+                    ? getRemainingBallsForGroup(ballsRef.current, ownerGroup).length
+                    : 0,
+                  ball,
+                });
               },
             }
           : undefined;
@@ -2831,7 +2826,7 @@ export function BilliardsCanvas({
 
       // Reze Passive Table Bomb trigger VFX
       for (const trig of rezeBombTriggersThisFrame) {
-        if (trig.kind === 'cue_boost') {
+        if (trig.kind === 'boost') {
           impactRingsRef.current.push({
             x: trig.point.x,
             y: trig.point.y,
@@ -2843,7 +2838,7 @@ export function BilliardsCanvas({
           });
           particlesRef.current.push(...spawnRezeExplosion(trig.point, false));
           soundEngine.playExplosion('boost');
-        } else if (trig.kind === 'own_burn') {
+        } else {
           const burnedBall = ballsRef.current.find((b) => b.id === trig.ballId);
           const burnDur = GAME_CONFIG.skills.reze.incinerationAnimDuration;
           incinerationsRef.current.push({
@@ -2864,21 +2859,6 @@ export function BilliardsCanvas({
             isShockwave: true,
           });
           particlesRef.current.push(...spawnRezeExplosion(trig.point, false));
-          soundEngine.playExplosion('small');
-        } else {
-          impactRingsRef.current.push({
-            x: trig.point.x,
-            y: trig.point.y,
-            life: 0.36,
-            maxLife: 0.36,
-            maxRadius: GAME_CONFIG.skills.reze.bombSmallShockwaveRadius,
-            color: '#fb923c',
-            isShockwave: true,
-          });
-          particlesRef.current.push(...spawnRezeExplosion(trig.point, false));
-          shakeDurationRef.current = 0.18;
-          shakeTimerRef.current = 0.18;
-          shakeAmplitudeRef.current = Math.max(shakeAmplitudeRef.current, 4.5);
           soundEngine.playExplosion('small');
         }
       }
@@ -3299,14 +3279,14 @@ export function BilliardsCanvas({
                 ballsRef.current,
                 telemetryRef.current,
                 localeRef.current,
-                { lawrenceSkillActive: wasLawrenceShot }
+                { lawrenceSkillActive: wasLawrenceShot, rudeusSkillActive: wasRudeusShot }
               )
             : evaluateShot(
                 matchRef.current,
                 ballsRef.current,
                 telemetryRef.current,
                 localeRef.current,
-                { lawrenceSkillActive: wasLawrenceShot }
+                { lawrenceSkillActive: wasLawrenceShot, rudeusSkillActive: wasRudeusShot }
               );
 
           const settlementKey = getShotSettlementKey(evaluation.nextState);
@@ -3458,10 +3438,10 @@ export function BilliardsCanvas({
             }
           }
 
-          // Lawrence Scratch Immunity: if cue ball was pocketed during Power Smash (and no Ball-in-Hand foul),
-          // respawn the cue ball right beside the pocket it entered!
+          // Lawrence Power Smash / Rudeus Triple Split scratch immunity: if the real cue ball was
+          // pocketed without leaving ball-in-hand, respawn it beside the pocket it entered.
           if (
-            wasLawrenceShot &&
+            (wasLawrenceShot || wasRudeusShot) &&
             evaluation.nextState.phase !== 'ball_in_hand' &&
             evaluation.nextState.phase !== 'game_over'
           ) {
@@ -3568,14 +3548,19 @@ export function BilliardsCanvas({
             }
           }
 
-          // Reze Passive: after legally scoring, spawn 1 bomb at a random clear spot (max 3 active bombs per Reze)
+          // Reze Passive: after legally scoring, spawn 1 bomb at a random clear spot (max 3 active bombs per Reze).
+          // A shot whose score came from the active missile burn does not plant a fresh bomb.
           if (
-            skillsRef.current[prevShooterId].characterId === 'reze' &&
-            !evaluation.isFoul &&
-            evaluation.legallyPocketedOwnCount > 0 &&
-            nextMatchState.phase !== 'game_over' &&
-            rezeBombsRef.current.filter((bm) => bm.owner === prevShooterId).length <
-              GAME_CONFIG.skills.reze.maxActiveBombsPerPlayer
+            shouldSpawnRezeBomb({
+              characterId: skillsRef.current[prevShooterId].characterId,
+              isFoul: evaluation.isFoul,
+              legallyPocketedOwnCount: evaluation.legallyPocketedOwnCount,
+              isGameOver: nextMatchState.phase === 'game_over',
+              missileBurnBallId: telemetryRef.current.rezeMissileBurnedBallId,
+              activeOwnedBombCount: rezeBombsRef.current.filter(
+                (bm) => bm.owner === prevShooterId
+              ).length,
+            })
           ) {
             const spot = findRandomRezeBombSpot(ballsRef.current, rezeBombsRef.current);
             if (spot) {

@@ -281,4 +281,222 @@ check('snooker: legal Reze burns on the correct color still score and switch tur
   assert.equal(yellow.breakAfterShot, 2);
 });
 
+check('snooker: potting multiple reds in one shot adds one point per red', () => {
+  const state = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  state.snooker!.scores = { 1: 10, 2: 20 };
+  state.snooker!.currentBreak = 3;
+  const telemetry = createEmptyShotTelemetry();
+  telemetry.pocketedBallIds = [1, 2, 3];
+  telemetry.firstContactBallId = 1;
+  telemetry.realCueFirstContactBallId = 1;
+  telemetry.cushionHitAfterContact = true;
+  const result = evaluateSnookerShot(state, snookerBallsPocketed([1, 2, 3]), telemetry);
+  assert.equal(result.isFoul, false, 'three legal reds are not a foul');
+  assert.equal(result.legallyPocketedOwnCount, 3);
+  assert.equal(result.nextState.snooker?.scores[1], 13, 'shooter gains 3 points');
+  assert.equal(result.nextState.snooker?.scores[2], 20, 'opponent score is untouched');
+  assert.equal(result.nextState.snooker?.currentBreak, 6, 'all three reds join the break');
+  assert.equal(result.nextState.snooker?.targetPhase, 'color');
+  assert.equal(result.nextState.currentPlayer, 1, 'shooter keeps the table');
+});
+
+check('8-ball: Rudeus Triple Split ignores scratch and wrong first contact only on the skill shot', () => {
+  const ballsForScratch = [makeBall(0, 'cue', 100, 100), makeBall(1, 'solid', 300, 200)];
+  ballsForScratch[0].pocketed = true;
+  const scratchTelemetry = createEmptyShotTelemetry();
+  scratchTelemetry.pocketedBallIds = [0];
+  scratchTelemetry.firstContactBallId = 1;
+  scratchTelemetry.realCueFirstContactBallId = 1;
+  scratchTelemetry.cushionHitAfterContact = true;
+  const normalScratch = evaluateShot(
+    tableState('assigned', 'solid'),
+    ballsForScratch,
+    scratchTelemetry
+  );
+  assert.equal(normalScratch.isFoul, true);
+  assert.equal(normalScratch.nextState.lastFoul, 'scratch');
+
+  const cloneScratch = evaluateShot(
+    tableState('assigned', 'solid'),
+    ballsForScratch,
+    scratchTelemetry,
+    'zh',
+    { rudeusSkillActive: true }
+  );
+  assert.equal(cloneScratch.isFoul, false, 'skill-shot scratch is forgiven');
+  assert.equal(cloneScratch.nextState.phase, 'aiming');
+  assert.equal(cloneScratch.nextState.lastFoul, null);
+  assert.equal(cloneScratch.nextState.players[1].foulsCommitted, 0);
+
+  const ballsForWrongHit = [
+    makeBall(0, 'cue', 100, 100),
+    { ...makeBall(1, 'solid', 300, 200), pocketed: true },
+    makeBall(9, 'stripe', 500, 200),
+  ];
+  const wrongTelemetry = createEmptyShotTelemetry();
+  wrongTelemetry.pocketedBallIds = [1];
+  wrongTelemetry.firstContactBallId = 9;
+  wrongTelemetry.realCueFirstContactBallId = 9;
+  wrongTelemetry.cushionHitAfterContact = true;
+  const normalWrong = evaluateShot(
+    tableState('assigned', 'solid'),
+    ballsForWrongHit,
+    wrongTelemetry
+  );
+  assert.equal(normalWrong.isFoul, true);
+  assert.equal(normalWrong.nextState.lastFoul, 'wrong_first_contact');
+
+  const cloneWrong = evaluateShot(
+    tableState('assigned', 'solid'),
+    ballsForWrongHit,
+    wrongTelemetry,
+    'zh',
+    { rudeusSkillActive: true }
+  );
+  assert.equal(cloneWrong.isFoul, false, 'wrong first contact is forgiven');
+  assert.equal(cloneWrong.nextState.currentPlayer, 1, 'a legally potted own ball keeps the turn');
+  assert.equal(cloneWrong.nextState.players[1].foulsCommitted, 0);
+  assert.equal(cloneWrong.legallyPocketedOwnCount, 1);
+
+  const openBalls = [
+    makeBall(0, 'cue', 100, 100),
+    { ...makeBall(1, 'solid', 300, 200), pocketed: true },
+  ];
+  const openTelemetry = createEmptyShotTelemetry();
+  openTelemetry.pocketedBallIds = [1];
+  openTelemetry.firstContactBallId = 8;
+  openTelemetry.realCueFirstContactBallId = 8;
+  openTelemetry.cushionHitAfterContact = true;
+  const openWrong = evaluateShot(tableState('open'), openBalls, openTelemetry);
+  assert.equal(openWrong.isFoul, true, 'hitting the 8 first on an open table is still a foul normally');
+  const openClone = evaluateShot(tableState('open'), openBalls, openTelemetry, 'zh', {
+    rudeusSkillActive: true,
+  });
+  assert.equal(openClone.isFoul, false);
+  assert.equal(openClone.nextState.players[1].group, 'solid');
+
+  const missTelemetry = createEmptyShotTelemetry();
+  const miss = evaluateShot(
+    tableState('assigned', 'solid'),
+    [makeBall(0, 'cue', 100, 100), makeBall(1, 'solid', 300, 200)],
+    missTelemetry,
+    'zh',
+    { rudeusSkillActive: true }
+  );
+  assert.equal(miss.isFoul, true, 'missing every ball is still a foul');
+  assert.equal(miss.nextState.lastFoul, 'no_hit');
+});
+
+check('snooker: Rudeus Triple Split ignores scratch and wrong first contact without waiving wrong-color fouls', () => {
+  const scratchState = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  const scratchTelemetry = createEmptyShotTelemetry();
+  scratchTelemetry.pocketedBallIds = [0, 1];
+  scratchTelemetry.firstContactBallId = 1;
+  scratchTelemetry.realCueFirstContactBallId = 1;
+  scratchTelemetry.cushionHitAfterContact = true;
+  const normalScratch = evaluateSnookerShot(
+    scratchState,
+    snookerBallsPocketed([0, 1]),
+    scratchTelemetry
+  );
+  assert.equal(normalScratch.isFoul, true);
+  assert.equal(normalScratch.nextState.snooker?.scores[2], 4);
+  const cloneScratch = evaluateSnookerShot(
+    scratchState,
+    snookerBallsPocketed([0, 1]),
+    scratchTelemetry,
+    'zh',
+    { rudeusSkillActive: true }
+  );
+  assert.equal(cloneScratch.isFoul, false, 'skill-shot scratch is forgiven');
+  assert.equal(cloneScratch.nextState.snooker?.scores[1], 1);
+  assert.equal(cloneScratch.nextState.snooker?.scores[2], 0);
+  assert.equal(cloneScratch.nextState.players[1].foulsCommitted, 0);
+  assert.equal(cloneScratch.nextState.currentPlayer, 1);
+  assert.equal(cloneScratch.nextState.snooker?.targetPhase, 'color');
+
+  const redWrongTelemetry = createEmptyShotTelemetry();
+  redWrongTelemetry.pocketedBallIds = [1];
+  redWrongTelemetry.firstContactBallId = 26;
+  redWrongTelemetry.realCueFirstContactBallId = 26;
+  redWrongTelemetry.cushionHitAfterContact = true;
+  const redWrong = evaluateSnookerShot(
+    scratchState,
+    snookerBallsPocketed([1]),
+    redWrongTelemetry
+  );
+  assert.equal(redWrong.isFoul, true);
+  assert.equal(redWrong.nextState.snooker?.scores[2], 7);
+  const redClone = evaluateSnookerShot(
+    scratchState,
+    snookerBallsPocketed([1]),
+    redWrongTelemetry,
+    'zh',
+    { rudeusSkillActive: true }
+  );
+  assert.equal(redClone.isFoul, false);
+  assert.equal(redClone.nextState.snooker?.scores[1], 1);
+  assert.equal(redClone.nextState.currentPlayer, 1);
+
+  const colorState = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  colorState.snooker!.targetPhase = 'color';
+  const colorWrongTelemetry = createEmptyShotTelemetry();
+  colorWrongTelemetry.pocketedBallIds = [26];
+  colorWrongTelemetry.firstContactBallId = 5;
+  colorWrongTelemetry.realCueFirstContactBallId = 5;
+  colorWrongTelemetry.cushionHitAfterContact = true;
+  const colorClone = evaluateSnookerShot(
+    colorState,
+    snookerBallsPocketed([26]),
+    colorWrongTelemetry,
+    'zh',
+    { rudeusSkillActive: true }
+  );
+  assert.equal(colorClone.isFoul, false);
+  assert.equal(colorClone.nextState.snooker?.scores[1], 7);
+  assert.equal(colorClone.nextState.snooker?.targetPhase, 'red');
+
+  const endgameState = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  endgameState.snooker = {
+    targetPhase: 'endgame',
+    endgameNextColorId: 21,
+    scores: { 1: 0, 2: 0 },
+    currentBreak: 0,
+  };
+  const endgameTelemetry = createEmptyShotTelemetry();
+  endgameTelemetry.pocketedBallIds = [21];
+  endgameTelemetry.firstContactBallId = 26;
+  endgameTelemetry.realCueFirstContactBallId = 26;
+  endgameTelemetry.cushionHitAfterContact = true;
+  const endgameClone = evaluateSnookerShot(
+    endgameState,
+    snookerBallsPocketed([21]),
+    endgameTelemetry,
+    'zh',
+    { rudeusSkillActive: true }
+  );
+  assert.equal(endgameClone.isFoul, false);
+  assert.equal(endgameClone.nextState.snooker?.scores[1], 2);
+  assert.equal(endgameClone.nextState.snooker?.endgameNextColorId, 22);
+
+  const wrongColorTelemetry = createEmptyShotTelemetry();
+  wrongColorTelemetry.pocketedBallIds = [26];
+  wrongColorTelemetry.firstContactBallId = 21;
+  wrongColorTelemetry.realCueFirstContactBallId = 21;
+  wrongColorTelemetry.cushionHitAfterContact = true;
+  const wrongColor = evaluateSnookerShot(
+    endgameState,
+    snookerBallsPocketed([26]),
+    wrongColorTelemetry,
+    'zh',
+    { rudeusSkillActive: true }
+  );
+  assert.equal(
+    wrongColor.isFoul,
+    true,
+    'Triple Split does not waive the separate foul for potting the wrong colour'
+  );
+  assert.equal(wrongColor.nextState.snooker?.scores[2], 7);
+});
+
 console.log(`\nRule checks passed: ${passed}`);
