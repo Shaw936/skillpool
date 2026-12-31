@@ -61,7 +61,7 @@
 ### 背景音乐与分项声音开关（2026-12-29）
 - 局外循环 K，局内随机播放 b、Come Together、L。每次进入对局重新洗牌，避开本次会话上次离场时的曲目。每轮三首不重复，跨轮不连播同一首。进出场交叉淡化 1 秒，回到局外续播 K。默认音量 0.4。
 - 原曲位于项目同级的 music/。public/music/ 下四首播放版以固定增益统一至 -16.5 LUFS，最高真峰值 -1.9 dBTP。L 已剪去末尾 7 秒，保留段最后 1.2 秒淡出。重新导出时从原曲处理。
-- 设置里两个独立开关：`音效`（控制全部合成音效与导流带音效）和`背景音乐`（关闭即暂停，重开从原位置继续），分别存 localStorage `skill-billiards-sfx-enabled` / `skill-billiards-music-enabled`，刷新后保留；HUD 的静音按钮仍只管音效。设置弹窗加了最大高度与内部滚动，横屏手机可点到新增开关。
+- 设置里两个独立开关：`音效`（控制全部合成音效与导流带音效）和`背景音乐`（关闭即暂停，重开从原位置继续），分别存 localStorage `skill-billiards-sfx-enabled` / `skill-billiards-music-enabled`，刷新后保留。局内 HUD 的一键静音按钮同时控制两者：任一开启时点击会同时关闭音效与音乐；两者都关闭时再点会同时开启。设置弹窗里的音效/音乐开关仍各自独立。设置弹窗加了最大高度与内部滚动，横屏手机可点到新增开关。
 - scripts/check-music.ts（npm run check:music）覆盖资源、随机轮换、切场淡化、快速切换、原位恢复与自动播放重试。
 
 ### 跳球削弱（2026-12-27）
@@ -120,6 +120,7 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 验证与限制
 
+- 局内一键静音验证（2026-12-31）：Playwright 7 项通过——默认音效与音乐都开启；点 HUD 静音同时关闭两者并持久化、所有音乐音频元素暂停；再点一次同时恢复；设置里的「背景音乐」开关仍只影响音乐；仅音乐关闭时 HUD 仍能关掉剩余音效；全静音后再点恢复；刷新后状态保留、无页面错误。`tsc -b`、`npm run check`、`npm run build` 通过。
 - Supabase 连接验证（2026-12-31）：托管项目已关联；本地 Vite 页面通过应用客户端只读访问 `online_matches` 与两个统计 RPC 均成功（HTTP 200），在线大厅显示 `Supabase Realtime Ready`，统计弹窗显示 0 场。未做真实双客户端联机对战测试，也未写入任何托管数据。
 - 最近一次验证（玛德琳改为施放回合冻结、之后逐杆减 1 CD，2026-12-31）：`tsc -b` 通过；`npm run check` 全部通过（`check-celeste` 31 项、`check-mikasa` 4 项、`check-online` 5 项、`check-copy` 4 项等）；`npm run build` 通过（仅原有 chunk 体积警告）。未做真实双端联机目检，仅通过逻辑检查、类型检查与构建验证。
 - 前一次验证（玛德琳逐杆冷却恢复与对手回合回充，2026-12-31）：`tsc -b` 通过；`npm run check` 全部通过（`check-celeste` 31 项、`check-online` 5 项、`check-copy` 4 项等）；`npm run build` 通过。DeepSeek 独立复查确认无阻断问题；按复查意见补齐了真实击球更新路径测试、`owner + beltId` 回退匹配、旧客户端回充提示和观战中途加入的 `celesteCastThisTurn` 同步。

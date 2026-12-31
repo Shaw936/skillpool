@@ -888,6 +888,7 @@ export default function App() {
     readInitialBool(MUSIC_ENABLED_STORAGE_KEY, true)
   );
   const muted = !sfxEnabled;
+  const allMuted = !sfxEnabled && !musicEnabled;
   const [characters, setCharacters] = useState<Record<PlayerId, CharacterId>>({
     1: 'lawrence',
     2: 'jebson',
@@ -1359,6 +1360,13 @@ export default function App() {
   const handleToggleMute = () => {
     const next = !sfxEnabled;
     setSfxEnabled(next);
+    soundEngine.setMuted(!next);
+  };
+
+  const handleToggleAllAudio = () => {
+    const next = allMuted;
+    setSfxEnabled(next);
+    setMusicEnabled(next);
     soundEngine.setMuted(!next);
   };
 
@@ -1884,11 +1892,11 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={handleToggleMute}
-                          aria-label={muted ? th.unmuteTitle : th.muteTitle}
+                          onClick={handleToggleAllAudio}
+                          aria-label={allMuted ? th.unmuteTitle : th.muteTitle}
                           className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900/85 border border-white/15 text-slate-200 active:bg-slate-700 flex items-center justify-center cursor-pointer"
                         >
-                          {muted ? (
+                          {allMuted ? (
                             <VolumeX className="w-4 h-4 text-rose-400" />
                           ) : (
                             <Volume2 className="w-4 h-4 text-emerald-400" />
@@ -2340,11 +2348,12 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={handleToggleMute}
-                title={muted ? th.unmuteTitle : th.muteTitle}
+                onClick={handleToggleAllAudio}
+                aria-label={allMuted ? th.unmuteTitle : th.muteTitle}
+                title={allMuted ? th.unmuteTitle : th.muteTitle}
                 className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-800/80 border border-white/10 text-slate-300 hover:bg-slate-700/80 transition cursor-pointer"
               >
-                {muted ? (
+                {allMuted ? (
                   <VolumeX className="w-3.5 h-3.5 text-rose-400" />
                 ) : (
                   <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
