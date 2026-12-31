@@ -12,6 +12,9 @@ export const MUSIC_PLAYLISTS: Record<MusicScene, readonly MusicTrack[]> = {
     { src: 'music/b.mp3', title: 'b' },
     { src: 'music/come-together.mp3', title: 'Come Together' },
     { src: 'music/l.mp3', title: 'L' },
+    { src: 'music/for-no-one.mp3', title: 'For No One' },
+    { src: 'music/who-is-it.mp3', title: 'Who Is It' },
+    { src: 'music/woman.mp3', title: 'Woman' },
   ],
 };
 const DEFAULT_VOLUME = 0.4;

@@ -10,6 +10,11 @@
 
 ## 最近关键决定
 
+### Reze 斯诺克爆炸犯规修复 + 局内新增三首音乐（2026-12-31）
+- 斯诺克：移除 `evaluateSnookerShot` 中 `wasRezeBlast` 对误进球的豁免。导弹冲击波或被动桌雷炸进非目标颜色（打红阶段进彩球、打彩阶段进红球或同杆多颗彩球、清彩阶段进非目标彩球）现在判犯规：犯规方不得分，对手获对应罚分（最低 4 分），被炸进的彩球重新摆回。合法炸进当前目标球仍按原规则得分，主动导弹烧毁仍不续杆。`scripts/check-rules.ts` 由 6 项增至 10 项，覆盖主动导弹 / 被动桌雷、打红 / 打彩 / 清彩和合法烧毁回归。
+- 音乐：`public/music/` 新增 `for-no-one.mp3`、`who-is-it.mp3`、`woman.mp3`（来自同级 `music/` 的三首新歌原始文件），`MUSIC_PLAYLISTS.match` 扩为 6 首，进入对局随机洗牌、每轮六首不重复、跨轮不连播同一首。三首新曲未重做响度归一化（本机无 ffmpeg）；`scripts/check-music.ts` 13 组已更新并通过。
+- 验证（2026-12-31）：`npm run check` 全量通过、`npm run build` 通过；Playwright/Chrome 在生产构建上实测 6 首局内曲目 HTTP 200、`canplaythrough` 且均可实际播放。
+
 ### Supabase 托管项目连接（2026-12-31）
 - 已连接托管项目 **SkillPool**（ref `msrbuytzlgosiqtrxeuo`，eu-west-1，PostgreSQL 17，状态 ACTIVE_HEALTHY）。本地 `.env.local` 写入 `VITE_SUPABASE_URL` 与 publishable key（填入应用现有 `VITE_SUPABASE_ANON_KEY` 变量），由 `.gitignore` 忽略、未提交；没有使用或索取 Secret key、数据库密码。`SUPABASE_JWKS_URL` 当前无服务端校验场景，暂未使用。
 - 工具：`supabase` 3.8.0 已加入 devDependencies；`supabase/config.jsonc`、`supabase/README.md`、`supabase/.gitignore` 由 `supabase init` 生成（新版本默认 `config.jsonc`）；已执行 `supabase link --project-ref msrbuytzlgosiqtrxeuo`。`npx plugins add supabase-community/supabase-plugin --yes` 已把插件注册到 VS Code；本机没有 GitHub Copilot CLI，所以该目标被跳过，不影响连接。
@@ -58,9 +63,9 @@
 - `scripts/check-recap.ts` 增至 15 项：新增座位归属/犯规/最佳一杆、快照与按队回退、个人评级与胜方加分。
 - 已知未改：「最佳一杆」仍只记录高光或技能球，普通单球不记，这是原设计。
 
-### 背景音乐与分项声音开关（2026-12-29）
-- 局外循环 K，局内随机播放 b、Come Together、L。每次进入对局重新洗牌，避开本次会话上次离场时的曲目。每轮三首不重复，跨轮不连播同一首。进出场交叉淡化 1 秒，回到局外续播 K。默认音量 0.4。
-- 原曲位于项目同级的 music/。public/music/ 下四首播放版以固定增益统一至 -16.5 LUFS，最高真峰值 -1.9 dBTP。L 已剪去末尾 7 秒，保留段最后 1.2 秒淡出。重新导出时从原曲处理。
+### 背景音乐与分项声音开关（2026-12-29，2026-12-31 扩充）
+- 局外循环 K，局内随机播放 b、Come Together、L、For No One、Who Is It、Woman 共 6 首。每次进入对局重新洗牌，避开本次会话上次离场时的曲目。每轮六首不重复，跨轮不连播同一首。进出场交叉淡化 1 秒，回到局外续播 K。默认音量 0.4。
+- 原曲位于项目同级的 music/。public/music/ 下最早四首播放版以固定增益统一至 -16.5 LUFS，最高真峰值 -1.9 dBTP；L 已剪去末尾 7 秒，保留段最后 1.2 秒淡出。2026-12-31 新增的三首（For No One / Who Is It / Woman）为原文件直接入包，尚未做响度归一化。
 - 设置里两个独立开关：`音效`（控制全部合成音效与导流带音效）和`背景音乐`（关闭即暂停，重开从原位置继续），分别存 localStorage `skill-billiards-sfx-enabled` / `skill-billiards-music-enabled`，刷新后保留。局内 HUD 的一键静音按钮同时控制两者：任一开启时点击会同时关闭音效与音乐；两者都关闭时再点会同时开启。设置弹窗里的音效/音乐开关仍各自独立。设置弹窗加了最大高度与内部滚动，横屏手机可点到新增开关。
 - scripts/check-music.ts（npm run check:music）覆盖资源、随机轮换、切场淡化、快速切换、原位恢复与自动播放重试。
 

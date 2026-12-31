@@ -288,7 +288,6 @@ export function evaluateSnookerShot(
   const burnedIds = telemetry.rezeBurnedBallIds ?? [];
   // Only Reze's active Bomb Missile burn does not trigger a streak; passive Table Bomb burns DO streak!
   const missileBurnedId = telemetry.rezeMissileBurnedBallId ?? null;
-  const wasRezeBlast = Boolean(telemetry.rezeMissileDetonated || burnedIds.length > 0);
   const scratched = pocketedIds.includes(0);
   const pocketedReds = pocketedIds.filter((id) => id >= 1 && id <= 15);
   const pocketedColors = pocketedIds.filter((id) => id >= 21 && id <= 26);
@@ -325,11 +324,12 @@ export function evaluateSnookerShot(
     isFoul = true;
     foulDesc = locale === 'zh' ? '空杆未击中目标球' : 'Missed all balls';
   } else if (snooker.targetPhase === 'red') {
+    // Reze's explosion may pot extra balls, but it never waives snooker's wrong-color fouls.
     if (firstHit !== null && !(firstHit >= 1 && firstHit <= 15)) {
       isFoul = true;
       considerPenalty(firstHit);
       foulDesc = locale === 'zh' ? '首撞非红球' : 'Wrong first contact (not Red)';
-    } else if (!wasRezeBlast && !lawrenceSkillActive && pocketedColors.length > 0) {
+    } else if (!lawrenceSkillActive && pocketedColors.length > 0) {
       isFoul = true;
       for (const cid of pocketedColors) considerPenalty(cid);
       foulDesc = locale === 'zh' ? '击红阶段误进彩球' : 'Pocketed Color on Red shot';
@@ -339,10 +339,10 @@ export function evaluateSnookerShot(
       isFoul = true;
       considerPenalty(firstHit);
       foulDesc = locale === 'zh' ? '击彩阶段首撞非彩球' : 'Wrong first contact (not Color)';
-    } else if (!wasRezeBlast && !lawrenceSkillActive && pocketedReds.length > 0) {
+    } else if (!lawrenceSkillActive && pocketedReds.length > 0) {
       isFoul = true;
       foulDesc = locale === 'zh' ? '击彩阶段误进红球' : 'Pocketed Red on Color shot';
-    } else if (!wasRezeBlast && !lawrenceSkillActive && pocketedColors.length > 1) {
+    } else if (!lawrenceSkillActive && pocketedColors.length > 1) {
       isFoul = true;
       for (const cid of pocketedColors) considerPenalty(cid);
       foulDesc = locale === 'zh' ? '同时击进多颗彩球' : 'Multiple Colors pocketed';
@@ -357,7 +357,6 @@ export function evaluateSnookerShot(
           ? `首撞非目标球（应击打${formatSnookerColorName(snooker.endgameNextColorId, locale)}）`
           : `Wrong first contact (must hit ${formatSnookerColorName(snooker.endgameNextColorId, locale)})`;
     } else if (
-      !wasRezeBlast &&
       !lawrenceSkillActive &&
       pocketedColors.some((cid) => cid !== snooker.endgameNextColorId)
     ) {
@@ -420,16 +419,15 @@ export function evaluateSnookerShot(
   const sumColorPts = (cids: number[]) =>
     cids.reduce((acc, cid) => acc + getSnookerBallPoints(cid), 0);
 
-  if (snooker.targetPhase === 'red' && (pocketedReds.length > 0 || (wasRezeBlast && pocketedColors.length > 0))) {
-    const pts = pocketedReds.length + (wasRezeBlast ? sumColorPts(pocketedColors) : 0);
-    const totalCount = pocketedReds.length + (wasRezeBlast ? pocketedColors.length : 0);
+  if (snooker.targetPhase === 'red' && pocketedReds.length > 0) {
+    const pts = pocketedReds.length;
+    const totalCount = pocketedReds.length;
     nextScores[shooterId] += pts;
     const nextBreak = snooker.currentBreak + pts;
 
     // Scoring ONLY via Reze's Bomb Missile burn adds points cleanly, but does NOT grant streak/extra turn;
     // passive Table Bomb burns DO grant streak!
-    const hasStreakScore =
-      normalPocketedReds.length > 0 || (wasRezeBlast && normalPocketedColors.length > 0);
+    const hasStreakScore = normalPocketedReds.length > 0;
     if (!hasStreakScore) {
       nextPlayers[shooterId].streakCount = 0;
       nextPlayers[opponentId].streakCount = 0;
@@ -488,17 +486,7 @@ export function evaluateSnookerShot(
           scores: nextScores,
           currentBreak: nextBreak,
         },
-        bannerText:
-          pocketedReds.length > 0
-            ? b.snookerPotRed(shooter.name, pts, nextBreak, nextTargetLabel)
-            : b.snookerPotColor(
-                shooter.name,
-                formatSnookerColorName(pocketedColors[0], locale),
-                pts,
-                nextBreak,
-                nextTargetPhase === 'endgame',
-                nextTargetLabel
-              ),
+        bannerText: b.snookerPotRed(shooter.name, pts, nextBreak, nextTargetLabel),
         bannerTone: 'success',
         eventToast: null,
       },
@@ -511,24 +499,24 @@ export function evaluateSnookerShot(
     };
   }
 
-  if (snooker.targetPhase === 'color' && (pocketedColors.length >= 1 || (wasRezeBlast && pocketedReds.length > 0))) {
+  if (snooker.targetPhase === 'color' && pocketedColors.length >= 1) {
     const primaryCid =
       firstHit !== null && pocketedColors.includes(firstHit)
         ? firstHit
         : pocketedColors[0];
     // During Lawrence's skill, non-target reds & extra colors are respotted with no penalty and do not score
-    const pts = lawrenceSkillActive && !wasRezeBlast
+    const pts = lawrenceSkillActive
       ? primaryCid !== undefined
         ? getSnookerBallPoints(primaryCid)
         : 0
-      : sumColorPts(pocketedColors) + (wasRezeBlast ? pocketedReds.length : 0);
+      : sumColorPts(pocketedColors);
     const totalCount =
-      lawrenceSkillActive && !wasRezeBlast
+      lawrenceSkillActive
         ? primaryCid !== undefined
           ? 1
           : 0
-        : pocketedColors.length + (wasRezeBlast ? pocketedReds.length : 0);
-    const respotRedsForLawrence = lawrenceSkillActive && !wasRezeBlast ? pocketedReds : [];
+        : pocketedColors.length;
+    const respotRedsForLawrence = lawrenceSkillActive ? pocketedReds : [];
     const effectiveRemainingReds = remainingRedsCount + respotRedsForLawrence.length;
     nextScores[shooterId] += pts;
     const nextTargetPhase: 'red' | 'endgame' = effectiveRemainingReds > 0 ? 'red' : 'endgame';
@@ -536,8 +524,7 @@ export function evaluateSnookerShot(
 
     // Scoring ONLY via Reze's Bomb Missile burn adds points cleanly, but does NOT grant streak/extra turn;
     // passive Table Bomb burns DO grant streak!
-    const hasColorStreakScore =
-      normalPocketedColors.length > 0 || (wasRezeBlast && normalPocketedReds.length > 0);
+    const hasColorStreakScore = normalPocketedColors.length > 0;
     if (!hasColorStreakScore) {
       nextPlayers[shooterId].streakCount = 0;
       nextPlayers[opponentId].streakCount = 0;
@@ -619,20 +606,19 @@ export function evaluateSnookerShot(
   if (
     snooker.targetPhase === 'endgame' &&
     pocketedColors.length >= 1 &&
-    (pocketedColors.includes(snooker.endgameNextColorId) || wasRezeBlast)
+    pocketedColors.includes(snooker.endgameNextColorId)
   ) {
     const nonTargetEndgameColors =
-      lawrenceSkillActive && !wasRezeBlast
+      lawrenceSkillActive
         ? pocketedColors.filter((cid) => cid !== snooker.endgameNextColorId)
         : [];
     const pts =
-      lawrenceSkillActive && !wasRezeBlast
+      lawrenceSkillActive
         ? getSnookerBallPoints(snooker.endgameNextColorId)
         : sumColorPts(pocketedColors);
     nextScores[shooterId] += pts;
     const nextBreak = snooker.currentBreak + pts;
-    nextPlayers[shooterId].streakCount +=
-      lawrenceSkillActive && !wasRezeBlast ? 1 : pocketedColors.length;
+    nextPlayers[shooterId].streakCount += lawrenceSkillActive ? 1 : pocketedColors.length;
 
     const nonTargetRespotSet = new Set(nonTargetEndgameColors);
     const remainingColorsAfter = SNOOKER_COLOR_ORDER.filter((cid) => {
@@ -785,7 +771,7 @@ export function evaluateSnookerShot(
       shouldRespotEightBall: false,
       respotBallIds: respotEndgameExtras,
       turnSwitched: false,
-      legallyPocketedOwnCount: lawrenceSkillActive && !wasRezeBlast ? 1 : pocketedColors.length,
+      legallyPocketedOwnCount: lawrenceSkillActive ? 1 : pocketedColors.length,
       isFoul: false,
       dominantStreakTriggered: false,
     };

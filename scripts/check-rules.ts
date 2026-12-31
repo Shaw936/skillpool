@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { TABLE_GEOMETRY } from '../src/config/gameConfig';
 import { createEmptyShotTelemetry, stepPhysics } from '../src/engine/physics';
 import { createInitialMatchState, evaluateShot } from '../src/rules/eightBallRules';
+import {
+  createInitialSnookerMatchState,
+  createSnookerRack,
+  evaluateSnookerShot,
+} from '../src/rules/snookerRules';
 import type { AssignedGroup, Ball, BallGroup, MatchState, ShotTelemetry } from '../src/types/game';
 
 function makeBall(
@@ -146,6 +151,134 @@ check('scratch remains a foul', () => {
   assert.equal(result.isFoul, true);
   assert.equal(result.nextState.lastFoul, 'scratch');
   assert.equal(result.nextState.phase, 'ball_in_hand');
+});
+
+/** Snooker telemetry for a shot where Reze's blast removes/pockets the listed balls. */
+function snookerBlast(
+  pocketed: number[],
+  firstHit: number,
+  burned: number[],
+  activeMissile = false
+): ShotTelemetry {
+  const telemetry = createEmptyShotTelemetry();
+  telemetry.pocketedBallIds = pocketed;
+  telemetry.firstContactBallId = firstHit;
+  telemetry.realCueFirstContactBallId = firstHit;
+  telemetry.cushionHitAfterContact = true;
+  telemetry.rezeBurnedBallIds = burned;
+  telemetry.rezeMissileDetonated = activeMissile;
+  telemetry.rezeMissileBurnedBallId = activeMissile && burned.length === 1 ? burned[0] : null;
+  return telemetry;
+}
+
+function snookerBallsPocketed(ids: number[]): Ball[] {
+  const balls = createSnookerRack();
+  for (const id of ids) balls.find((ball) => ball.id === id)!.pocketed = true;
+  return balls;
+}
+
+check('snooker: Reze shockwave or passive bomb potting a color on a red shot is a foul', () => {
+  for (const activeMissile of [false, true]) {
+    const balls = snookerBallsPocketed([1, 26]);
+    const telemetry = snookerBlast([1, 26], 1, activeMissile ? [1] : [26], activeMissile);
+    const result = evaluateSnookerShot(createInitialSnookerMatchState('P1', 'P2', 'zh'), balls, telemetry);
+    assert.equal(result.isFoul, true, `activeMissile=${activeMissile}`);
+    assert.equal(result.nextState.currentPlayer, 2);
+    assert.equal(result.nextState.players[1].foulsCommitted, 1);
+    assert.equal(result.nextState.snooker?.scores[1], 0, 'shooter must not score the blasted color');
+    assert.equal(result.nextState.snooker?.scores[2], 7, 'opponent gets the color value as penalty');
+    assert.deepEqual(result.respotBallIds, [26], 'the color must be respotted');
+  }
+});
+
+check('snooker: Reze blast potting a red or extra colors on a color shot is a foul', () => {
+  const colorState = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  colorState.snooker!.targetPhase = 'color';
+  const redResult = evaluateSnookerShot(
+    colorState,
+    snookerBallsPocketed([5, 26]),
+    snookerBlast([5, 26], 26, [5])
+  );
+  assert.equal(redResult.isFoul, true, 'blasting a red while on a color is a foul');
+  assert.equal(redResult.nextState.players[1].foulsCommitted, 1);
+  assert.equal(redResult.nextState.snooker?.scores[1], 0);
+  assert.equal(redResult.nextState.snooker?.scores[2], 4);
+  assert.deepEqual(redResult.respotBallIds, [26], 'potted color respots; red stays down');
+
+  const multiResult = evaluateSnookerShot(
+    colorState,
+    snookerBallsPocketed([25, 26]),
+    snookerBlast([25, 26], 26, [25])
+  );
+  assert.equal(multiResult.isFoul, true, 'blasting more than one color on a color shot is a foul');
+  assert.equal(multiResult.nextState.players[1].foulsCommitted, 1);
+  assert.equal(multiResult.nextState.snooker?.scores[1], 0);
+  assert.equal(multiResult.nextState.snooker?.scores[2], 7);
+  assert.deepEqual(multiResult.respotBallIds, [25, 26]);
+});
+
+check('snooker: Reze blast potting a wrong color in endgame is a foul and respots it', () => {
+  const state = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  state.snooker = {
+    targetPhase: 'endgame',
+    endgameNextColorId: 21,
+    scores: { 1: 0, 2: 0 },
+    currentBreak: 0,
+  };
+  const result = evaluateSnookerShot(
+    state,
+    snookerBallsPocketed([26]),
+    snookerBlast([26], 21, [26])
+  );
+  assert.equal(result.isFoul, true);
+  assert.equal(result.nextState.players[1].foulsCommitted, 1);
+  assert.equal(result.nextState.snooker?.scores[1], 0, 'the wrong color must not score');
+  assert.equal(result.nextState.snooker?.scores[2], 7, 'penalty equals the blasted black value');
+  assert.deepEqual(result.respotBallIds, [26]);
+  assert.equal(result.nextState.snooker?.endgameNextColorId, 21, 'endgame stays on yellow');
+});
+
+check('snooker: legal Reze burns on the correct color still score and switch turns', () => {
+  const red = evaluateSnookerShot(
+    createInitialSnookerMatchState('P1', 'P2', 'zh'),
+    snookerBallsPocketed([1]),
+    snookerBlast([1], 1, [1], true)
+  );
+  assert.equal(red.isFoul, false);
+  assert.equal(red.nextState.snooker?.scores[1], 1);
+  assert.equal(red.nextState.currentPlayer, 2);
+  assert.equal(red.breakAfterShot, 1);
+
+  const colorState = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  colorState.snooker!.targetPhase = 'color';
+  const color = evaluateSnookerShot(
+    colorState,
+    snookerBallsPocketed([26]),
+    snookerBlast([26], 26, [26], true)
+  );
+  assert.equal(color.isFoul, false);
+  assert.equal(color.nextState.snooker?.scores[1], 7);
+  assert.equal(color.nextState.currentPlayer, 2);
+  assert.deepEqual(color.respotBallIds, [26]);
+  assert.equal(color.breakAfterShot, 7);
+
+  const endgame = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  endgame.snooker = {
+    targetPhase: 'endgame',
+    endgameNextColorId: 21,
+    scores: { 1: 0, 2: 0 },
+    currentBreak: 0,
+  };
+  const yellow = evaluateSnookerShot(
+    endgame,
+    snookerBallsPocketed([21]),
+    snookerBlast([21], 21, [21], true)
+  );
+  assert.equal(yellow.isFoul, false);
+  assert.equal(yellow.nextState.snooker?.scores[1], 2);
+  assert.equal(yellow.nextState.currentPlayer, 2);
+  assert.deepEqual(yellow.respotBallIds, [], 'endgame colors stay down once legally potted');
+  assert.equal(yellow.breakAfterShot, 2);
 });
 
 console.log(`\nRule checks passed: ${passed}`);

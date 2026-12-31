@@ -107,8 +107,15 @@ async function assertRealMp3(track: MusicTrack): Promise<void> {
 assert.equal(MUSIC_PLAYLISTS.menu.length, 1, 'outside a match, only the main theme is listed');
 assert.deepEqual(
   MUSIC_PLAYLISTS.match.map((track) => track.src),
-  ['music/b.mp3', 'music/come-together.mp3', 'music/l.mp3'],
-  'match playlist has the three requested tracks'
+  [
+    'music/b.mp3',
+    'music/come-together.mp3',
+    'music/l.mp3',
+    'music/for-no-one.mp3',
+    'music/who-is-it.mp3',
+    'music/woman.mp3',
+  ],
+  'match playlist has the three original tracks plus the three new songs'
 );
 for (const track of [...MUSIC_PLAYLISTS.menu, ...MUSIC_PLAYLISTS.match]) {
   await assertRealMp3(track);
@@ -186,8 +193,13 @@ passed++;
 
 // --- 6. In-match random rounds: no repeats, no repeat across round boundary --
 {
-  // Entry + three round-boundary shuffles, each consuming two Fisher-Yates rolls.
-  const rolls = [0.999, 0.999, 0, 0, 0.999, 0.999, 0.5, 0.5];
+  // Entry + three round-boundary shuffles, each consuming five Fisher-Yates rolls.
+  const rolls = [
+    ...Array(5).fill(0.999),
+    ...Array(5).fill(0),
+    ...Array(5).fill(0.999),
+    ...Array(5).fill(0),
+  ];
   let rollIndex = 0;
   let randomCalls = 0;
   const { player, audios } = setup(MUSIC_PLAYLISTS, {
@@ -201,7 +213,7 @@ passed++;
   player.setEnabled(true);
   const audio = audios[0];
   const playlist = MUSIC_PLAYLISTS.match.map((track) => `https://example.test/game/${track.src}`);
-  assert.equal(randomCalls, 2, 'entering match draws one Fisher-Yates shuffle (two rolls)');
+  assert.equal(randomCalls, 5, 'entering match draws one Fisher-Yates shuffle (five rolls)');
   const roundOrders: string[][] = [];
   let previousLast: string | null = null;
   for (let round = 0; round < 3; round++) {
@@ -222,19 +234,19 @@ passed++;
     assert.deepEqual(
       [...new Set(heardInRound)].sort(),
       [...playlist].sort(),
-      `round ${round + 1} contains all three tracks exactly once`
+      `round ${round + 1} contains all six tracks exactly once`
     );
     roundOrders.push(heardInRound);
     previousLast = heardInRound[heardInRound.length - 1];
   }
   const expectedOrders = [
-    ['b', 'come-together', 'l'],
-    ['come-together', 'l', 'b'],
-    ['come-together', 'b', 'l'],
+    ['b', 'come-together', 'l', 'for-no-one', 'who-is-it', 'woman'],
+    ['come-together', 'l', 'for-no-one', 'who-is-it', 'woman', 'b'],
+    ['come-together', 'b', 'l', 'for-no-one', 'who-is-it', 'woman'],
   ].map((names) => names.map((name) => `https://example.test/game/music/${name}.mp3`));
   assert.deepEqual(roundOrders, expectedOrders, 'each round follows the injected shuffle');
   assert.notDeepEqual(roundOrders[0], roundOrders[1], 'rounds can play in a different order');
-  assert.equal(randomCalls, 8, 'entry plus three round boundaries each consume one shuffle');
+  assert.equal(randomCalls, 20, 'entry plus three round boundaries each consume one five-roll shuffle');
   passed++;
 }
 
@@ -327,7 +339,7 @@ passed++;
   assert.equal(player.currentTrack?.src, 'music/come-together.mp3', 'entry avoids the previous exit track');
   assert.equal(matchAudio.currentTime, 0, 'a new match round starts from the beginning');
   assert.equal(matchAudio.paused, false);
-  assert.equal(randomCalls, callsBeforeReentry + 2, 'entering match performs a fresh shuffle');
+  assert.equal(randomCalls, callsBeforeReentry + 5, 'entering match performs a fresh shuffle');
   passed++;
 }
 
@@ -393,7 +405,7 @@ passed++;
   assert.equal(audios[1].volume, 0.4);
   assert.equal(menuAudio.volume, 0);
   assert.equal(audios.length, 2, 'repeated switches reuse one element per scene');
-  assert.equal(randomCalls, 10, 'only real match entries shuffle (five entries)');
+  assert.equal(randomCalls, 25, 'only real match entries shuffle (five entries)');
   assert.equal(audios[1].currentTime, 0, 'the last re-entry started its track from the beginning');
   passed++;
 }
