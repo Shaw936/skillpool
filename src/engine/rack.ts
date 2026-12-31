@@ -98,11 +98,12 @@ export function createStandardRack(): Ball[] {
 export function findNearestValidSpot(
   preferred: Vec2,
   balls: Ball[],
-  ignoreBallId: number
+  ignoreBallId: number,
+  clearanceForBall?: (ball: Ball) => number
 ): Vec2 {
   const r = GAME_CONFIG.physics.ballRadius;
   const { playWidth, playHeight } = GAME_CONFIG.table;
-  const minDistSq = (r * 2 + 1.5) ** 2;
+  const defaultClearance = r * 2 + 1.5;
 
   const isFree = (x: number, y: number): boolean => {
     if (x < r + 2 || x > playWidth - r - 2 || y < r + 2 || y > playHeight - r - 2) {
@@ -112,7 +113,8 @@ export function findNearestValidSpot(
       if (b.pocketed || b.id === ignoreBallId) continue;
       const dx = b.x - x;
       const dy = b.y - y;
-      if (dx * dx + dy * dy < minDistSq) return false;
+      const clearance = clearanceForBall ? clearanceForBall(b) : defaultClearance;
+      if (dx * dx + dy * dy < clearance * clearance) return false;
     }
     return true;
   };
@@ -135,4 +137,32 @@ export function findNearestValidSpot(
   }
 
   return { x: preferred.x, y: preferred.y };
+}
+
+/**
+ * Center-to-center clearance Mikasa keeps from a ball when avoiding it at a rail landing.
+ * Balls touching or near a cushion create a progressively larger exclusion zone, making
+ * rail-side blockers push her landing spot farther from the intended anchor.
+ */
+export function mikasaLandingClearance(ball: Ball): number {
+  const r = GAME_CONFIG.physics.ballRadius;
+  const { playWidth, playHeight } = GAME_CONFIG.table;
+  const { railBlockerExtraClearance, railBlockerFadeDistance } = GAME_CONFIG.skills.mikasa;
+  const distanceToCushion = Math.min(
+    ball.x,
+    playWidth - ball.x,
+    ball.y,
+    playHeight - ball.y
+  );
+  const railGap = Math.max(0, distanceToCushion - r);
+  const railFactor = Math.max(
+    0,
+    1 - railGap / Math.max(1, railBlockerFadeDistance)
+  );
+  return r * 2 + 1.5 + railBlockerExtraClearance * railFactor;
+}
+
+/** Finds the closest legal landing spot to Mikasa's preferred rail anchor spot. */
+export function findMikasaLandingSpot(preferred: Vec2, balls: Ball[]): Vec2 {
+  return findNearestValidSpot(preferred, balls, 0, mikasaLandingClearance);
 }

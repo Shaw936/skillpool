@@ -190,13 +190,12 @@ export function refreshEsdeathCooldown(skill: PlayerSkillState): PlayerSkillStat
  * Updates cooldown at the exact moment a shot is fired:
  * - If armed: disarms and enters character's cooldown.
  * - If not armed (normal shot): decrements remaining cooldown by 1 down to 0.
- * - Celeste (Madeline) stays frozen during the turn she cast her belt; once that
- *   turn ends, each later own shot (including streak shots) ticks it down by 1.
+ * - Celeste (Madeline) never ticks on a shot; her cooldown settles at turn end
+ *   and on legal scoring shots that keep her turn alive after the casting turn.
  */
 export function onShotFiredSkillUpdate(
   skill: PlayerSkillState,
-  ruleMode: RuleMode = 'eight_ball',
-  freezeCelesteCooldown = false
+  ruleMode: RuleMode = 'eight_ball'
 ): PlayerSkillState {
   const maxCooldown =
     skill.characterId === 'jebson' && ruleMode === 'snooker'
@@ -211,8 +210,8 @@ export function onShotFiredSkillUpdate(
     };
   }
 
-  // Madeline's cooldown stays frozen during the turn she cast her belt.
-  if (skill.characterId === 'celeste' && freezeCelesteCooldown) {
+  // Madeline's cooldown never ticks from merely taking a shot.
+  if (skill.characterId === 'celeste') {
     return skill;
   }
 
@@ -241,8 +240,74 @@ export function applyShotSkillUpdate(
   const armedSkill =
     skillTriggered !== null ? { ...skill, isArmed: true } : { ...skill, isArmed: false };
   return {
-    skill: onShotFiredSkillUpdate(armedSkill, ruleMode, castThisTurn),
+    skill: onShotFiredSkillUpdate(armedSkill, ruleMode),
     castThisTurn: castThisTurn || skillTriggered === 'celeste',
+  };
+}
+
+/**
+ * After the casting turn, each legal scoring shot that keeps Celeste at the table
+ * reduces her cooldown by 1. The casting turn itself remains completely frozen.
+ */
+export function reduceCelesteCooldown(
+  skill: PlayerSkillState,
+  castThisTurn: boolean
+): PlayerSkillState {
+  if (
+    skill.characterId !== 'celeste' ||
+    castThisTurn ||
+    skill.cooldownRemaining <= 0
+  ) {
+    return skill;
+  }
+  return {
+    ...skill,
+    cooldownRemaining: skill.cooldownRemaining - 1,
+  };
+}
+
+export interface CelesteShotSettlement {
+  isFoul: boolean;
+  legallyPocketedOwnCount: number;
+  continuesTurn: boolean;
+  gameOver: boolean;
+}
+
+/**
+ * Applies Celeste's post-shot cooldown rule: only a non-foul legal own-ball pot that
+ * keeps her at the table (and does not end the game) ticks cooldown, never on her cast turn.
+ * Turn-end ticks are handled separately by onTurnEndedSkillUpdate.
+ */
+export function settleCelesteCooldownAfterShot(
+  skill: PlayerSkillState,
+  castThisTurn: boolean,
+  shot: CelesteShotSettlement
+): PlayerSkillState {
+  if (
+    shot.isFoul ||
+    shot.legallyPocketedOwnCount <= 0 ||
+    !shot.continuesTurn ||
+    shot.gameOver
+  ) {
+    return skill;
+  }
+  return reduceCelesteCooldown(skill, castThisTurn);
+}
+
+/**
+ * Settles Celeste's turn-end cooldown tick. The casting turn is frozen; each later
+ * own turn that passes control to the opponent reduces the cooldown by exactly 1.
+ */
+export function onTurnEndedSkillUpdate(
+  skill: PlayerSkillState,
+  castThisTurn: boolean
+): PlayerSkillState {
+  if (skill.characterId !== 'celeste' || castThisTurn || skill.cooldownRemaining <= 0) {
+    return skill;
+  }
+  return {
+    ...skill,
+    cooldownRemaining: skill.cooldownRemaining - 1,
   };
 }
 

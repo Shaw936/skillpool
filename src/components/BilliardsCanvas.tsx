@@ -34,6 +34,7 @@ import {
 } from '../engine/physics';
 import {
   createStandardRack,
+  findMikasaLandingSpot,
   findNearestValidSpot,
   getBallGroup,
 } from '../engine/rack';
@@ -94,9 +95,11 @@ import {
   disarmAllSkills,
   getOpponentGroup,
   onShotFiredSkillUpdate,
+  onTurnEndedSkillUpdate,
   reduceRudeusCooldown,
   refreshEsdeathCooldown,
   refreshLawrenceCooldown,
+  settleCelesteCooldownAfterShot,
   toggleSkillArmed,
 } from '../skills/skillManager';
 import {
@@ -1147,7 +1150,7 @@ export function BilliardsCanvas({
         cueBall.x = cueBallPos.x;
         cueBall.y = cueBallPos.y;
       }
-      const safeLanding = findNearestValidSpot(anchor.stopPoint, ballsRef.current, 0);
+      const safeLanding = findMikasaLandingSpot(anchor.stopPoint, ballsRef.current);
       const dx = safeLanding.x - cueBall.x;
       const dy = safeLanding.y - cueBall.y;
       const dist = Math.max(1, Math.hypot(dx, dy));
@@ -1216,7 +1219,7 @@ export function BilliardsCanvas({
             { x: cueBall.x, y: cueBall.y },
             aimRef.current.angle
           );
-          const safeLanding = findNearestValidSpot(target.stopPoint, ballsRef.current, 0);
+          const safeLanding = findMikasaLandingSpot(target.stopPoint, ballsRef.current);
           mikasaAnchorRef.current = {
             owner: cur,
             anchorPoint: target.anchorPoint,
@@ -1546,7 +1549,7 @@ export function BilliardsCanvas({
         if (!cueBall || cueBall.pocketed) return;
         cueBall.x = payload.cueBallPos.x;
         cueBall.y = payload.cueBallPos.y;
-        const safeLanding = findNearestValidSpot(payload.stopPoint, ballsRef.current, 0);
+        const safeLanding = findMikasaLandingSpot(payload.stopPoint, ballsRef.current);
         const dx = safeLanding.x - cueBall.x;
         const dy = safeLanding.y - cueBall.y;
         const dist = Math.max(1, Math.hypot(dx, dy));
@@ -3567,6 +3570,27 @@ export function BilliardsCanvas({
             }
           }
 
+          // Celeste: after the casting turn, a legal own-ball pot that keeps her at the
+          // table reduces cooldown by 1. Ordinary shots never move the cooldown.
+          if (skillsRef.current[prevShooterId].characterId === 'celeste') {
+            const updatedSkill = settleCelesteCooldownAfterShot(
+              skillsRef.current[prevShooterId],
+              celesteCastThisTurnRef.current,
+              {
+                isFoul: evaluation.isFoul,
+                legallyPocketedOwnCount: evaluation.legallyPocketedOwnCount,
+                continuesTurn: matchRef.current.currentPlayer === prevShooterId,
+                gameOver: matchRef.current.phase === 'game_over',
+              }
+            );
+            if (updatedSkill !== skillsRef.current[prevShooterId]) {
+              skillsRef.current = {
+                ...skillsRef.current,
+                [prevShooterId]: updatedSkill,
+              };
+            }
+          }
+
           // Reze Passive: after legally scoring, spawn 1 bomb at a random clear spot (max 3 active bombs per Reze)
           if (
             skillsRef.current[prevShooterId].characterId === 'reze' &&
@@ -3646,6 +3670,16 @@ export function BilliardsCanvas({
             matchRef.current.currentPlayer !== prevShooterId &&
             matchRef.current.phase !== 'game_over'
           ) {
+            const settledSkill = onTurnEndedSkillUpdate(
+              skillsRef.current[prevShooterId],
+              celesteCastThisTurnRef.current
+            );
+            if (settledSkill !== skillsRef.current[prevShooterId]) {
+              skillsRef.current = {
+                ...skillsRef.current,
+                [prevShooterId]: settledSkill,
+              };
+            }
             celesteCastThisTurnRef.current = false;
           }
 

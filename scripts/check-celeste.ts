@@ -23,6 +23,9 @@ import {
   createInitialSkillState,
   formatCharacterName,
   onShotFiredSkillUpdate,
+  onTurnEndedSkillUpdate,
+  reduceCelesteCooldown,
+  settleCelesteCooldownAfterShot,
 } from '../src/skills/skillManager';
 import type { Ball, BallGroup, ConveyorBeltState } from '../src/types/game';
 
@@ -117,7 +120,7 @@ check('identity and initial state', () => {
   assert.equal(initial.cooldownRemaining, 0);
 });
 
-check('cast consumes the skill, freezes cooldown on the casting turn, then each later shot ticks it down', () => {
+check('cast consumes the skill; ordinary shots never tick Celeste cooldown', () => {
   const armed = { ...createInitialSkillState('celeste'), isArmed: true };
   const shot = computeShotExecutionParams(armed, 0.42, 0.8);
   assert.equal(shot.triggeredSkill, 'celeste');
@@ -125,24 +128,17 @@ check('cast consumes the skill, freezes cooldown on the casting turn, then each 
   let state = onShotFiredSkillUpdate(armed, 'eight_ball');
   assert.equal(state.isArmed, false);
   assert.equal(state.cooldownRemaining, cooldownShots);
-  // Streak shots (including potting shots) on the casting turn must NOT reduce cooldown.
-  state = onShotFiredSkillUpdate(state, 'eight_ball', true);
+  // Shots themselves never tick Celeste, whether on the casting turn or later.
+  state = onShotFiredSkillUpdate(state, 'eight_ball');
   assert.equal(state.cooldownRemaining, cooldownShots);
-  state = onShotFiredSkillUpdate(state, 'eight_ball', true);
+  state = onShotFiredSkillUpdate(state, 'eight_ball');
   assert.equal(state.cooldownRemaining, cooldownShots);
-  // Once the casting turn has ended, every own shot ticks cooldown by 1, including streak shots.
-  state = onShotFiredSkillUpdate(state, 'eight_ball');
-  assert.equal(state.cooldownRemaining, 1);
-  state = onShotFiredSkillUpdate(state, 'eight_ball');
-  assert.equal(state.cooldownRemaining, 0);
-  state = onShotFiredSkillUpdate(state, 'eight_ball');
-  assert.equal(state.cooldownRemaining, 0);
-  // Other characters ignore the Celeste freeze flag and tick normally.
+  // Other characters still tick per shot.
   const lawrence = { ...createInitialSkillState('lawrence'), cooldownRemaining: 2 };
-  assert.equal(onShotFiredSkillUpdate(lawrence, 'eight_ball', true).cooldownRemaining, 1);
+  assert.equal(onShotFiredSkillUpdate(lawrence, 'eight_ball').cooldownRemaining, 1);
 });
 
-check('Celeste turn marker stays set through the casting streak, resets on turn pass, then ticks every shot', () => {
+check('Celeste casting turn is fully frozen, then scoring streaks and turn-end each tick cooldown', () => {
   let skill = createInitialSkillState('celeste');
   let castThisTurn = false;
   let update = applyShotSkillUpdate(skill, 'eight_ball', castThisTurn, 'celeste');
@@ -152,23 +148,79 @@ check('Celeste turn marker stays set through the casting streak, resets on turn 
   skill = update.skill;
   castThisTurn = update.castThisTurn;
 
-  // A multi-shot streak on the casting turn keeps the marker and freezes cooldown.
+  // A multi-shot streak on the casting turn keeps the marker, freezes cooldown, and
+  // ignores both legal scoring cuts and the turn-end tick.
   update = applyShotSkillUpdate(skill, 'eight_ball', castThisTurn, null);
   assert.equal(update.skill.cooldownRemaining, cooldownShots);
   assert.equal(update.castThisTurn, true);
-  update = applyShotSkillUpdate(update.skill, 'eight_ball', update.castThisTurn, null);
-  assert.equal(update.skill.cooldownRemaining, cooldownShots);
-  assert.equal(update.castThisTurn, true);
+  assert.equal(reduceCelesteCooldown(update.skill, true), update.skill);
+  assert.equal(onTurnEndedSkillUpdate(update.skill, true), update.skill);
 
-  // Control passes to the opponent: the caller clears the marker. Next own turn,
-  // every shot (including a potting streak) ticks cooldown by 1.
+  // Control passes to the opponent: the marker clears, but the casting turn is frozen.
+  const afterCastTurn = onTurnEndedSkillUpdate(update.skill, true);
+  assert.equal(afterCastTurn.cooldownRemaining, cooldownShots);
   castThisTurn = false;
-  update = applyShotSkillUpdate(update.skill, 'eight_ball', castThisTurn, null);
-  assert.equal(update.skill.cooldownRemaining, 1);
+
+  // Next own turn: a miss does not tick on the shot, then turn end ticks 2 -> 1.
+  update = applyShotSkillUpdate(afterCastTurn, 'eight_ball', castThisTurn, null);
+  assert.equal(update.skill.cooldownRemaining, cooldownShots);
   assert.equal(update.castThisTurn, false);
-  update = applyShotSkillUpdate(update.skill, 'eight_ball', update.castThisTurn, null);
-  assert.equal(update.skill.cooldownRemaining, 0);
-  assert.equal(update.castThisTurn, false);
+  const afterMissTurn = onTurnEndedSkillUpdate(update.skill, false);
+  assert.equal(afterMissTurn.cooldownRemaining, 1);
+
+  // Next own turn: a legal scoring shot that keeps her at the table ticks 1 -> 0
+  // immediately; a further turn-end tick clamps at 0.
+  const afterScoringShot = reduceCelesteCooldown(afterMissTurn, false);
+  assert.equal(afterScoringShot.cooldownRemaining, 0);
+  assert.equal(onTurnEndedSkillUpdate(afterScoringShot, false).cooldownRemaining, 0);
+  assert.equal(reduceCelesteCooldown(afterScoringShot, false), afterScoringShot);
+
+  // A scoring shot followed by a miss-ending turn can apply both ticks in one turn:
+  // scoring 2 -> 1, then turn end 1 -> 0.
+  const freshTwo = { ...afterCastTurn, cooldownRemaining: 2 };
+  const scored = reduceCelesteCooldown(freshTwo, false);
+  assert.equal(scored.cooldownRemaining, 1);
+  assert.equal(onTurnEndedSkillUpdate(scored, false).cooldownRemaining, 0);
+
+  // Settlement guard cases: cast-turn pots, fouls, zero legal pots, pots that do not
+  // keep the shooter at the table, and game-over shots all skip the scoring tick.
+  const legalContinuation = {
+    isFoul: false,
+    legallyPocketedOwnCount: 1,
+    continuesTurn: true,
+    gameOver: false,
+  };
+  assert.equal(settleCelesteCooldownAfterShot(freshTwo, true, legalContinuation), freshTwo);
+  assert.equal(
+    settleCelesteCooldownAfterShot(freshTwo, false, { ...legalContinuation, isFoul: true }),
+    freshTwo
+  );
+  assert.equal(
+    settleCelesteCooldownAfterShot(freshTwo, false, {
+      ...legalContinuation,
+      legallyPocketedOwnCount: 0,
+    }),
+    freshTwo
+  );
+  const potButTurnEnds = settleCelesteCooldownAfterShot(freshTwo, false, {
+    ...legalContinuation,
+    continuesTurn: false,
+  });
+  assert.equal(potButTurnEnds, freshTwo);
+  assert.equal(onTurnEndedSkillUpdate(potButTurnEnds, false).cooldownRemaining, 1);
+  assert.equal(
+    settleCelesteCooldownAfterShot(freshTwo, false, {
+      ...legalContinuation,
+      gameOver: true,
+    }),
+    freshTwo
+  );
+  assert.equal(
+    settleCelesteCooldownAfterShot(freshTwo, false, legalContinuation).cooldownRemaining,
+    1
+  );
+  const idleLawrence = createInitialSkillState('lawrence');
+  assert.equal(onTurnEndedSkillUpdate(idleLawrence, false), idleLawrence);
 
   const lawrence = applyShotSkillUpdate(
     createInitialSkillState('lawrence'),

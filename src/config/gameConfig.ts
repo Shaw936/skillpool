@@ -271,6 +271,10 @@ export const GAME_CONFIG = {
       reelMaxSpeed: 1580,
       /** Grab radius multiplier around cue ball (2.35x ballRadius) to drag balls along the path */
       dragGrabRadiusRatio: 2.35,
+      /** Extra landing-spot clearance (px) from a ball touching a cushion, beyond the normal 2R + 1.5 px */
+      railBlockerExtraClearance: 14,
+      /** Inward distance from the cushion over which the extra clearance fades to zero (px) */
+      railBlockerFadeDistance: 28,
     },
     celeste: {
       id: 'celeste' as const,
