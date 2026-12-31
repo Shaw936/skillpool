@@ -218,6 +218,8 @@ export interface RealtimeBroadcastMap {
     rudeusSavedClones?: Record<PlayerId, Vec2[]>;
     /** Synced Celeste guide belts after the authoritative turn settlement */
     conveyorBelts?: ConveyorBeltState[];
+    /** Belts that recharged at opponent-turn start; fromScale drives the local 800 ms restore animation */
+    conveyorRecharge?: Array<{ beltId: number; owner: PlayerId; fromScale: number }>;
   };
   rematch_ready: {
     playerId: PlayerId;
@@ -273,5 +275,7 @@ export interface RealtimeBroadcastMap {
     conveyorBelts?: ConveyorBeltState[];
     /** Host's in-progress Celeste placement preview, if a spectator joins mid-aim */
     conveyorPreview?: ConveyorPreviewState | null;
+    /** Whether the current turn has already cast Celeste's belt (so cooldown stays frozen) */
+    celesteCastThisTurn?: boolean;
   };
 }

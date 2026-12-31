@@ -16,6 +16,7 @@ import {
 import {
   CONVEYOR_SHRINK_TOTAL_MS,
   conveyorBeltSizeScale,
+  conveyorScaleAnimationKey,
   type ConveyorPreviewState,
   type ConveyorScaleAnimation,
 } from '../skills/celeste';
@@ -74,8 +75,8 @@ export interface RenderOptions {
   isRudeusArmed?: boolean;
   /** Active Celeste conveyor belts on the felt */
   conveyorBelts?: ConveyorBeltState[];
-  /** Local-only scale transition effects (recharge / shrink) keyed by belt id */
-  conveyorScaleAnims?: ReadonlyMap<number, ConveyorScaleAnimation>;
+  /** Local-only scale transition effects (recharge / shrink) keyed by owner + belt id */
+  conveyorScaleAnims?: ReadonlyMap<string, ConveyorScaleAnimation>;
   /** Celeste placement-mode belt preview */
   conveyorPreview?: ConveyorPreviewState | null;
   /** Surviving Rudeus clone cue balls preserved until Rudeus's next turn (per player) */
@@ -238,7 +239,7 @@ export function renderBilliardsScene(
         belt,
         beltTime,
         1,
-        conveyorScaleAnims?.get(belt.id)
+        conveyorScaleAnims?.get(conveyorScaleAnimationKey(belt.owner, belt.id))
       );
     }
     if (conveyorPreview) {
@@ -454,8 +455,8 @@ function drawConveyorBelt(
     return x * x * (3 - 2 * x);
   };
 
-  // Turn-start recharge: 100 ms center wake, 550 ms growth toward both ends, 150 ms settle.
-  // Gameplay size is restored immediately; this is visual-only and never blocks input.
+  // Opponent-turn recharge: 100 ms center wake, 550 ms growth toward both ends, 150 ms settle.
+  // Gameplay size is updated immediately; this is visual-only and never blocks input.
   let displayScale = baseScale;
   let extension = 1;
   let chargeGlow = 0;

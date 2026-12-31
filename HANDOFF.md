@@ -10,6 +10,13 @@
 
 ## 最近关键决定
 
+### 玛德琳：恢复逐杆冷却 + 对手回合回充一档（2026-12-30）
+- 回答上一轮：不是额外 bug 导致“再削”；`5b798de` 按需求把冷却从逐杆结算改为“每个未施放的己方回合结束时减 1 杆”，强度确实明显下降。本轮恢复 `6b3a6b4` 的冷却规则：施放当回合冻结，之后每个己方出杆（含续杆连杆）减 1 杆；`celesteCastThisTurnRef` 不再在每杆开始清零，只在换手、结算重置/终局时清。
+- 导流带回充（增强版）：`advanceConveyorBeltsAfterTurn` 在己方回合首次交给对手时回充一档（`0.8^step → 0.8^(step-1)`，即 64%→80%、80%→100%，100% 不变；已等待的带不重复回充）。带在对手回合保持回充后的尺寸，主人下次拿回回合时仍按原规则消失；己方续杆/对手续杆不改变档位。沿用现有 800ms restore 动画（100+550+150ms）与 `playConveyorRecharge()` 音效。
+- 联机同步：`turn_settled.conveyorRecharge?: Array<{ beltId, owner, fromScale }>` 携带回充前尺寸，远端与观战据此从 64%→80% 等正确起点播放 800ms 回充动画并只响一次音效；旧客户端缺该字段时，纯函数 `computeConveyorScaleTransitions` 按 `owner + beltId` 匹配前后快照回退（镜像对局不会串带）。本地动画缓存键也改为 `owner:id`，避免镜像同 ID 带子串动画。`spectator_sync_state` 另同步 `celesteCastThisTurn`，中途加入的观战者不会在施放回合续杆时误显示冷却下降。
+- 测试：`check-celeste` 31 项，新增 `applyShotSkillUpdate` 的“施放→续杆冻结→换手清标记→下回合逐杆减”状态序列，以及回充提示/旧客户端回退/同 id 不同 owner 的动画转换断言。
+- 文案：`src/i18n/translations.ts` 与 `docs/角色选角文案.md` 已同步中英文冷却与 64%→80%、80%→100% 回充说明。
+
 ### 联机对战统计（2026-12-30）
 - 目的：按角色统计联机对局表现，支持按游戏模式（美式八球 / 斯诺克）与游戏版本筛选；无账号、无防作弊、不重构现有 Realtime 联机流程。
 - 数据链路：Supabase 沿用现有 `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`（无需新增环境变量）。`match_start` 增加 host 生成的 `matchId`（UUID，再来一局重新生成）；联机对局结束（结算/投降）后，所有在场非观战玩家把同一份记录插入 `online_matches`，本地 `uploadOnlineMatch` 按 matchId 缓存 promise，数据库以 `match_id` 为主键，冲突 `23505` 视为已上传；`uploadOnlineMatch` 对网络/5xx 重试一次。观战者与本地双人不触发上传。
@@ -25,7 +32,6 @@
 - 鲁迪乌斯：`cloneLateralOffset` 30 → 58px（中心距多一个球径；母球与分身表面间距从约 2px 变为约 30px，约一个球）。新增 `computeRudeusClonePreviews`（`src/engine/trajectory.ts`）：按真实生成条件跳过被挡分身，为每个分身绘制完整普通辅助线（到首次碰撞/库边、落点幽灵球、短分离线），保持原有青绿色 `rgba(45, 212, 191, ...)` 不变；主瞄准线仍为白色。`check-skill-pot` 增至 32 项，覆盖间距与完整辅助线。
 - 杰布森普通球：`GAME_CONFIG.aim.jebsonPreview.useFullPower = true`，普通杆预览无论当前蓄力多少都按满力计算可滚距离（仍保留按力度截断的物理计算，测试用 `useFullPower:false` 单独校验）；跳球/弧线仍按当前力度预览。
 - 杰布森弧线球：`computeCurvePreview` 改为按真实物理的 60Hz × 16 子步（约 1/960s）积分，顺序与 `stepPhysics` 对齐（曲线加速→位置→碰撞→阻力/摩擦）；用连续线段-圆求交得到准确接触点和法线，目标球速度按 `v·n × (1+e)/2` 计算，并用共享 `traceRollingBallPath` 输出真实滚动距离/1 次碰库预测（`targetPath`），取代原固定 180px 方向提示；黄色目标球辅助线随之绘制。预览仍在母球首次碰库时停止，不模拟多库；蓄力时使用实际力度（不再抬高到 18% 下限）。`check-jebson` 增至 7 项，含全中/切球与 8% 低力度对照真实物理引擎。
-- 玛德琳：冷却改回“回合结束结算”——施放当回合及后续连杆（含连续进球）不逐杆减 CD；每个未施放的己方回合结束时减 1 杆（`onTurnEndedSkillUpdate`）。在换手结算、2v2 座位轮换/seatSkills 同步之前执行；每杆开始不再清 `celesteCastThisTurnRef`（只在换手/重置时清），避免施放回合连杆后误减。`check-celeste` 已更新相应断言。
 - 评分：`GRADE_TUNING.perSnookerFoul = 0.5`，仅斯诺克扣分；队伍评级用 `players[id].foulsCommitted`，个人座位评级用 `seatRecap[seat].foulsCommitted`。美式八球仅降低高评分门槛：S `23 → 20`、S+ `32 → 28`（约半档），B/A 门槛与斯诺克门槛不变。`check-recap` 已更新。
 
 ### 比赛结算与评级（2026-12-28）
@@ -86,7 +92,7 @@
 ### 导流带（前一轮已完成）
 - 正式导流带主音为 B · 丝绒滑轨（30% 音量）；仅母球或被母球击中的球在带上触发，一次连续在带只响一次，离带约 0.11 秒淡出。`?guideSfx=1` 仍可打开试听面板做对比。
 - 回充：动画 800ms（100 / 550 / 150），音效 1 秒、音量降到原来的 80%。
-- 尺寸：成功利用导流带进球后长宽各缩到当前 80%，每次回充后最多累计 3 次；缩小动画 600ms，换手回充恢复满尺寸。成功进球按非犯规实际落袋且母球本杆击中过该球计算。
+- 尺寸：成功利用导流带进球后长宽各缩到当前 80%，每个回充周期最多累计 3 次；缩小动画 600ms，对手回合开始时回充一档（64%→80%、80%→100%）并播放 800ms 回充动画。成功进球按非犯规实际落袋且母球本杆击中过该球计算。
 
 ## 常用命令
 
@@ -105,6 +111,7 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 验证与限制
 
+- 最近一次验证（玛德琳逐杆冷却恢复与对手回合回充，2026-12-31）：`tsc -b` 通过；`npm run check` 全部通过（`check-celeste` 31 项、`check-online` 5 项、`check-copy` 4 项等）；`npm run build` 通过。DeepSeek 独立复查确认无阻断问题；按复查意见补齐了真实击球更新路径测试、`owner + beltId` 回退匹配、旧客户端回充提示和观战中途加入的 `celesteCastThisTurn` 同步。未做真实双端联机目检，仅通过逻辑检查、类型检查与构建验证。
 - 最近一次验证（联机对战统计，2026-12-30）：`tsc -b` 通过；`npm run check` 全部通过（含新增 `check-stats` 6 项）；`npm run build` 通过。Playwright 目检（临时脚本 `qa-stats.mjs` / `qa-stats-upload.mjs` / `qa-stats-unconfigured.mjs` 在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交）：以 `https://example.supabase.co` + 拦截 RPC 模拟数据验证 28 项（桌面/390×844 移动端入口、表格、模式/版本筛选请求参数、缺失 schema 提示、关闭/Escape、无页面错误）；上传函数 mock 验证 4 项（行结构与 anon header；同 matchId 缓存去重与 23505 视为成功；缺失表跳过；5xx 重试一次）；未配置环境变量时统计弹窗显示配置步骤 1 项。**注意：尚未在真实 Supabase 项目执行 SQL 或跑真实两客户端联机上传；SQL 与 RPC 需按上述步骤在 Supabase 实测确认。**
 - 最近一次验证（争黑单杆修复、鲁迪乌斯/杰布森/玛德琳/评分平衡，2026-12-30）：`tsc -b` 通过；`npm run check` 全部通过（`check-jebson` 7 项、`check-celeste` 29 项、`check-recap` 18 项、`check-skill-pot` 32 项等）；`npm run build` 通过。Playwright 目检：临时脚本 `qa-balance-visual.mjs` / `qa-balance-curve-hit.mjs`（位于 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交）无页面错误，截图 `shots\balance\` 确认鲁迪乌斯分身间距与青绿色完整辅助线、杰布森满力普通预览与弧线预览正常。DeepSeek 独立复查发现并修复：玛德琳连杆标记被每杆清除、Reze 无连击得分分支漏传 `breakAfterShot`、低力度弧线预览沿用 18% 下限；均已补断言。
 - 最近一次验证（2v2 个人结算面板，2026-12-29 22:12）：`tsc -b`、`npm run check`（含 `check-recap` 15 项、`check-highlights`、`check-music` 等全部通过）、`npm run build` 通过。Playwright 目检 30 项：2v2 中英文、旧快照回退、1v1 回归、斯诺克、观战，1920×1080 / 1366×768 / 1440×900 / 1280×720 / 2560×1440 桌面四列单行单屏，1024×768 / 768×1024 2×2，390×844 单列，844×390 横屏 2×2 可滚动；边界 17 项：1100–1440 宽度下英文胜/败方视角标签按需换行、不压评级球。临时 QA 脚本与截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交。

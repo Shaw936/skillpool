@@ -190,12 +190,13 @@ export function refreshEsdeathCooldown(skill: PlayerSkillState): PlayerSkillStat
  * Updates cooldown at the exact moment a shot is fired:
  * - If armed: disarms and enters character's cooldown.
  * - If not armed (normal shot): decrements remaining cooldown by 1 down to 0.
- * - Celeste (Madeline) never ticks on shots; her cooldown settles once per turn
- *   via onTurnEndedSkillUpdate so a potting streak cannot speed it up.
+ * - Celeste (Madeline) stays frozen during the turn she cast her belt; once that
+ *   turn ends, each later own shot (including streak shots) ticks it down by 1.
  */
 export function onShotFiredSkillUpdate(
   skill: PlayerSkillState,
-  ruleMode: RuleMode = 'eight_ball'
+  ruleMode: RuleMode = 'eight_ball',
+  freezeCelesteCooldown = false
 ): PlayerSkillState {
   const maxCooldown =
     skill.characterId === 'jebson' && ruleMode === 'snooker'
@@ -210,8 +211,8 @@ export function onShotFiredSkillUpdate(
     };
   }
 
-  // Madeline's cooldown is settled at turn end, not by shooting or pocketing.
-  if (skill.characterId === 'celeste') {
+  // Madeline's cooldown stays frozen during the turn she cast her belt.
+  if (skill.characterId === 'celeste' && freezeCelesteCooldown) {
     return skill;
   }
 
@@ -221,20 +222,27 @@ export function onShotFiredSkillUpdate(
   };
 }
 
+export interface ShotSkillUpdate {
+  skill: PlayerSkillState;
+  castThisTurn: boolean;
+}
+
 /**
- * Settles turn-based cooldown when control passes to the opponent.
- * Celeste (Madeline) never loses cooldown during her own turn or streak;
- * each non-casting turn of hers that finishes reduces it by exactly 1.
+ * Applies one shot's skill update and advances Madeline's per-turn cast marker.
+ * The marker is supplied by the caller's current turn state; it stays true across
+ * every streak shot once she casts and is cleared by the caller on turn change/reset.
  */
-export function onTurnEndedSkillUpdate(
+export function applyShotSkillUpdate(
   skill: PlayerSkillState,
-  castThisTurn: boolean
-): PlayerSkillState {
-  if (skill.characterId !== 'celeste') return skill;
-  if (castThisTurn || skill.cooldownRemaining <= 0) return skill;
+  ruleMode: RuleMode,
+  castThisTurn: boolean,
+  skillTriggered: CharacterId | null
+): ShotSkillUpdate {
+  const armedSkill =
+    skillTriggered !== null ? { ...skill, isArmed: true } : { ...skill, isArmed: false };
   return {
-    ...skill,
-    cooldownRemaining: Math.max(0, skill.cooldownRemaining - 1),
+    skill: onShotFiredSkillUpdate(armedSkill, ruleMode, castThisTurn),
+    castThisTurn: castThisTurn || skillTriggered === 'celeste',
   };
 }
 

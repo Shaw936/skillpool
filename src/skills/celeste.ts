@@ -20,7 +20,28 @@ export interface ConveyorScaleAnimation {
   startedAt: number;
 }
 
-/** Total length of the turn-start recharge effect in milliseconds. */
+/** Animation maps use owner + belt id because mirror matches can both allocate id 1. */
+export function conveyorScaleAnimationKey(owner: PlayerId, beltId: number): string {
+  return `${owner}:${beltId}`;
+}
+
+/** Serialized hint so remote clients can replay a recharge from its true pre-recharge size. */
+export interface ConveyorRechargeHint {
+  beltId: number;
+  owner: PlayerId;
+  fromScale: number;
+}
+
+/** Pure scale change between two snapshots, before a local start timestamp is attached. */
+export interface ConveyorScaleTransition {
+  beltId: number;
+  owner: PlayerId;
+  kind: 'restore' | 'shrink';
+  fromScale: number;
+  toScale: number;
+}
+
+/** Total length of the opponent-turn recharge effect in milliseconds. */
 export const CONVEYOR_RESTORE_TOTAL_MS =
   GAME_CONFIG.skills.celeste.restoreWakeMs +
   GAME_CONFIG.skills.celeste.restoreExtendMs +
@@ -248,19 +269,72 @@ export function shrinkConveyorBeltsForPots(
   });
 }
 
-/** Restores every surviving belt to full size when a new player's turn begins. */
-export function restoreConveyorBeltsForNewTurn(
-  belts: ConveyorBeltState[]
-): ConveyorBeltState[] {
-  return belts.map((belt) =>
-    belt.sizeScale === 1 ? belt : { ...belt, sizeScale: 1 }
-  );
+/**
+ * Computes visual scale transitions between two belt snapshots.
+ * New snapshots carry explicit recharge hints because a pot followed by recharge can
+ * end at the same size the receiver last saw. Old snapshots fall back to comparing by
+ * both owner and belt id so mirror matches cannot mistake the opponent's belt for ours.
+ */
+export function computeConveyorScaleTransitions(
+  previousBelts: readonly ConveyorBeltState[],
+  currentBelts: readonly ConveyorBeltState[],
+  rechargeHints?: readonly ConveyorRechargeHint[]
+): ConveyorScaleTransition[] {
+  const transitions: ConveyorScaleTransition[] = [];
+  const restoredKeys = new Set<string>();
+  if (Array.isArray(rechargeHints)) {
+    for (const hint of rechargeHints) {
+      if (
+        !hint ||
+        (hint.owner !== 1 && hint.owner !== 2) ||
+        typeof hint.beltId !== 'number' ||
+        !Number.isInteger(hint.beltId) ||
+        typeof hint.fromScale !== 'number' ||
+        !Number.isFinite(hint.fromScale) ||
+        hint.fromScale <= 0 ||
+        hint.fromScale > 1
+      ) {
+        continue;
+      }
+      const belt = currentBelts.find(
+        (item) => item.id === hint.beltId && item.owner === hint.owner
+      );
+      if (!belt || belt.sizeScale <= hint.fromScale) continue;
+      const key = `${belt.owner}:${belt.id}`;
+      if (restoredKeys.has(key)) continue;
+      restoredKeys.add(key);
+      transitions.push({
+        beltId: belt.id,
+        owner: belt.owner,
+        kind: 'restore',
+        fromScale: hint.fromScale,
+        toScale: belt.sizeScale,
+      });
+    }
+  }
+  for (const belt of currentBelts) {
+    const key = `${belt.owner}:${belt.id}`;
+    if (restoredKeys.has(key)) continue;
+    const previous = previousBelts.find(
+      (item) => item.id === belt.id && item.owner === belt.owner
+    );
+    if (!previous || previous.sizeScale === belt.sizeScale) continue;
+    transitions.push({
+      beltId: belt.id,
+      owner: belt.owner,
+      kind: belt.sizeScale > previous.sizeScale ? 'restore' : 'shrink',
+      fromScale: previous.sizeScale,
+      toScale: belt.sizeScale,
+    });
+  }
+  return transitions;
 }
 
 /**
  * Advances belt ownership after an authoritative turn settles.
  * A belt survives its owner's whole streak and the opponent's whole turn, then expires
- * when control returns to its owner. A new turn must first pass to the opponent.
+ * when control returns to its owner. When control first passes from the owner to the
+ * opponent, the belt plays one recharge step (for example 64% -> 80%, 80% -> 100%).
  */
 export function advanceConveyorBeltsAfterTurn(
   belts: ConveyorBeltState[],
@@ -274,7 +348,17 @@ export function advanceConveyorBeltsAfterTurn(
     if (belt.owner === nextPlayerId) {
       if (!belt.awaitingOwnerNextTurn) surviving.push(belt);
     } else if (belt.owner === shooterId) {
-      surviving.push({ ...belt, awaitingOwnerNextTurn: true });
+      const shouldRecharge = !belt.awaitingOwnerNextTurn;
+      const currentStep = conveyorShrinkStepForScale(belt.sizeScale);
+      const nextStep = shouldRecharge ? Math.max(0, currentStep - 1) : currentStep;
+      surviving.push({
+        ...belt,
+        sizeScale:
+          nextStep === currentStep
+            ? belt.sizeScale
+            : GAME_CONFIG.skills.celeste.potShrinkFactor ** nextStep,
+        awaitingOwnerNextTurn: true,
+      });
     } else {
       surviving.push(belt);
     }

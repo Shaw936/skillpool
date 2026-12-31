@@ -276,7 +276,7 @@ export const GAME_CONFIG = {
       id: 'celeste' as const,
       name: 'Madeline',
       title: '玛德琳',
-      /** Cooldown in own shots/turns after placing a conveyor belt */
+      /** Cooldown in own shots after placing a conveyor belt (casting turn is frozen) */
       cooldownShots: 2,
       /** Ready at match start */
       initialCooldown: 0,
@@ -325,15 +325,15 @@ export const GAME_CONFIG = {
       directionMinRadius: 18,
       /** Size multiplier applied to length + width after each belt-assisted pot */
       potShrinkFactor: 0.8,
-      /** Maximum compounded shrink steps before the next turn-start recharge */
+      /** Maximum compounded shrink steps; opponent-turn recharge recovers one step at a time */
       maxShrinkCount: 3,
       /** Smooth visual contraction to the new size after a belt-assisted pot */
       shrinkAnimMs: 600,
-      /** Turn-start recharge animation: center wake-up before extending */
+      /** Opponent-turn recharge animation: center wake-up before extending one step */
       restoreWakeMs: 100,
-      /** Turn-start recharge animation: smooth extension from the shrunk size to full size */
+      /** Opponent-turn recharge animation: smooth extension toward the next larger size */
       restoreExtendMs: 550,
-      /** Turn-start recharge animation: settle/fade back to normal glow */
+      /** Opponent-turn recharge animation: settle/fade back to normal glow */
       restoreSettleMs: 150,
     },
   },

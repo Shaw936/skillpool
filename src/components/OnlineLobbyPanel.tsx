@@ -84,6 +84,7 @@ export interface OnlineMatchStartConfig {
   initialRudeusSavedClones?: Record<PlayerId, Vec2[]>;
   initialConveyorBelts?: ConveyorBeltState[];
   initialConveyorPreview?: ConveyorPreviewState | null;
+  initialCelesteCastThisTurn?: boolean;
 }
 
 interface OnlineLobbyPanelProps {
@@ -180,6 +181,7 @@ export function OnlineLobbyPanel({
         initialRudeusSavedClones: payload.rudeusSavedClones,
         initialConveyorBelts: payload.conveyorBelts ?? [],
         initialConveyorPreview: payload.conveyorPreview ?? null,
+        initialCelesteCastThisTurn: payload.celesteCastThisTurn === true,
       });
     });
     return () => {

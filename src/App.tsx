@@ -1044,6 +1044,7 @@ export default function App() {
               initialRudeusSavedClones: undefined,
               initialConveyorBelts: [],
               initialConveyorPreview: null,
+              initialCelesteCastThisTurn: undefined,
             }
           : prev
       );
@@ -1125,6 +1126,7 @@ export default function App() {
             initialRudeusSavedClones: undefined,
             initialConveyorBelts: [],
             initialConveyorPreview: null,
+            initialCelesteCastThisTurn: undefined,
           }
         : prev
     );
@@ -1288,6 +1290,7 @@ export default function App() {
       initialRudeusSavedClones: config.initialRudeusSavedClones,
       initialConveyorBelts: config.initialConveyorBelts,
       initialConveyorPreview: config.initialConveyorPreview,
+      initialCelesteCastThisTurn: config.initialCelesteCastThisTurn,
     });
     setRematchReady({});
     setMatchVersion((v) => v + 1);

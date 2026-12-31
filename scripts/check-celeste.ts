@@ -7,21 +7,22 @@ import {
   advanceConveyorBeltsAfterTurn,
   clampConveyorCenter,
   collectBeltAssistedPotBeltIds,
+  computeConveyorScaleTransitions,
   CONVEYOR_RESTORE_TOTAL_MS,
   CONVEYOR_SHRINK_TOTAL_MS,
   conveyorBeltSizeScale,
+  conveyorScaleAnimationKey,
   createConveyorBelt,
   isPointOnConveyor,
-  restoreConveyorBeltsForNewTurn,
   shrinkConveyorBeltsForPots,
   type ConveyorPreviewState,
 } from '../src/skills/celeste';
 import {
+  applyShotSkillUpdate,
   computeShotExecutionParams,
   createInitialSkillState,
   formatCharacterName,
   onShotFiredSkillUpdate,
-  onTurnEndedSkillUpdate,
 } from '../src/skills/skillManager';
 import type { Ball, BallGroup, ConveyorBeltState } from '../src/types/game';
 
@@ -116,7 +117,7 @@ check('identity and initial state', () => {
   assert.equal(initial.cooldownRemaining, 0);
 });
 
-check('cast consumes the skill; pots/streaks never tick cooldown, only non-cast turn end does', () => {
+check('cast consumes the skill, freezes cooldown on the casting turn, then each later shot ticks it down', () => {
   const armed = { ...createInitialSkillState('celeste'), isArmed: true };
   const shot = computeShotExecutionParams(armed, 0.42, 0.8);
   assert.equal(shot.triggeredSkill, 'celeste');
@@ -124,27 +125,59 @@ check('cast consumes the skill; pots/streaks never tick cooldown, only non-cast 
   let state = onShotFiredSkillUpdate(armed, 'eight_ball');
   assert.equal(state.isArmed, false);
   assert.equal(state.cooldownRemaining, cooldownShots);
-  // Streak shots (including potting shots) within the casting turn must NOT reduce cooldown.
-  state = onShotFiredSkillUpdate(state, 'eight_ball');
+  // Streak shots (including potting shots) on the casting turn must NOT reduce cooldown.
+  state = onShotFiredSkillUpdate(state, 'eight_ball', true);
   assert.equal(state.cooldownRemaining, cooldownShots);
-  // Ending the casting turn starts the cooldown without decrementing it.
-  state = onTurnEndedSkillUpdate(state, true);
+  state = onShotFiredSkillUpdate(state, 'eight_ball', true);
   assert.equal(state.cooldownRemaining, cooldownShots);
-  // Next turn: even a multi-pot streak does not tick cooldown while it is happening.
-  state = onShotFiredSkillUpdate(state, 'eight_ball');
-  assert.equal(state.cooldownRemaining, cooldownShots);
-  state = onShotFiredSkillUpdate(state, 'eight_ball');
-  assert.equal(state.cooldownRemaining, cooldownShots);
-  // Only the end of that non-casting turn reduces it by exactly 1.
-  state = onTurnEndedSkillUpdate(state, false);
-  assert.equal(state.cooldownRemaining, 1);
+  // Once the casting turn has ended, every own shot ticks cooldown by 1, including streak shots.
   state = onShotFiredSkillUpdate(state, 'eight_ball');
   assert.equal(state.cooldownRemaining, 1);
-  state = onTurnEndedSkillUpdate(state, false);
+  state = onShotFiredSkillUpdate(state, 'eight_ball');
   assert.equal(state.cooldownRemaining, 0);
-  // Other characters are untouched by the turn-end helper.
-  const lawrence = createInitialSkillState('lawrence');
-  assert.equal(onTurnEndedSkillUpdate(lawrence, false), lawrence);
+  state = onShotFiredSkillUpdate(state, 'eight_ball');
+  assert.equal(state.cooldownRemaining, 0);
+  // Other characters ignore the Celeste freeze flag and tick normally.
+  const lawrence = { ...createInitialSkillState('lawrence'), cooldownRemaining: 2 };
+  assert.equal(onShotFiredSkillUpdate(lawrence, 'eight_ball', true).cooldownRemaining, 1);
+});
+
+check('Celeste turn marker stays set through the casting streak, resets on turn pass, then ticks every shot', () => {
+  let skill = createInitialSkillState('celeste');
+  let castThisTurn = false;
+  let update = applyShotSkillUpdate(skill, 'eight_ball', castThisTurn, 'celeste');
+  assert.equal(update.skill.isArmed, false);
+  assert.equal(update.skill.cooldownRemaining, cooldownShots);
+  assert.equal(update.castThisTurn, true);
+  skill = update.skill;
+  castThisTurn = update.castThisTurn;
+
+  // A multi-shot streak on the casting turn keeps the marker and freezes cooldown.
+  update = applyShotSkillUpdate(skill, 'eight_ball', castThisTurn, null);
+  assert.equal(update.skill.cooldownRemaining, cooldownShots);
+  assert.equal(update.castThisTurn, true);
+  update = applyShotSkillUpdate(update.skill, 'eight_ball', update.castThisTurn, null);
+  assert.equal(update.skill.cooldownRemaining, cooldownShots);
+  assert.equal(update.castThisTurn, true);
+
+  // Control passes to the opponent: the caller clears the marker. Next own turn,
+  // every shot (including a potting streak) ticks cooldown by 1.
+  castThisTurn = false;
+  update = applyShotSkillUpdate(update.skill, 'eight_ball', castThisTurn, null);
+  assert.equal(update.skill.cooldownRemaining, 1);
+  assert.equal(update.castThisTurn, false);
+  update = applyShotSkillUpdate(update.skill, 'eight_ball', update.castThisTurn, null);
+  assert.equal(update.skill.cooldownRemaining, 0);
+  assert.equal(update.castThisTurn, false);
+
+  const lawrence = applyShotSkillUpdate(
+    createInitialSkillState('lawrence'),
+    'eight_ball',
+    false,
+    'lawrence'
+  );
+  assert.equal(lawrence.skill.cooldownRemaining, GAME_CONFIG.skills.lawrence.cooldownShots);
+  assert.equal(lawrence.castThisTurn, false);
 });
 
 check('belt may overhang table edges; only its anchor is clamped, and aiming never moves it', () => {
@@ -599,7 +632,7 @@ check('size starts full, counts one shrink per successful pot, compounds and cap
   );
 });
 
-check('shrink animation lasts 600 ms and turn-start recharge lasts 800 ms', () => {
+check('shrink animation lasts 600 ms and opponent-turn recharge lasts 800 ms', () => {
   assert.equal(CONVEYOR_SHRINK_TOTAL_MS, 600);
   assert.equal(CONVEYOR_RESTORE_TOTAL_MS, 800);
 });
@@ -621,15 +654,86 @@ check('belt membership uses the shrunk length and width in both axes', () => {
   assert.equal(isPointOnConveyor(500 + (beltWidth * potShrinkFactor) / 2 + 1, 250, vertical), false);
 });
 
-check('turn change keeps a shrunken belt at its shrunk size through the opponent turn until expiring', () => {
+check('opponent-turn start recharges a shrunken belt one step, then it persists until expiring', () => {
   const full = createConveyorBelt(31, 1, { x: 500, y: 250 }, 0);
-  const small = shrinkConveyorBeltsForPots([full], [31])[0];
-  const opponentTurn = advanceConveyorBeltsAfterTurn([small], 1, 2);
-  assert.equal(opponentTurn.length, 1);
-  assert.equal(opponentTurn[0].awaitingOwnerNextTurn, true);
-  assert.equal(opponentTurn[0].sizeScale, potShrinkFactor);
-  assert.equal(opponentTurn[0].owner, 1);
-  assert.deepEqual(advanceConveyorBeltsAfterTurn(opponentTurn, 2, 1), []);
+  for (const pots of [0, 1, 2, 3]) {
+    const shrunk = shrinkConveyorBeltsForPots(
+      [full],
+      Array.from({ length: pots }, () => 31)
+    )[0];
+    const expected =
+      potShrinkFactor ** Math.max(0, pots - 1);
+    const opponentTurn = advanceConveyorBeltsAfterTurn([shrunk], 1, 2);
+    assert.equal(opponentTurn.length, 1);
+    assert.equal(opponentTurn[0].awaitingOwnerNextTurn, true);
+    assert.ok(
+      Math.abs(opponentTurn[0].sizeScale - expected) < 1e-12,
+      `${pots} pots: expected ${expected}, got ${opponentTurn[0].sizeScale}`
+    );
+    assert.equal(opponentTurn[0].owner, 1);
+
+    // The recharge happens once: opponent's entire streak keeps that size, and a
+    // stale owner->opponent pass cannot recharge the already-waiting belt again.
+    const opponentContinues = advanceConveyorBeltsAfterTurn(opponentTurn, 2, 2);
+    assert.equal(opponentContinues[0].sizeScale, expected);
+    const staleRepeat = advanceConveyorBeltsAfterTurn(opponentTurn, 1, 2);
+    assert.equal(staleRepeat[0].sizeScale, expected);
+    assert.deepEqual(advanceConveyorBeltsAfterTurn(opponentContinues, 2, 1), []);
+  }
+
+  // Owner's continuing streak never recharges the belt.
+  const twice = shrinkConveyorBeltsForPots([full], [31, 31])[0];
+  const ownerStreak = advanceConveyorBeltsAfterTurn([twice], 1, 1)[0];
+  assert.equal(ownerStreak.awaitingOwnerNextTurn, false);
+  assert.ok(Math.abs(ownerStreak.sizeScale - potShrinkFactor ** 2) < 1e-12);
+
+  // Full belts stay full when the turn passes (no-op recharge).
+  const fullPass = advanceConveyorBeltsAfterTurn([full], 1, 2)[0];
+  assert.equal(fullPass.sizeScale, 1);
+  assert.equal(fullPass.awaitingOwnerNextTurn, true);
+});
+
+check('scale transitions use owner+id, explicit recharge hints, and old-client fallback', () => {
+  const aFull = createConveyorBelt(1, 1, { x: 300, y: 250 }, 0);
+  const bFull = createConveyorBelt(1, 2, { x: 700, y: 250 }, Math.PI);
+  const aSmall = shrinkConveyorBeltsForPots([aFull], [1])[0];
+  const bSmall = shrinkConveyorBeltsForPots([bFull], [1, 1])[0];
+  const bRestored = advanceConveyorBeltsAfterTurn([bSmall], 2, 1)[0];
+  assert.ok(Math.abs(aSmall.sizeScale - potShrinkFactor) < 1e-12);
+  assert.ok(Math.abs(bRestored.sizeScale - potShrinkFactor) < 1e-12);
+
+  // Old client fallback: both belts share id=1, but owner must keep them separate.
+  const fallback = computeConveyorScaleTransitions([aFull, bSmall], [aSmall, bRestored]);
+  assert.equal(fallback.length, 2);
+  assert.deepEqual(
+    fallback.map((t) => [t.owner, t.kind, t.fromScale, t.toScale]),
+    [
+      [1, 'shrink', 1, aSmall.sizeScale],
+      [2, 'restore', bSmall.sizeScale, bRestored.sizeScale],
+    ]
+  );
+
+  // New client hint: a pot + recharge can end at the same size the receiver last saw.
+  const hinted = computeConveyorScaleTransitions([aFull], [aFull], [
+    { beltId: 1, owner: 1, fromScale: potShrinkFactor },
+  ]);
+  assert.equal(hinted.length, 1);
+  assert.equal(hinted[0].kind, 'restore');
+  assert.equal(hinted[0].fromScale, potShrinkFactor);
+  assert.equal(hinted[0].toScale, 1);
+
+  // A hint only applies to the matching owner's belt, never a same-id mirror belt.
+  const otherOwnerHint = computeConveyorScaleTransitions([aFull, bFull], [aFull, bFull], [
+    { beltId: 1, owner: 2, fromScale: potShrinkFactor },
+  ]);
+  assert.equal(otherOwnerHint.length, 1);
+  assert.equal(otherOwnerHint[0].owner, 2);
+  assert.equal(otherOwnerHint[0].kind, 'restore');
+  assert.notEqual(
+    conveyorScaleAnimationKey(1, 1),
+    conveyorScaleAnimationKey(2, 1),
+    'mirror belts with the same id must not share an animation cache key'
+  );
 });
 
 check('physics records belt contact only for grounded balls, enabling cue-hit pot attribution', () => {

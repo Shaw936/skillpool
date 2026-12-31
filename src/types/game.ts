@@ -184,7 +184,7 @@ export interface RezeBombTriggerEvent {
  * Celeste's directional acceleration guide belt on the felt.
  * It attracts every grounded ball on it toward the centerline, and accelerates the cue ball
  * plus balls struck by it along the arrow until the owner's next turn starts. It shrinks
- * with belt-assisted pots and recharges to full size when each new player's turn begins.
+ * with belt-assisted pots and recharges one step when the opponent's turn begins.
  */
 export interface ConveyorBeltState {
   id: number;
@@ -194,7 +194,7 @@ export interface ConveyorBeltState {
   /** Unit travel direction along the belt */
   dirX: number;
   dirY: number;
-  /** Length + width multiplier; shrinks with belt-assisted pots and recovers at each new turn */
+  /** Length + width multiplier; shrinks with belt-assisted pots and recovers one step at opponent turn start */
   sizeScale: number;
   /** True once control has passed to the opponent; the belt expires when it returns to owner */
   awaitingOwnerNextTurn: boolean;

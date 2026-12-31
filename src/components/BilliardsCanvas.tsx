@@ -88,12 +88,12 @@ import {
   type ShotHighlightDetail,
 } from '../shotHighlights';
 import {
+  applyShotSkillUpdate,
   computeShotExecutionParams,
   createInitialSkillState,
   disarmAllSkills,
   getOpponentGroup,
   onShotFiredSkillUpdate,
-  onTurnEndedSkillUpdate,
   reduceRudeusCooldown,
   refreshEsdeathCooldown,
   refreshLawrenceCooldown,
@@ -105,8 +105,10 @@ import {
   clampConveyorCenter,
   cloneConveyorBelts,
   collectBeltAssistedPotBeltIds,
+  computeConveyorScaleTransitions,
   CONVEYOR_RESTORE_TOTAL_MS,
   CONVEYOR_SHRINK_TOTAL_MS,
+  conveyorScaleAnimationKey,
   createConveyorBelt,
   normalizeConveyorAngle,
   parseSharedConveyorBelts,
@@ -171,6 +173,8 @@ export interface OnlineCanvasSession {
   initialConveyorBelts?: ConveyorBeltState[];
   /** Present when a spectator joins while the shooter is mid-placement */
   initialConveyorPreview?: ConveyorPreviewState | null;
+  /** Present when a spectator joins a turn where Madeline already cast her belt */
+  initialCelesteCastThisTurn?: boolean;
 }
 
 export interface GameHudSnapshot {
@@ -517,7 +521,7 @@ export function BilliardsCanvas({
   /** Per-belt grounded ball IDs that passed through that belt during this shot */
   const celesteBeltContactsRef = useRef<Map<number, Set<number>>>(new Map());
   /** Local-only recharge / shrink animations keyed by belt id (never serialized) */
-  const celesteBeltAnimsRef = useRef<Map<number, ConveyorScaleAnimation>>(new Map());
+  const celesteBeltAnimsRef = useRef<Map<string, ConveyorScaleAnimation>>(new Map());
   /** True if Celeste deployed her belt during the current player's ongoing turn (so cooldown starts after this turn ends) */
   const celesteCastThisTurnRef = useRef(false);
   /** Mutable remaining rail-warp counter for Yun's active shot (1 per shot) */
@@ -813,6 +817,7 @@ export function BilliardsCanvas({
     celesteBeltsRef.current = [];
     celestePreviewRef.current = null;
     celestePlacingRef.current = false;
+    celesteCastThisTurnRef.current = false;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
     celesteBeltContactsRef.current.clear();
@@ -897,7 +902,6 @@ export function BilliardsCanvas({
     }
     celestePreviewRef.current = null;
     celestePlacingRef.current = false;
-    celesteCastThisTurnRef.current = false;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
     celesteBeltContactsRef.current.clear();
@@ -951,16 +955,17 @@ export function BilliardsCanvas({
     }
 
     // Consume skill / update cooldown for the shooting player
-    const shooterSkill = skillsRef.current[shooterId];
-    const armedSkillForUpdate: PlayerSkillState =
-      skillTriggered !== null ? { ...shooterSkill, isArmed: true } : { ...shooterSkill, isArmed: false };
+    const shotSkillUpdate = applyShotSkillUpdate(
+      skillsRef.current[shooterId],
+      matchRef.current.ruleMode ?? 'eight_ball',
+      celesteCastThisTurnRef.current,
+      skillTriggered
+    );
     skillsRef.current = {
       ...skillsRef.current,
-      [shooterId]: onShotFiredSkillUpdate(
-        armedSkillForUpdate,
-        matchRef.current.ruleMode ?? 'eight_ball'
-      ),
+      [shooterId]: shotSkillUpdate.skill,
     };
+    celesteCastThisTurnRef.current = shotSkillUpdate.castThisTurn;
 
     // Reset per-shot hitstop gate & mark Lawrence / Jebson / Yun / Rudeus active shot effects
     hitstopUsedThisShotRef.current = false;
@@ -974,9 +979,6 @@ export function BilliardsCanvas({
     isYunShotRef.current = skillTriggered === 'yun';
     isRudeusShotRef.current = skillTriggered === 'rudeus';
     rezeMissileArmedRef.current = skillTriggered === 'reze';
-    if (skillTriggered === 'celeste') {
-      celesteCastThisTurnRef.current = true;
-    }
     yunRailWarpRef.current = {
       remainingWarps:
         skillTriggered === 'yun' ? GAME_CONFIG.skills.yun.maxWarpsPerShot : 0,
@@ -1689,19 +1691,30 @@ export function BilliardsCanvas({
         payload.match.phase !== 'game_over';
       if (turnStarted) {
         celesteCastThisTurnRef.current = false;
-      } else {
-        const startedAt = performance.now();
-        for (const belt of celesteBeltsRef.current) {
-          const previous = previousBelts.find((item) => item.id === belt.id);
-          if (!previous || previous.sizeScale <= belt.sizeScale) continue;
-          celesteBeltAnimsRef.current.set(belt.id, {
-            beltId: belt.id,
-            kind: 'shrink',
-            fromScale: previous.sizeScale,
-            toScale: belt.sizeScale,
+      }
+
+      const scaleTransitions = computeConveyorScaleTransitions(
+        previousBelts,
+        celesteBeltsRef.current,
+        Array.isArray(payload.conveyorRecharge) ? payload.conveyorRecharge : undefined
+      );
+      const startedAt = performance.now();
+      let playedRechargeSound = false;
+      for (const transition of scaleTransitions) {
+        celesteBeltAnimsRef.current.set(
+          conveyorScaleAnimationKey(transition.owner, transition.beltId),
+          {
+            beltId: transition.beltId,
+            kind: transition.kind,
+            fromScale: transition.fromScale,
+            toScale: transition.toScale,
             startedAt,
-          });
-        }
+          }
+        );
+        if (transition.kind === 'restore') playedRechargeSound = true;
+      }
+      if (playedRechargeSound) {
+        soundEngine.playConveyorRecharge();
       }
       celestePreviewRef.current = null;
       celestePlacingRef.current = false;
@@ -1834,6 +1847,7 @@ export function BilliardsCanvas({
         },
         conveyorBelts: cloneConveyorBelts(celesteBeltsRef.current),
         conveyorPreview: celestePreviewRef.current ? { ...celestePreviewRef.current } : null,
+        celesteCastThisTurn: celesteCastThisTurnRef.current,
       });
     });
 
@@ -1942,7 +1956,7 @@ export function BilliardsCanvas({
       onlineSession?.initialConveyorPreview ?? null
     );
     celestePlacingRef.current = false;
-    celesteCastThisTurnRef.current = false;
+    celesteCastThisTurnRef.current = onlineSession?.initialCelesteCastThisTurn === true;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
     celesteBeltContactsRef.current.clear();
@@ -2390,16 +2404,18 @@ export function BilliardsCanvas({
 
       if (celesteBeltAnimsRef.current.size > 0) {
         const nowMs = performance.now();
-        for (const [beltId, anim] of celesteBeltAnimsRef.current) {
+        for (const [animationKey, anim] of celesteBeltAnimsRef.current) {
           const totalMs =
             anim.kind === 'restore' ? CONVEYOR_RESTORE_TOTAL_MS : CONVEYOR_SHRINK_TOTAL_MS;
           if (
             nowMs - anim.startedAt >= totalMs ||
             !celesteBeltsRef.current.some(
-              (belt) => belt.id === beltId && belt.sizeScale === anim.toScale
+              (belt) =>
+                conveyorScaleAnimationKey(belt.owner, belt.id) === animationKey &&
+                belt.sizeScale === anim.toScale
             )
           ) {
-            celesteBeltAnimsRef.current.delete(beltId);
+            celesteBeltAnimsRef.current.delete(animationKey);
           }
         }
       }
@@ -3380,13 +3396,16 @@ export function BilliardsCanvas({
               for (const belt of shrunkBelts) {
                 const fromScale = scalesBeforeShrink.get(belt.id) ?? belt.sizeScale;
                 if (fromScale <= belt.sizeScale) continue;
-                celesteBeltAnimsRef.current.set(belt.id, {
-                  beltId: belt.id,
-                  kind: 'shrink',
-                  fromScale,
-                  toScale: belt.sizeScale,
-                  startedAt,
-                });
+                celesteBeltAnimsRef.current.set(
+                  conveyorScaleAnimationKey(belt.owner, belt.id),
+                  {
+                    beltId: belt.id,
+                    kind: 'shrink',
+                    fromScale,
+                    toScale: belt.sizeScale,
+                    startedAt,
+                  }
+                );
               }
               celesteBeltsRef.current = shrunkBelts;
             }
@@ -3578,32 +3597,55 @@ export function BilliardsCanvas({
           }
 
           // Celeste Conveyor lifecycle: active through the casting streak and the whole
-          // opponent turn (keeping any pot-shrunk size without restoring on turn change),
-          // expiring the moment control returns to its owner.
+          // opponent turn. When control first passes to the opponent it recharges one
+          // shrink step (64% -> 80%, 80% -> 100%) with an 800 ms visual restore.
+          const conveyorRecharge: Array<{
+            beltId: number;
+            owner: PlayerId;
+            fromScale: number;
+          }> = [];
           if (celesteBeltsRef.current.length > 0) {
-            celesteBeltsRef.current = advanceConveyorBeltsAfterTurn(
-              celesteBeltsRef.current,
+            const beltsBeforeTurnEnd = celesteBeltsRef.current;
+            const beltsAfterTurnEnd = advanceConveyorBeltsAfterTurn(
+              beltsBeforeTurnEnd,
               prevShooterId,
               matchRef.current.currentPlayer,
               matchRef.current.phase === 'game_over'
             );
+            celesteBeltsRef.current = beltsAfterTurnEnd;
+            const scaleTransitions = computeConveyorScaleTransitions(
+              beltsBeforeTurnEnd,
+              beltsAfterTurnEnd
+            );
+            const startedAt = performance.now();
+            for (const transition of scaleTransitions) {
+              if (transition.kind !== 'restore') continue;
+              celesteBeltAnimsRef.current.set(
+                conveyorScaleAnimationKey(transition.owner, transition.beltId),
+                {
+                  beltId: transition.beltId,
+                  kind: transition.kind,
+                  fromScale: transition.fromScale,
+                  toScale: transition.toScale,
+                  startedAt,
+                }
+              );
+              conveyorRecharge.push({
+                beltId: transition.beltId,
+                owner: transition.owner,
+                fromScale: transition.fromScale,
+              });
+            }
+            if (conveyorRecharge.length > 0) {
+              soundEngine.playConveyorRecharge();
+            }
           }
-          // Madeline's cooldown settles once when her turn actually ends (control passes
-          // to the opponent): streak shots and pots never reduce it during her own turn.
+          // The casting turn's freeze flag stays set across every streak shot and clears
+          // only when control actually passes to the opponent.
           if (
             matchRef.current.currentPlayer !== prevShooterId &&
             matchRef.current.phase !== 'game_over'
           ) {
-            const settledSkill = onTurnEndedSkillUpdate(
-              skillsRef.current[prevShooterId],
-              celesteCastThisTurnRef.current
-            );
-            if (settledSkill !== skillsRef.current[prevShooterId]) {
-              skillsRef.current = {
-                ...skillsRef.current,
-                [prevShooterId]: settledSkill,
-              };
-            }
             celesteCastThisTurnRef.current = false;
           }
 
@@ -3769,6 +3811,7 @@ export function BilliardsCanvas({
                 2: rudeusSavedClonesRef.current[2].map((p) => ({ ...p })),
               },
               conveyorBelts: cloneConveyorBelts(celesteBeltsRef.current),
+              conveyorRecharge,
               highlight: shotSettlement.detail,
               skillPot,
             };

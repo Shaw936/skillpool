@@ -507,9 +507,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '开启技能后，选择导流带的位置和箭头方向，再出杆。',
           '母球和本杆被母球直接撞到的球，在带面上会沿箭头加速并向中线靠拢；其他球只会被吸向中线。离开带面后恢复正常滚动。',
           '本杆被母球直接撞到、经过导流带并合法落袋的球，每颗都会让导流带缩至当前尺寸的 80%，最多缩小 3 次。',
-          '导流带在对手回合保持缩小后的尺寸，双方均可利用，直到再次轮到自己时消失。',
+          '对手回合开始时，导流带会播放约 0.8 秒的回充动画，并从上次缩小后的尺寸回充一档（例如 64% → 80%、80% → 100%）；双方均可利用，直到再次轮到自己时消失。',
         ],
-        cooldown: '2 杆，从自己的下一回合开始计算。',
+        cooldown: '2 杆。施放当回合不减少冷却，之后每出杆 1 次减少 1 杆。',
       },
     },
     hud: {
@@ -955,9 +955,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'Activate the skill, choose the belt\'s position and direction, then shoot.',
           'On the belt, the cue ball and balls it directly hits accelerate along the arrow and move toward the centreline. Other balls are only pulled toward the centreline. Balls roll normally after leaving the belt.',
           'Each legally potted ball that was directly hit by the cue ball and travelled over the belt shrinks it to 80% of its current size, up to 3 times.',
-          'The belt stays at its reduced size during your opponent\'s turn. Both players can use it until your next turn begins.',
+          'When your opponent\'s turn begins, the belt plays a roughly 0.8-second recharge animation and recovers one step from its last reduced size (e.g. 64% → 80%, 80% → 100%). Both players can use it until your next turn begins.',
         ],
-        cooldown: '2 shots, starting from your next turn.',
+        cooldown: '2 shots. Cooldown does not tick on the casting turn; each later shot reduces it by 1.',
       },
     },
     hud: {
