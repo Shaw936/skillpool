@@ -10,6 +10,13 @@
 
 ## 最近关键决定
 
+### Supabase 托管项目连接（2026-12-31）
+- 已连接托管项目 **SkillPool**（ref `msrbuytzlgosiqtrxeuo`，eu-west-1，PostgreSQL 17，状态 ACTIVE_HEALTHY）。本地 `.env.local` 写入 `VITE_SUPABASE_URL` 与 publishable key（填入应用现有 `VITE_SUPABASE_ANON_KEY` 变量），由 `.gitignore` 忽略、未提交；没有使用或索取 Secret key、数据库密码。`SUPABASE_JWKS_URL` 当前无服务端校验场景，暂未使用。
+- 工具：`supabase` 3.8.0 已加入 devDependencies；`supabase/config.jsonc`、`supabase/README.md`、`supabase/.gitignore` 由 `supabase init` 生成（新版本默认 `config.jsonc`）；已执行 `supabase link --project-ref msrbuytzlgosiqtrxeuo`。`npx plugins add supabase-community/supabase-plugin --yes` 已把插件注册到 VS Code；本机没有 GitHub Copilot CLI，所以该目标被跳过，不影响连接。
+- 托管库现状（只读核对）：`public.online_matches` 存在（7 列、RLS 开启、仅有 insert-only policy），`get_online_character_stats` 与 `get_online_match_versions` 存在且 anon 可执行；表中 0 行。`supabase_migrations.schema_migrations` 不存在，尚无迁移历史。未执行 `db pull`、未推送配置/迁移，也未创建 `todos` 表。
+- 连接验证：本地 Vite 在线大厅显示 `Supabase Realtime Ready`；在运行中的应用页面里用应用自己的客户端只读查询 `online_matches`（0 行、无错误）、`get_online_match_versions`（`[]`）、`get_online_character_stats`（`[]`），接口均 HTTP 200；「对战统计」弹窗显示「0 场对局 / 0 人次 / 暂无符合条件的联机对局记录」。
+- 待用户确认：是否执行 `npx supabase db pull --yes --remote` 建立基线迁移。该命令会生成本地 baseline migration，并把版本记录写入托管库的 `supabase_migrations.schema_migrations`；不会改表结构或数据。按约定，在执行这类会写托管库的命令前先等用户确认。
+
 ### 玛德琳冷却改版 + 三笠库边落点避让削弱（2026-12-31）
 - 玛德琳冷却（现行）：施放当回合完全冻结（当回合内所有出杆，包括进球续杆都不减）；从下一回合起每次实际出杆减 1（犯规、未进球、合法进球续杆都按一次出杆计），回合结束不再减冷却，最低 0。`onShotFiredSkillUpdate` 在 `castThisTurn` 为真时冻结玛德琳，否则每次出杆减 1；`applyShotSkillUpdate` 记录施放标记，标记在换手/重置时清理，并继续经 `turn_settled` 与观战快照同步。已移除 `reduceCelesteCooldown`、`settleCelesteCooldownAfterShot`、`onTurnEndedSkillUpdate` 及回合结算里的冷却处理。
 - 导流带回充（增强版）：`advanceConveyorBeltsAfterTurn` 在己方回合首次交给对手时回充一档（`0.8^step → 0.8^(step-1)`，即 64%→80%、80%→100%，100% 不变；已等待的带不重复回充）。带在对手回合保持回充后的尺寸，主人下次拿回回合时仍按原规则消失；己方续杆/对手续杆不改变档位。沿用现有 800ms restore 动画（100+550+150ms）与 `playConveyorRecharge()` 音效。
@@ -113,6 +120,7 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 
 ## 验证与限制
 
+- Supabase 连接验证（2026-12-31）：托管项目已关联；本地 Vite 页面通过应用客户端只读访问 `online_matches` 与两个统计 RPC 均成功（HTTP 200），在线大厅显示 `Supabase Realtime Ready`，统计弹窗显示 0 场。未做真实双客户端联机对战测试，也未写入任何托管数据。
 - 最近一次验证（玛德琳改为施放回合冻结、之后逐杆减 1 CD，2026-12-31）：`tsc -b` 通过；`npm run check` 全部通过（`check-celeste` 31 项、`check-mikasa` 4 项、`check-online` 5 项、`check-copy` 4 项等）；`npm run build` 通过（仅原有 chunk 体积警告）。未做真实双端联机目检，仅通过逻辑检查、类型检查与构建验证。
 - 前一次验证（玛德琳逐杆冷却恢复与对手回合回充，2026-12-31）：`tsc -b` 通过；`npm run check` 全部通过（`check-celeste` 31 项、`check-online` 5 项、`check-copy` 4 项等）；`npm run build` 通过。DeepSeek 独立复查确认无阻断问题；按复查意见补齐了真实击球更新路径测试、`owner + beltId` 回退匹配、旧客户端回充提示和观战中途加入的 `celesteCastThisTurn` 同步。
 - 最近一次验证（联机对战统计，2026-12-30）：`tsc -b` 通过；`npm run check` 全部通过（含新增 `check-stats` 6 项）；`npm run build` 通过。Playwright 目检（临时脚本 `qa-stats.mjs` / `qa-stats-upload.mjs` / `qa-stats-unconfigured.mjs` 在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，未提交）：以 `https://example.supabase.co` + 拦截 RPC 模拟数据验证 28 项（桌面/390×844 移动端入口、表格、模式/版本筛选请求参数、缺失 schema 提示、关闭/Escape、无页面错误）；上传函数 mock 验证 4 项（行结构与 anon header；同 matchId 缓存去重与 23505 视为成功；缺失表跳过；5xx 重试一次）；未配置环境变量时统计弹窗显示配置步骤 1 项。**注意：尚未在真实 Supabase 项目执行 SQL 或跑真实两客户端联机上传；SQL 与 RPC 需按上述步骤在 Supabase 实测确认。**
@@ -123,12 +131,13 @@ PowerShell 若禁止 `npm.ps1` / `npx.ps1`，用 `npm.cmd` 或 `node .\node_modu
 - 常用脚本补充：`npm.cmd run check:music` 单独校验背景音乐播放器与资源；`check-recap` 目前通过 `npm run check` 末尾执行，没有单独的 npm 别名。
 - 上一轮验证（合并远端 2v2 + V4 选角文案 + 冷却固定行 + 2v2 名单标签 + 技能飘字归属后，2026-12-27）：`tsc -b` 通过、`npm run check` 120 项全部通过、`npm run build` 通过。Playwright 目检：中英文桌面、斯诺克模式（劳伦斯/云/蕾塞补充说明、杰布森 5 杆冷却）、手机横屏 844×390 无横向溢出；真实 4 人 2v2 联机 31/31 项通过。此前跳球 150% 光圈、杰布森预测修复与短播报的验证记录见上文。
 - 临时浏览器脚本和截图在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\`，不在仓库内，也不是永久保证。
-- 联机实测使用临时公开配置启动本机 Vite；仓库内没有提交 `.env` 或任何密钥。
+- 本地 `.env.local` 已配置正式托管项目（被忽略、未提交）；仓库内没有提交 `.env` 或任何密钥。此前联机实测使用临时公开配置启动本机 Vite。
 - 推送注意：远端是 HTTPS，Git Credential Manager 保存了 `SX-GZ` 和 `dseekAgent` 账号。普通推送若弹出「Select an account」会一直卡住；可指定 `SX-GZ` 的非交互方式，例如设置 `GCM_INTERACTIVE=never`、`GIT_TERMINAL_PROMPT=0` 后向 `https://SX-GZ@github.com/Shaw936/skillpool.git` 推送，再抓取更新 `origin/main`；不要输出或写入任何凭据内容。
 
 ## 下一步
 
-- 在真实 Supabase 项目执行 `supabase/online_stats.sql` 后，用两个浏览器完成一局联机对战，确认 `online_matches` 仅落一条，再打开大厅「对战统计」核对 8 个角色统计与模式/版本筛选；如需新版本分组，修改 `package.json` 的 `version` 后重新部署。
+- 托管项目已确认存在 `online_matches` 和两个统计 RPC；下一步用两个浏览器完成一局联机对战，确认 `online_matches` 仅落一条，再打开大厅「对战统计」核对 8 个角色统计与模式/版本筛选；如需新版本分组，修改 `package.json` 的 `version` 后重新部署。
+- 托管库尚无迁移历史；如后续要长期管理数据库结构，先征得用户同意再执行 `npx supabase db pull --yes --remote` 建立 baseline migration，之后再有结构变更时用 `npx supabase migration new <name>` 写迁移并在推送前预览、等用户确认。
 - 统计页只展示聚合结果，不显示玩家昵称；查看原始对局可在 Supabase Table Editor / SQL Editor 查询 `public.online_matches.raw_data`。
 - 弧线球预览的已知边界：`computeCurvePreview` 为单杆目标预测，母球首次碰库即停止，不模拟多库路线或复杂球堆的二次碰撞传播；若实战反馈需要，可复用 `stepPhysics` 做缓存推演。
 - 曲目与淡化时间见 src/audio/musicPlayer.ts 的 MUSIC_PLAYLISTS 和 MUSIC_CROSSFADE_MS。
