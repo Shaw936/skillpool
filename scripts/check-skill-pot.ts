@@ -137,7 +137,7 @@ function at(from: { x: number; y: number }, u: { x: number; y: number }, dist: n
 // ---------------------------------------------------------------------------
 
 check('inactive active-only skills never attribute, even with recorded influence', () => {
-  const activeOnly: SkillPotCharacter[] = ['lawrence', 'jebson', 'yun', 'rudeus', 'mikasa'];
+  const activeOnly: SkillPotCharacter[] = ['lawrence', 'jebson', 'yun', 'rudeus', 'mikasa', 'weaver'];
   for (const character of activeOnly) {
     const telemetry = createEmptyShotTelemetry();
     telemetry.skillInfluencedBallIds = { [character]: [3] };
@@ -155,6 +155,7 @@ check('active skill with no real recorded influence cannot attribute a pot', () 
     'reze',
     'mikasa',
     'celeste',
+    'weaver',
   ];
   for (const character of all) {
     const empty = createEmptyShotTelemetry();

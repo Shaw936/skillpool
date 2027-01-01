@@ -39,7 +39,7 @@ export function filterOwnTargetPotIds(
  * shows was actually influenced by `character`'s skill, or null.
  *
  * `active` must be true for skills whose effect only exists on a shot that released them
- * (Lawrence, Jebson, Yun, Rudeus, Mikasa). Reze's passive table bombs and Madeline's
+ * (Lawrence, Jebson, Yun, Rudeus, Mikasa, Weaver). Reze's passive table bombs and Madeline's
  * persistent guide belts are credited from their recorded physical influence even when
  * the active cast was not fired on this particular shot. Esdeath is never attributed.
  * Reze balls incinerated directly are excluded even if listed in scoredIds.

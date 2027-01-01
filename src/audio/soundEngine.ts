@@ -449,6 +449,12 @@ class BilliardsSoundEngine {
         osc.frequency.exponentialRampToValueAtTime(armed ? 560 : 140, now + 0.17);
         gain.gain.setValueAtTime(0.14, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+      } else if (characterId === 'weaver') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(armed ? 520 : 760, now);
+        osc.frequency.exponentialRampToValueAtTime(armed ? 1040 : 390, now + 0.15);
+        gain.gain.setValueAtTime(0.2, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
       } else {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(armed ? 580 : 720, now);

@@ -19,7 +19,8 @@ export type CharacterId =
   | 'esdeath'
   | 'reze'
   | 'mikasa'
-  | 'celeste';
+  | 'celeste'
+  | 'weaver';
 
 /** Characters whose skills can be credited for a legally pocketed ball. */
 export type SkillPotCharacter = Exclude<CharacterId, 'esdeath'>;
@@ -200,6 +201,28 @@ export interface ConveyorBeltState {
   awaitingOwnerNextTurn: boolean;
 }
 
+/**
+ * Weaver's two-ball link. While aiming, null fields are the in-progress selection;
+ * once both IDs exist the link is committed and travels with the active shot.
+ */
+export interface WeaverLinkState {
+  owner: PlayerId;
+  firstBallId: number | null;
+  secondBallId: number | null;
+}
+
+/** The first ball-ball impact involving either linked ball; consumes the link immediately. */
+export interface WeaverLinkTriggerEvent {
+  /** Contact point of the impact involving a linked ball. */
+  point: Vec2;
+  /** The linked ball that was struck. */
+  hitBallId: number;
+  /** Its partner, which receives the reversed impulse. */
+  otherBallId: number;
+  /** Impulse applied to the partner (px/s; equal-mass velocity delta). */
+  impulse: Vec2;
+}
+
 /** Planted rail anchor marker placed by Mikasa's 1st skill press */
 export interface MikasaAnchorState {
   owner: PlayerId;
@@ -257,6 +280,8 @@ export interface PhysicsStepEvents {
   rezeMissileDetonation?: RezeMissileDetonationEvent | null;
   /** Detonations when any ball touches a passive Reze bomb on the felt */
   rezeBombTriggers?: RezeBombTriggerEvent[];
+  /** Weaver's link triggering on the first ball-ball impact involving either linked ball */
+  weaverLinkTrigger?: WeaverLinkTriggerEvent | null;
 }
 
 export interface TrajectorySegment {
@@ -370,6 +395,7 @@ export interface MatchState {
     | 'rudeus_refresh'
     | 'esdeath_refresh'
     | 'mikasa_refresh'
+    | 'weaver_refresh'
     | null;
   eventToastId?: number;
 }

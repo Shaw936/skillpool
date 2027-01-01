@@ -9,6 +9,7 @@ import type {
   RuleMode,
   ShotMode,
   Vec2,
+  WeaverLinkState,
 } from '../types/game';
 import type { ConveyorPreviewState } from '../skills/celeste';
 
@@ -167,6 +168,8 @@ export interface RealtimeBroadcastMap {
     /** Celeste: committed guide belts and live two-stage placement preview */
     conveyorBelts?: ConveyorBeltState[];
     conveyorPreview?: ConveyorPreviewState | null;
+    /** Weaver: live two-ball selection draft / committed link for this aiming turn */
+    weaverLink?: WeaverLinkState | null;
   };
   ball_in_hand_update: {
     playerId: PlayerId;
@@ -201,6 +204,8 @@ export interface RealtimeBroadcastMap {
     } | null;
     /** Celeste: authoritative belts for this stroke (also covers a lost/missing preview update) */
     conveyorBelts?: ConveyorBeltState[];
+    /** Weaver: authoritative two-ball link used for deterministic impulse transfer on this shot */
+    weaverLink?: WeaverLinkState | null;
   };
   turn_settled: {
     balls: SerializedBallState[];
@@ -283,5 +288,7 @@ export interface RealtimeBroadcastMap {
     conveyorPreview?: ConveyorPreviewState | null;
     /** Whether the current turn has already cast Celeste's belt (so cooldown stays frozen) */
     celesteCastThisTurn?: boolean;
+    /** Live Weaver selection draft / committed link when a spectator joins mid-aim or mid-shot */
+    weaverLink?: WeaverLinkState | null;
   };
 }

@@ -17,6 +17,7 @@ import {
   Smartphone,
   Snowflake,
   Sparkles,
+  Waypoints,
   Wifi,
   Zap,
 } from 'lucide-react';
@@ -87,7 +88,7 @@ export function CharacterSelectScreen({
     bullets: string[];
     cooldown: string;
   }> = (
-    ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste'] as CharacterId[]
+    ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste', 'weaver'] as CharacterId[]
   ).map((id) => {
     const copy = getCharacterSelectCopy(locale, id, ruleMode);
     return {
@@ -180,6 +181,17 @@ export function CharacterSelectScreen({
           check: 'bg-fuchsia-400 border-fuchsia-100 text-slate-950',
           dot: 'bg-fuchsia-300',
         };
+      case 'weaver':
+        return {
+          picked: 'border-amber-300 shadow-[0_0_26px_rgba(245,196,81,0.5)]',
+          flowBg: 'linear-gradient(125deg, rgba(69,43,8,0.92), rgba(161,98,7,0.6), rgba(245,196,81,0.46), rgba(87,54,12,0.92))',
+          shimmer: 'linear-gradient(90deg, transparent, rgba(255,243,196,0.58), transparent)',
+          card: 'bg-amber-950/40 border-amber-300/55',
+          iconBox: 'bg-amber-500/20 border-amber-300/55 text-amber-200',
+          tag: 'bg-amber-500/20 text-amber-100 border-amber-300/40',
+          check: 'bg-amber-400 border-amber-100 text-slate-950',
+          dot: 'bg-amber-300',
+        };
       default:
         return {
           picked: 'border-sky-400 shadow-[0_0_24px_rgba(56,189,248,0.4)]',
@@ -210,6 +222,8 @@ export function CharacterSelectScreen({
         return <Anchor className={sizeClass} />;
       case 'celeste':
         return <ChevronsRight className={sizeClass} />;
+      case 'weaver':
+        return <Waypoints className={sizeClass} />;
       default:
         return <Eye className={sizeClass} />;
     }
@@ -386,7 +400,7 @@ export function CharacterSelectScreen({
           />
         ) : (
           <>
-            {/* Two Player Selection Columns — All 8 Characters Visible Above the Fold */}
+            {/* Two Player Selection Columns — All 9 Characters Visible Above the Fold */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {([1, 2] as PlayerId[]).map((pid) => {
                 const selected = characters[pid];
@@ -425,8 +439,8 @@ export function CharacterSelectScreen({
                       </span>
                     </div>
 
-                    {/* 8-Character Compact Roster Strip (all 8 visible at once, zero scroll!) */}
-                    <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                    {/* 9-character compact roster strip (all visible at once, zero scroll!) */}
+                    <div className="grid grid-cols-3 sm:grid-cols-9 gap-1.5">
                       {profiles.map((char) => {
                         const isPicked = selected === char.id;
                         const theme = getCharTheme(char.id);

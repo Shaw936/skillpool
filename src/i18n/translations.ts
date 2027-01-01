@@ -53,6 +53,7 @@ export interface Translations {
     reze: CharacterSelectCopy;
     mikasa: CharacterSelectCopy;
     celeste: CharacterSelectCopy;
+    weaver: CharacterSelectCopy;
   };
   hud: {
     turnTitle: (turn: number) => string;
@@ -111,6 +112,14 @@ export interface Translations {
     celesteCommittedBtn: string;
     celestePickPositionPrompt: string;
     celestePickDirectionPrompt: string;
+    weaverSkillHeader: string;
+    weaverReady: (cd: number) => string;
+    weaverActivateBtn: string;
+    weaverSelectingBtn: string;
+    weaverCancelBtn: string;
+    weaverPickFirstPrompt: string;
+    weaverPickSecondPrompt: string;
+    toastWeaverRefreshed: string;
     snookerTitle: (turn: number) => string;
     snookerScore: (pts: number) => string;
     snookerBreak: (pts: number) => string;
@@ -311,6 +320,8 @@ export interface Translations {
     celestePickDirectionPrompt: string;
     celesteCancelShort: string;
     celesteDeployedShort: string;
+    weaverSelectingShort: string;
+    weaverLinkedShort: string;
   };
   banners: {
     initialBreak: (p1Name: string) => string;
@@ -334,6 +345,13 @@ export interface Translations {
     celestePlaced: (name: string) => string;
     celesteFired: string;
     celesteCancelled: string;
+    weaverFirstPick: string;
+    weaverSecondPick: string;
+    weaverLinked: (name: string, firstBall: number, secondBall: number) => string;
+    weaverCancelled: string;
+    weaverFired: string;
+    weaverCooldownRefreshed: string;
+    weaverNoTargets: string;
     rezeBurnNoStreak: (shooterName: string, oppName: string) => string;
     snookerRezeBurnNoStreak: (
       shooterName: string,
@@ -511,6 +529,18 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         ],
         cooldown: '2 杆。施放当回合不减少冷却。',
       },
+      weaver: {
+        roleTag: '编织型',
+        skillName: '逆流织线',
+        summary: '牵起两颗球，让一次撞击变成两次。',
+        bullets: [
+          '开启技能，依次点击两颗不同的非母球，在它们之间建立连接。',
+          '任一连接球受到撞击时，保留自身的碰撞冲量，另一颗球还会获得方向相反的等量冲量。',
+          '连接在首次触发后解除；本杆未触发时，也会在本杆结束时解除。',
+          '被动：同一杆合法打进至少两颗目标球，立即刷新主动技能。',
+        ],
+        cooldown: '2 杆。',
+      },
     },
     hud: {
       turnTitle: (turn) => `美式八球 · 第 ${turn} 回合`,
@@ -571,6 +601,14 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         '第 1 步 / 选位置：移动鼠标或拖动触屏选择落点（可越过台边，超出部分自动裁掉），点击或松手锁定；右键 / Esc / Q 取消',
       celestePickDirectionPrompt:
         '第 2 步 / 选方向：围绕落点移动鼠标或拖动触屏调整箭头，点击或松手释放（滚轮 / R 微调，Shift 反向；右键 / Esc / Q 取消）',
+      weaverSkillHeader: '逆流织线',
+      weaverReady: () => '已就绪',
+      weaverActivateBtn: '连接两球 (Q)',
+      weaverSelectingBtn: '选择连接球 (Q取消)',
+      weaverCancelBtn: '取消连接 (Q)',
+      weaverPickFirstPrompt: '点击第一颗要连接的非母球',
+      weaverPickSecondPrompt: '点击第二颗要连接的非母球',
+      toastWeaverRefreshed: '织线刷新！',
       snookerTitle: (turn) => `斯诺克 · 第 ${turn} 回合`,
       snookerScore: (pts) => `得分 ${pts}`,
       snookerBreak: (pts) => `单杆 +${pts}`,
@@ -781,6 +819,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         '第 2 步 / 选方向：围绕落点滑动调整箭头，松手释放；点技能按钮可取消',
       celesteCancelShort: '取消布置',
       celesteDeployedShort: '已布置',
+      weaverSelectingShort: '选球',
+      weaverLinkedShort: '已连线',
     },
     banners: {
       initialBreak: (p1) => `${p1} 开球`,
@@ -805,6 +845,14 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       celestePlaced: (name) => `${name} 布置导流带`,
       celesteFired: '导流带启动',
       celesteCancelled: '已取消布置',
+      weaverFirstPick: '选择第一颗连接球',
+      weaverSecondPick: '选择第二颗连接球',
+      weaverLinked: (name, firstBall, secondBall) =>
+        `${name} 已连接两球！${firstBall} 号 ↔ ${secondBall} 号`,
+      weaverCancelled: '已取消连接',
+      weaverFired: '逆流织线！反向冲量',
+      weaverCooldownRefreshed: '双球入袋！主动就绪',
+      weaverNoTargets: '无法连接！台面不足两颗非母球',
       rezeBurnNoStreak: (_name, opp) => `轮换至 ${opp} 出杆！导弹烧毁`,
       snookerRezeBurnNoStreak: (_name, pts, opp, nextTargetLabel) =>
         `轮换至 ${opp} 出杆！烧毁 +${pts} 分 · 下一球：${nextTargetLabel}`,
@@ -960,6 +1008,18 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         ],
         cooldown: '2 shots. Cooldown does not decrease on the turn you activate it.',
       },
+      weaver: {
+        roleTag: 'Weaving',
+        skillName: 'Counterweave',
+        summary: 'Link two balls and turn one impact into two.',
+        bullets: [
+          'Activate the skill, then select two different non-cue balls to link them.',
+          'When either linked ball is struck, it keeps its own collision impulse; the other ball also receives an equal impulse in the opposite direction.',
+          'The link breaks on its first trigger. If it never triggers, it breaks at the end of the shot.',
+          'Passive: legally pocket at least two target balls in the same shot to instantly refresh the active skill.',
+        ],
+        cooldown: '2 shots.',
+      },
     },
     hud: {
       turnTitle: (turn) => `8-Ball · Turn ${turn}`,
@@ -1020,6 +1080,14 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         'Step 1 / Position: move the mouse or drag on touch to choose where the belt sits (it may overhang any table edge; the overflow is clipped), then click or release to lock it; right-click / Esc / Q cancels',
       celestePickDirectionPrompt:
         'Step 2 / Direction: move the mouse or drag on touch around the pivot to aim the arrow, then click or release to deploy (wheel / R fine-tunes, Shift reverses; right-click / Esc / Q cancels)',
+      weaverSkillHeader: 'Counterweave',
+      weaverReady: () => 'Ready',
+      weaverActivateBtn: 'Link Two Balls (Q)',
+      weaverSelectingBtn: 'Select Balls (Q Cancel)',
+      weaverCancelBtn: 'Cancel Link (Q)',
+      weaverPickFirstPrompt: 'Click the first non-cue ball to link',
+      weaverPickSecondPrompt: 'Click the second non-cue ball to link',
+      toastWeaverRefreshed: 'WEAVE READY!',
       snookerTitle: (turn) => `Snooker · Turn ${turn}`,
       snookerScore: (pts) => `Score ${pts}`,
       snookerBreak: (pts) => `Break +${pts}`,
@@ -1231,6 +1299,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         'Step 2 / Direction: drag around the pivot to aim the arrow, then release to deploy; tap the Skill button to cancel',
       celesteCancelShort: 'Cancel',
       celesteDeployedShort: 'Placed',
+      weaverSelectingShort: 'Pick Balls',
+      weaverLinkedShort: 'Linked',
     },
     banners: {
       initialBreak: (p1) => `${p1} breaks`,
@@ -1255,6 +1325,14 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       celestePlaced: (name) => `${name} placed a Guide Belt`,
       celesteFired: 'Guide Belt live',
       celesteCancelled: 'Placement cancelled',
+      weaverFirstPick: 'Select the first ball',
+      weaverSecondPick: 'Select the second ball',
+      weaverLinked: (name, firstBall, secondBall) =>
+        `${name} linked two balls! ${firstBall} ↔ ${secondBall}`,
+      weaverCancelled: 'Link cancelled',
+      weaverFired: 'Counterweave! Reverse impulse',
+      weaverCooldownRefreshed: 'Double pot! Skill ready',
+      weaverNoTargets: 'Cannot link! Need two non-cue balls',
       rezeBurnNoStreak: (_name, opp) => `Turn to ${opp}! Missile burn`,
       snookerRezeBurnNoStreak: (_name, pts, opp, nextTargetLabel) =>
         `Turn to ${opp}! Burn +${pts} · Next: ${nextTargetLabel}`,

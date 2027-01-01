@@ -24,6 +24,7 @@ const ALL_CHARACTER_IDS: readonly CharacterId[] = [
   'reze',
   'mikasa',
   'celeste',
+  'weaver',
 ];
 
 function pickNonConflictingCharacter(

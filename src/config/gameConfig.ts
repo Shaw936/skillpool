@@ -336,6 +336,19 @@ export const GAME_CONFIG = {
       /** Opponent-turn recharge animation: settle/fade back to normal glow */
       restoreSettleMs: 150,
     },
+    weaver: {
+      id: 'weaver' as const,
+      name: 'Weaver',
+      title: '编织者',
+      /** Base cooldown in own shots after firing a linked shot */
+      cooldownShots: 2,
+      /** Ready at match start */
+      initialCooldown: 0,
+      /** Multiplier on the reversed collision impulse sent to the partner ball (1 = equal, opposite) */
+      impulseTransferScale: 1,
+      /** Passive: a legal shot potting at least this many target balls immediately refreshes the skill */
+      passiveMinTargetPots: 2,
+    },
   },
 
   visuals: {

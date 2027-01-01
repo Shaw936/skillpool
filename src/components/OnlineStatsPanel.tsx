@@ -13,6 +13,7 @@ import {
   Loader2,
   RefreshCw,
   Snowflake,
+  Waypoints,
   WifiOff,
   X,
   type LucideIcon,
@@ -41,6 +42,7 @@ const CHARACTER_IDS: CharacterId[] = [
   'reze',
   'mikasa',
   'celeste',
+  'weaver',
 ];
 
 const CHARACTER_VISUALS: Record<CharacterId, { color: string; Icon: LucideIcon }> = {
@@ -52,6 +54,7 @@ const CHARACTER_VISUALS: Record<CharacterId, { color: string; Icon: LucideIcon }
   reze: { color: '#ff7692', Icon: Bomb },
   mikasa: { color: '#51e6a8', Icon: Anchor },
   celeste: { color: '#ee91fc', Icon: ChevronsRight },
+  weaver: { color: '#f5c451', Icon: Waypoints },
 };
 
 interface OnlineStatsPanelProps {

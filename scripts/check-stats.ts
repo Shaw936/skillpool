@@ -19,7 +19,7 @@ function check(name: string, fn: () => void): void {
   console.log(`[ok] ${name}`);
 }
 
-const ROSTER: CharacterId[] = ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste'];
+const ROSTER: CharacterId[] = ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste', 'weaver'];
 
 function finishedState(): MatchState {
   const state = createInitialMatchState('Team 1', 'Team 2', 'zh');
@@ -201,7 +201,7 @@ check('stats rows fill all characters, sort by usage, and average grades are map
   const merged = mergeCharacterStatsRows(rows, ROSTER);
   assert.equal(merged.length, ROSTER.length);
   assert.deepEqual(merged.map((row) => row.characterId), [
-    'yun', 'rudeus', 'jebson', 'lawrence', 'esdeath', 'reze', 'mikasa', 'celeste',
+    'yun', 'rudeus', 'jebson', 'lawrence', 'esdeath', 'reze', 'mikasa', 'celeste', 'weaver',
   ]);
   const lawrence = merged.find((row) => row.characterId === 'lawrence')!;
   assert.deepEqual(lawrence, {

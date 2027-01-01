@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Anchor, ArrowLeft, Bomb, ChevronsRight, Clock3, Crown, Eye, Flame, Ghost, Layers, RotateCcw, Snowflake, Zap } from 'lucide-react';
+import { Anchor, ArrowLeft, Bomb, ChevronsRight, Clock3, Crown, Eye, Flame, Ghost, Layers, RotateCcw, Snowflake, Waypoints, Zap } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { TRANSLATIONS, type Locale } from '../i18n/translations';
 import { getGrade, getSeatGrade, getSeatRecap, getSideRecap, type BestShot, type SideRecap } from '../matchRecap';
@@ -12,6 +12,7 @@ const identity = {
   lawrence: ['#ff984f', Flame], jebson: ['#59cafa', Eye], yun: ['#bc9aff', Ghost],
   rudeus: ['#4be3d2', Layers], esdeath: ['#92deff', Snowflake], reze: ['#ff7692', Bomb],
   mikasa: ['#51e6a8', Anchor], celeste: ['#ee91fc', ChevronsRight],
+  weaver: ['#f5c451', Waypoints],
 } as const;
 
 type Member = { seatId?: TeamSeatId; name: string; characterId: CharacterId; isMe?: boolean };

@@ -17,6 +17,7 @@ import {
   PlusCircle,
   Snowflake,
   Users,
+  Waypoints,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -58,6 +59,7 @@ import type {
   RezeBombState,
   RuleMode,
   Vec2,
+  WeaverLinkState,
 } from '../types/game';
 
 export interface OnlineMatchStartConfig {
@@ -85,6 +87,8 @@ export interface OnlineMatchStartConfig {
   initialConveyorBelts?: ConveyorBeltState[];
   initialConveyorPreview?: ConveyorPreviewState | null;
   initialCelesteCastThisTurn?: boolean;
+  /** Present when a spectator joins while a Weaver selection or committed link is live */
+  initialWeaverLink?: WeaverLinkState | null;
 }
 
 interface OnlineLobbyPanelProps {
@@ -182,6 +186,7 @@ export function OnlineLobbyPanel({
         initialConveyorBelts: payload.conveyorBelts ?? [],
         initialConveyorPreview: payload.conveyorPreview ?? null,
         initialCelesteCastThisTurn: payload.celesteCastThisTurn === true,
+        initialWeaverLink: payload.weaverLink ?? null,
       });
     });
     return () => {
@@ -416,7 +421,7 @@ export function OnlineLobbyPanel({
 
     const roomRule: RuleMode = hostPeer?.ruleMode ?? 'eight_ball';
     const profiles = (
-      ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste'] as CharacterId[]
+      ['lawrence', 'jebson', 'yun', 'rudeus', 'esdeath', 'reze', 'mikasa', 'celeste', 'weaver'] as CharacterId[]
     ).map((id) => {
       const copy = getCharacterSelectCopy(locale, id, roomRule);
       return {
@@ -769,6 +774,17 @@ export function OnlineLobbyPanel({
                           check: 'bg-fuchsia-400 border-fuchsia-100 text-slate-950',
                           dot: 'bg-fuchsia-300',
                         };
+                      case 'weaver':
+                        return {
+                          picked: 'border-amber-300 shadow-[0_0_24px_rgba(245,196,81,0.48)]',
+                          flowBg: 'linear-gradient(125deg, rgba(69,43,8,0.92), rgba(161,98,7,0.6), rgba(245,196,81,0.46), rgba(87,54,12,0.92))',
+                          shimmer: 'linear-gradient(90deg, transparent, rgba(255,243,196,0.58), transparent)',
+                          card: 'bg-amber-950/40 border-amber-300/55',
+                          iconBox: 'bg-amber-500/20 border-amber-300/55 text-amber-200',
+                          tag: 'bg-amber-500/20 text-amber-100 border-amber-300/40',
+                          check: 'bg-amber-400 border-amber-100 text-slate-950',
+                          dot: 'bg-amber-300',
+                        };
                       default:
                         return {
                           picked: 'border-sky-400 shadow-[0_0_22px_rgba(56,189,248,0.38)]',
@@ -797,6 +813,8 @@ export function OnlineLobbyPanel({
                       <Anchor className={cls} />
                     ) : id === 'celeste' ? (
                       <ChevronsRight className={cls} />
+                    ) : id === 'weaver' ? (
+                      <Waypoints className={cls} />
                     ) : (
                       <Eye className={cls} />
                     );
@@ -806,8 +824,8 @@ export function OnlineLobbyPanel({
 
                   return (
                     <div className="flex flex-col gap-3">
-                      {/* All 8 characters visible at once on desktop, 4x2 on narrow screens */}
-                      <div className="grid grid-cols-4 xl:grid-cols-8 gap-1.5">
+                      {/* All 9 characters visible at once on desktop; 3x3 on narrow screens */}
+                      <div className="grid grid-cols-3 xl:grid-cols-9 gap-1.5">
                         {profiles.map((char) => {
                           const isPicked = peer.character === char.id;
                           const isLockedByTeammate = teammateLockedChar === char.id;

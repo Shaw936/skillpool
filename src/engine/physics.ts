@@ -5,6 +5,7 @@ import {
   TABLE_GEOMETRY,
 } from '../config/gameConfig';
 import { isPointOnConveyor } from '../skills/celeste';
+import { computeWeaverTransfer } from '../skills/weaver';
 import type {
   Ball,
   BallCollisionEvent,
@@ -27,6 +28,8 @@ import type {
   SkillPotCharacter,
   TableGeometry,
   Vec2,
+  WeaverLinkTriggerEvent,
+  WeaverLinkState,
 } from '../types/game';
 
 /**
@@ -403,6 +406,13 @@ function resolveBallCushion(
   return null;
 }
 
+/** Collision event plus the exact velocity delta applied to ball A by the solver. */
+interface ResolvedBallCollision {
+  event: BallCollisionEvent;
+  /** Exact velocity change applied to ball A by the elastic collision. */
+  impulseOnA: Vec2;
+}
+
 /**
  * Resolves elastic collision between two equal-mass billiard balls.
  * Uses exact Time-of-Impact (TOI) rewind when balls first intersect within a
@@ -413,7 +423,7 @@ function resolveBallBall(
   b: Ball,
   radius: number,
   subDt: number
-): BallCollisionEvent | null {
+): ResolvedBallCollision | null {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const minDist = radius * 2;
@@ -507,10 +517,13 @@ function resolveBallBall(
   }
 
   return {
-    ballAId: a.id,
-    ballBId: b.id,
-    impactSpeed: Math.abs(velAlongNormal),
-    point: contactPoint,
+    event: {
+      ballAId: a.id,
+      ballBId: b.id,
+      impactSpeed: Math.abs(velAlongNormal),
+      point: contactPoint,
+    },
+    impulseOnA: { x: -ix, y: -iy },
   };
 }
 
@@ -556,6 +569,11 @@ export interface ConveyorPhysicsContext {
   cueHitBallIds: Set<number>;
   /** Per-belt ball IDs that grounded through that belt at any point this shot (deterministic replay data) */
   beltContactBallIds?: Map<number, Set<number>>;
+}
+
+export interface WeaverPhysicsContext {
+  /** Complete link for this shot; cleared immediately when the first linked contact triggers. */
+  link: WeaverLinkState | null;
 }
 
 /**
@@ -940,7 +958,8 @@ export function stepPhysics(
   frostCtx?: FrostPhysicsContext,
   rezeCtx?: RezePhysicsContext,
   pocketScale = 1,
-  conveyorCtx?: ConveyorPhysicsContext
+  conveyorCtx?: ConveyorPhysicsContext,
+  weaverCtx?: WeaverPhysicsContext
 ): PhysicsStepEvents {
   const {
     ballRadius,
@@ -963,6 +982,7 @@ export function stepPhysics(
   const iceSlipEvents: IceSlipEvent[] = [];
   let rezeMissileDetonation: RezeMissileDetonationEvent | null = null;
   const rezeBombTriggers: RezeBombTriggerEvent[] = [];
+  let weaverLinkTrigger: WeaverLinkTriggerEvent | null = null;
 
   // Advance sink animations for already-pocketed balls
   const sinkRate = dt / GAME_CONFIG.visuals.sinkAnimDuration;
@@ -1274,8 +1294,9 @@ export function stepPhysics(
 
           const aWasMoving = a.vx !== 0 || a.vy !== 0;
           const bWasMoving = b.vx !== 0 || b.vy !== 0;
-          const col = resolveBallBall(a, b, ballRadius, subDt);
-          if (col) {
+          const resolvedCollision = resolveBallBall(a, b, ballRadius, subDt);
+          if (resolvedCollision) {
+            const { event: col, impulseOnA } = resolvedCollision;
             // Celeste: remember which object balls the REAL cue ball struck this shot.
             // Mutates shared shot state so later belt contact uses the stronger cueHit tier.
             if (conveyorCtx && activeConveyors.length > 0) {
@@ -1421,6 +1442,36 @@ export function stepPhysics(
                 point: blastCenter,
                 incineratedBallId: canIncinerate ? hitBall.id : null,
               };
+            }
+            // Weaver: the linked ball keeps its normal collision result. Its partner receives
+            // the reversed collision impulse as an extra velocity change; the first linked
+            // contact consumes the link immediately.
+            if (weaverCtx?.link) {
+              const transfer = computeWeaverTransfer(
+                weaverCtx.link,
+                col.ballAId,
+                col.ballBId,
+                impulseOnA
+              );
+              if (transfer) {
+                const owner = weaverCtx.link.owner;
+                weaverCtx.link = null;
+                markSkillInfluence(telemetry, 'weaver', transfer.hitBallId, owner);
+                markSkillInfluence(telemetry, 'weaver', transfer.otherBallId, owner);
+                const partner = balls.find(
+                  (candidate) => candidate.id === transfer.otherBallId
+                );
+                if (partner && !partner.pocketed) {
+                  partner.vx += transfer.impulse.x;
+                  partner.vy += transfer.impulse.y;
+                }
+                weaverLinkTrigger = {
+                  point: { x: col.point.x, y: col.point.y },
+                  hitBallId: transfer.hitBallId,
+                  otherBallId: transfer.otherBallId,
+                  impulse: { ...transfer.impulse },
+                };
+              }
             }
             // Forward-only propagation across every skill set after this collision's direct seeds.
             propagateSkillInfluence(telemetry, col.ballAId, col.ballBId, aWasMoving, bWasMoving);
@@ -1749,6 +1800,7 @@ export function stepPhysics(
     iceSlipEvents: iceSlipEvents.length > 0 ? iceSlipEvents : undefined,
     rezeMissileDetonation,
     rezeBombTriggers: rezeBombTriggers.length > 0 ? rezeBombTriggers : undefined,
+    weaverLinkTrigger,
   };
 }
 
@@ -2047,8 +2099,9 @@ export function stepMikasaGrapple(
           if (b.id <= 0 || b.pocketed) continue;
           const aWasMoving = a.vx !== 0 || a.vy !== 0;
           const bWasMoving = b.vx !== 0 || b.vy !== 0;
-          const col = resolveBallBall(a, b, r, subDt);
-          if (col) {
+          const resolvedCollision = resolveBallBall(a, b, r, subDt);
+          if (resolvedCollision) {
+            const { event: col } = resolvedCollision;
             propagateSkillInfluence(telemetry, col.ballAId, col.ballBId, aWasMoving, bWasMoving);
             if (col.impactSpeed > maxBallImpact) {
               maxBallImpact = col.impactSpeed;

@@ -123,6 +123,17 @@ import {
   type ConveyorPreviewState,
   type ConveyorScaleAnimation,
 } from '../skills/celeste';
+import {
+  addWeaverSelection,
+  cloneWeaverLink,
+  createWeaverLinkDraft,
+  getWeaverPickStage,
+  isCompleteWeaverLink,
+  isWeaverLinkBall,
+  parseWeaverLink,
+  refreshWeaverCooldown,
+  shouldRefreshWeaverCooldown,
+} from '../skills/weaver';
 import type {
   AimState,
   Ball,
@@ -147,6 +158,8 @@ import type {
   ShotMode,
   ShotTelemetry,
   Vec2,
+  WeaverLinkState,
+  WeaverLinkTriggerEvent,
 } from '../types/game';
 
 const AIM_THROTTLE_MS = 55;
@@ -180,6 +193,8 @@ export interface OnlineCanvasSession {
   initialConveyorPreview?: ConveyorPreviewState | null;
   /** Present when a spectator joins a turn where Madeline already cast her belt */
   initialCelesteCastThisTurn?: boolean;
+  /** Present when a spectator joins while Weaver has an active selection draft or committed link */
+  initialWeaverLink?: WeaverLinkState | null;
 }
 
 export interface GameHudSnapshot {
@@ -208,6 +223,8 @@ export interface GameHudSnapshot {
   rudeusNeedsCueChoice: boolean;
   /** Celeste's current placement step, or null when not placing */
   celestePlacementStage: ConveyorPlacementStage | null;
+  /** Weaver's next table-click step while choosing two balls (null after both are linked) */
+  weaverPickStage: 'first' | 'second' | null;
 }
 
 export interface MobilePowerSliderApi {
@@ -531,6 +548,10 @@ export function BilliardsCanvas({
   const celesteBeltAnimsRef = useRef<Map<string, ConveyorScaleAnimation>>(new Map());
   /** True if Celeste deployed her belt during the current player's ongoing turn (so cooldown starts after this turn ends) */
   const celesteCastThisTurnRef = useRef(false);
+  /** Weaver selection draft (0/1 chosen balls) or committed two-ball link for the current stroke */
+  const weaverLinkRef = useRef<WeaverLinkState | null>(null);
+  /** True for the stroke fired with Weaver's active skill, even after the link has triggered */
+  const isWeaverShotRef = useRef(false);
   /** Mutable remaining rail-warp counter for Yun's active shot (1 per shot) */
   const yunRailWarpRef = useRef<RailWarpState>({ remainingWarps: 0 });
   /** Mutable ghost conduction state tracking the first object ball struck by Yun's ghost cue */
@@ -647,6 +668,10 @@ export function BilliardsCanvas({
       celestePlacementStage: celestePlacingRef.current
         ? celestePreviewRef.current?.stage ?? null
         : null,
+      weaverPickStage:
+        curSkill.characterId === 'weaver' && curSkill.isArmed
+          ? getWeaverPickStage(weaverLinkRef.current)
+          : null,
     });
   };
 
@@ -674,6 +699,7 @@ export function BilliardsCanvas({
         celestePreviewRef.current
           ? { ...celestePreviewRef.current }
           : null,
+      weaverLink: cloneWeaverLink(weaverLinkRef.current),
     };
   };
 
@@ -831,6 +857,8 @@ export function BilliardsCanvas({
     celesteCueHitIdsRef.current.clear();
     celesteBeltContactsRef.current.clear();
     celesteBeltAnimsRef.current.clear();
+    weaverLinkRef.current = null;
+    isWeaverShotRef.current = false;
     removeCloneBalls(ballsRef.current);
     yunRailWarpRef.current = { remainingWarps: 0 };
     yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
@@ -878,6 +906,8 @@ export function BilliardsCanvas({
     mikasaAnchor?: { anchorPoint: Vec2; stopPoint: Vec2 } | null;
     /** Celeste: authoritative belts carried by shot_execute (also used for local snapshots) */
     conveyorBelts?: ConveyorBeltState[];
+    /** Weaver: authoritative two-ball link for this shot */
+    weaverLink?: WeaverLinkState | null;
   }) => {
     const {
       shooterId,
@@ -894,6 +924,7 @@ export function BilliardsCanvas({
       iceSeed,
       mikasaAnchor = null,
       conveyorBelts,
+      weaverLink = null,
     } = params;
 
     const cueBall = ballsRef.current.find((b) => b.id === 0);
@@ -906,6 +937,13 @@ export function BilliardsCanvas({
 
     telemetryRef.current = createEmptyShotTelemetry();
     telemetryRef.current.shooterId = shooterId;
+    weaverLinkRef.current =
+      skillTriggered === 'weaver' &&
+      isCompleteWeaverLink(weaverLink) &&
+      weaverLink.owner === shooterId
+        ? cloneWeaverLink(weaverLink)
+        : null;
+    isWeaverShotRef.current = skillTriggered === 'weaver';
     if (conveyorBelts !== undefined) {
       celesteBeltsRef.current = cloneConveyorBelts(conveyorBelts);
     }
@@ -1120,6 +1158,8 @@ export function BilliardsCanvas({
                       ? b.mikasaFired
                       : skillTriggered === 'celeste'
                         ? b.celesteFired
+                        : skillTriggered === 'weaver'
+                          ? b.weaverFired
                         : matchRef.current.bannerText,
       bannerTone:
         skillTriggered === 'lawrence'
@@ -1128,6 +1168,8 @@ export function BilliardsCanvas({
             ? 'danger'
             : skillTriggered === 'mikasa'
               ? 'success'
+              : skillTriggered === 'weaver'
+                ? 'success'
               : matchRef.current.bannerTone,
     };
     pushHudSnapshot();
@@ -1215,12 +1257,68 @@ export function BilliardsCanvas({
       pushHudSnapshot();
     };
 
+    const cancelWeaverLink = () => {
+      if (!weaverLinkRef.current || !isLocalTurn()) return;
+      const cur = matchRef.current.currentPlayer;
+      const skill = skillsRef.current[cur];
+      weaverLinkRef.current = null;
+      if (skill.characterId === 'weaver' && skill.isArmed) {
+        skillsRef.current = {
+          ...skillsRef.current,
+          [cur]: { ...skill, isArmed: false },
+        };
+      }
+      inputControllerRef.current?.resetCharge();
+      soundEngine.playSkillToggle('weaver', false);
+      matchRef.current = {
+        ...matchRef.current,
+        bannerText: TRANSLATIONS[localeRef.current].banners.weaverCancelled,
+        bannerTone: 'info',
+      };
+      broadcastAimNow();
+      pushHudSnapshot();
+    };
+
     const handleToggleSkill = () => {
       if (matchRef.current.phase !== 'aiming') return;
       if (!isLocalTurn()) return;
 
       const cur = matchRef.current.currentPlayer;
       const currentSkill = skillsRef.current[cur];
+
+      // Weaver: first Q enters two-ball selection, then table clicks choose the pair.
+      // A second Q (or Esc) before shooting cancels the selection/link for free.
+      if (currentSkill.characterId === 'weaver') {
+        if (weaverLinkRef.current) {
+          cancelWeaverLink();
+          return;
+        }
+        if (currentSkill.cooldownRemaining > 0) return;
+        if (ballsRef.current.filter(isWeaverLinkBall).length < 2) {
+          matchRef.current = {
+            ...matchRef.current,
+            bannerText: TRANSLATIONS[localeRef.current].banners.weaverNoTargets,
+            bannerTone: 'warning',
+          };
+          pushHudSnapshot();
+          return;
+        }
+        weaverLinkRef.current = createWeaverLinkDraft(cur);
+        skillsRef.current = {
+          ...skillsRef.current,
+          [cur]: { ...currentSkill, isArmed: true },
+        };
+        inputControllerRef.current?.resetCharge();
+        soundEngine.playSkillToggle('weaver', true);
+        matchRef.current = {
+          ...matchRef.current,
+          bannerText: TRANSLATIONS[localeRef.current].banners.weaverFirstPick,
+          bannerTone: 'info',
+        };
+        broadcastAimNow();
+        pushHudSnapshot();
+        return;
+      }
 
       // Mikasa 2-Stage ODM Anchor:
       // 1st press: plant rope marker on the aimed rail (stays in aiming phase)
@@ -1423,6 +1521,9 @@ export function BilliardsCanvas({
       } else if (e.key === 'Escape' && celestePlacingRef.current) {
         e.preventDefault();
         cancelCelestePlacement();
+      } else if (e.key === 'Escape' && weaverLinkRef.current) {
+        e.preventDefault();
+        cancelWeaverLink();
       } else if (e.key === 'Escape' && !aimRef.current.isCharging) {
         handleResetShotMode();
       }
@@ -1478,6 +1579,12 @@ export function BilliardsCanvas({
         }
         if (payload.conveyorPreview !== undefined) {
           celestePreviewRef.current = parseSharedConveyorPreview(payload.conveyorPreview);
+        }
+        if (payload.weaverLink !== undefined) {
+          const sharedLink =
+            payload.weaverLink === null ? null : parseWeaverLink(payload.weaverLink);
+          weaverLinkRef.current =
+            sharedLink && sharedLink.owner === payload.playerId ? sharedLink : null;
         }
       }
       pushHudSnapshot();
@@ -1540,6 +1647,7 @@ export function BilliardsCanvas({
         iceSeed: payload.iceSeed,
         mikasaAnchor: payload.mikasaAnchor ?? null,
         conveyorBelts: sharedBelts ?? undefined,
+        weaverLink: payload.weaverLink ?? null,
       });
     });
 
@@ -1761,6 +1869,8 @@ export function BilliardsCanvas({
       celesteEntryImpulseRef.current.clear();
       celesteCueHitIdsRef.current.clear();
       celesteBeltContactsRef.current.clear();
+      weaverLinkRef.current = null;
+      isWeaverShotRef.current = false;
       yunRailWarpRef.current = { remainingWarps: 0 };
       yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
       ghostPassGroupRef.current = null;
@@ -1903,6 +2013,7 @@ export function BilliardsCanvas({
         conveyorBelts: cloneConveyorBelts(celesteBeltsRef.current),
         conveyorPreview: celestePreviewRef.current ? { ...celestePreviewRef.current } : null,
         celesteCastThisTurn: celesteCastThisTurnRef.current,
+        weaverLink: cloneWeaverLink(weaverLinkRef.current),
       });
     });
 
@@ -2013,6 +2124,8 @@ export function BilliardsCanvas({
     );
     celestePlacingRef.current = false;
     celesteCastThisTurnRef.current = onlineSession?.initialCelesteCastThisTurn === true;
+    weaverLinkRef.current = parseWeaverLink(onlineSession?.initialWeaverLink ?? null);
+    isWeaverShotRef.current = false;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
     celesteBeltContactsRef.current.clear();
@@ -2131,6 +2244,14 @@ export function BilliardsCanvas({
           ) {
             return false;
           }
+          // Weaver may only shoot after both linked balls have been selected.
+          if (
+            curSkill.characterId === 'weaver' &&
+            curSkill.isArmed &&
+            !isCompleteWeaverLink(weaverLinkRef.current)
+          ) {
+            return false;
+          }
           return true;
         },
         isBallInHand: () =>
@@ -2245,6 +2366,67 @@ export function BilliardsCanvas({
           }
 
           const curSkill = skillsRef.current[cur];
+          if (
+            curSkill.characterId === 'weaver' &&
+            curSkill.isArmed &&
+            weaverLinkRef.current &&
+            getWeaverPickStage(weaverLinkRef.current) !== null
+          ) {
+            let pickedId: number | null = null;
+            let bestDist = 48;
+            for (const ball of ballsRef.current) {
+              if (!isWeaverLinkBall(ball)) continue;
+              const d = Math.hypot(pt.x - ball.x, pt.y - ball.y);
+              if (d <= bestDist) {
+                bestDist = d;
+                pickedId = ball.id;
+              }
+            }
+            if (pickedId !== null) {
+              const currentLink = weaverLinkRef.current;
+              const nextLink = addWeaverSelection(
+                currentLink,
+                pickedId,
+                ballsRef.current
+              );
+              if (nextLink !== currentLink) {
+                weaverLinkRef.current = nextLink;
+                const stageAfter = getWeaverPickStage(nextLink);
+                const b = TRANSLATIONS[localeRef.current].banners;
+                matchRef.current = {
+                  ...matchRef.current,
+                  bannerText:
+                    stageAfter === 'second'
+                      ? b.weaverSecondPick
+                      : isCompleteWeaverLink(nextLink)
+                        ? b.weaverLinked(
+                            matchRef.current.players[cur].name,
+                            nextLink.firstBallId,
+                            nextLink.secondBallId
+                          )
+                        : b.weaverFirstPick,
+                  bannerTone: stageAfter === 'second' ? 'info' : 'success',
+                };
+                const pickedBall = ballsRef.current.find((ball) => ball.id === pickedId);
+                if (pickedBall) {
+                  impactRingsRef.current.push({
+                    x: pickedBall.x,
+                    y: pickedBall.y,
+                    life: 0.24,
+                    maxLife: 0.24,
+                    maxRadius: 33,
+                    color: '#f5c451',
+                  });
+                }
+                soundEngine.playSkillToggle('weaver', true);
+                broadcastAimNow();
+                pushHudSnapshot();
+              }
+            }
+            // While choosing, consume every table tap so a click cannot start aiming or charging.
+            return true;
+          }
+
           if (curSkill.characterId !== 'esdeath' || !curSkill.isArmed) return false;
 
           // Generous touch hit radius (54px logical >= 44x44px on mobile) around each of the 6 pockets
@@ -2345,6 +2527,10 @@ export function BilliardsCanvas({
                   stopPoint: mikasaAnchorRef.current.stopPoint,
                 }
               : null;
+          const weaverLinkForShot =
+            execParams.triggeredSkill === 'weaver'
+              ? cloneWeaverLink(weaverLinkRef.current)
+              : null;
 
           // Broadcast exact pre-computed shot parameters before local physics ticks
           if (onlineRef.current && cueBall) {
@@ -2365,6 +2551,7 @@ export function BilliardsCanvas({
               iceSeed,
               mikasaAnchor: plantedMikasaAnchor,
               conveyorBelts: sharedBelts,
+              weaverLink: weaverLinkForShot,
             });
           }
 
@@ -2383,6 +2570,7 @@ export function BilliardsCanvas({
             iceSeed,
             mikasaAnchor: plantedMikasaAnchor,
             conveyorBelts: sharedBelts,
+            weaverLink: weaverLinkForShot,
           });
         },
       },
@@ -2598,6 +2786,7 @@ export function BilliardsCanvas({
       const iceSlipPts: Vec2[] = [];
       let rezeMissileDetonationThisFrame: RezeMissileDetonationEvent | null = null;
       const rezeBombTriggersThisFrame: RezeBombTriggerEvent[] = [];
+      let weaverLinkTriggerThisFrame: WeaverLinkTriggerEvent | null = null;
       const pocketedThisFrame: number[] = [];
 
       const activeCushionDeviation = isJebsonPrecisionShotRef.current
@@ -2714,6 +2903,11 @@ export function BilliardsCanvas({
                 cueHitBallIds: celesteCueHitIdsRef.current,
                 beltContactBallIds: celesteBeltContactsRef.current,
               }
+            : undefined,
+          matchRef.current.phase === 'shooting' &&
+          isWeaverShotRef.current &&
+          isCompleteWeaverLink(weaverLinkRef.current)
+            ? { link: cloneWeaverLink(weaverLinkRef.current) }
             : undefined
         );
         if (frostCtx) {
@@ -2736,6 +2930,11 @@ export function BilliardsCanvas({
         }
         if (stepRes.rezeBombTriggers) {
           rezeBombTriggersThisFrame.push(...stepRes.rezeBombTriggers);
+        }
+        if (stepRes.weaverLinkTrigger) {
+          // Consume the local link in the same physics step so it can never fire twice.
+          weaverLinkRef.current = null;
+          weaverLinkTriggerThisFrame = stepRes.weaverLinkTrigger;
         }
         if (stepRes.iceBarrierHits) {
           for (const ih of stepRes.iceBarrierHits) {
@@ -2931,6 +3130,32 @@ export function BilliardsCanvas({
           particlesRef.current.push(...spawnRezeExplosion(trig.point, false));
           soundEngine.playExplosion('small');
         }
+      }
+
+      if (weaverLinkTriggerThisFrame) {
+        const { point, otherBallId } = weaverLinkTriggerThisFrame;
+        impactRingsRef.current.push({
+          x: point.x,
+          y: point.y,
+          life: 0.3,
+          maxLife: 0.3,
+          maxRadius: 38,
+          color: '#f5c451',
+        });
+        const partner = ballsRef.current.find((ball) => ball.id === otherBallId);
+        if (partner && !partner.pocketed) {
+          impactRingsRef.current.push({
+            x: partner.x,
+            y: partner.y,
+            life: 0.34,
+            maxLife: 0.34,
+            maxRadius: 46,
+            color: '#ffe08a',
+          });
+          particlesRef.current.push(...spawnImpactSparks({ x: partner.x, y: partner.y }, 0.65));
+        }
+        particlesRef.current.push(...spawnImpactSparks(point, 0.45));
+        soundEngine.playSkillToggle('weaver', true);
       }
 
       if (maxBallImpact > 0) {
@@ -3180,6 +3405,7 @@ export function BilliardsCanvas({
         const wasLawrenceShot = isLawrenceShotRef.current;
         const wasRudeusShot = isRudeusShotRef.current;
         const wasMikasaGrapple = isMikasaGrappleShotRef.current;
+        const wasWeaverShot = isWeaverShotRef.current;
         isLawrenceShotRef.current = false;
         activePocketScaleRef.current = 1;
         lawrenceShockwaveRef.current = { armed: false };
@@ -3188,6 +3414,9 @@ export function BilliardsCanvas({
         isRudeusShotRef.current = false;
         isLayingIceRef.current = false;
         isMikasaGrappleShotRef.current = false;
+        isWeaverShotRef.current = false;
+        // A link never survives the stroke, whether it triggered or missed every linked ball.
+        weaverLinkRef.current = null;
         yunRailWarpRef.current = { remainingWarps: 0 };
 
         // Trim the very end of the newly laid ice path around the cue ball's final resting position
@@ -3264,6 +3493,7 @@ export function BilliardsCanvas({
               mikasa: wasMikasaGrapple || Boolean(telemetryRef.current.skillInfluencedBallIds?.mikasa?.length),
               reze: !!telemetryRef.current.rezeMissileDetonated,
               celeste: celesteBeltsRef.current.some(belt => belt.owner === prevShooterId),
+              weaver: wasWeaverShot,
             }[character];
           const showSkillPot = (ids: readonly number[]): SkillPotMark | undefined => {
             if (!ids.length || character === 'esdeath') return;
@@ -3588,6 +3818,34 @@ export function BilliardsCanvas({
           }
 
           matchRef.current = nextMatchState;
+
+          // Weaver Passive: two or more legally potted target balls in this same shot
+          // immediately clear the cooldown, including the 2-shot cost of this active cast.
+          if (
+            shouldRefreshWeaverCooldown({
+              characterId: skillsRef.current[prevShooterId].characterId,
+              isFoul: evaluation.isFoul,
+              legallyPocketedOwnCount: evaluation.legallyPocketedOwnCount,
+              isGameOver: nextMatchState.phase === 'game_over',
+            }) &&
+            skillsRef.current[prevShooterId].cooldownRemaining > 0
+          ) {
+            const refreshedSkill = refreshWeaverCooldown(
+              skillsRef.current[prevShooterId]
+            );
+            skillsRef.current = {
+              ...skillsRef.current,
+              [prevShooterId]: refreshedSkill,
+            };
+            const b = TRANSLATIONS[localeRef.current].banners;
+            matchRef.current = {
+              ...matchRef.current,
+              bannerText: `${matchRef.current.bannerText} ${b.weaverCooldownRefreshed}`,
+              bannerTone: 'success',
+              eventToast: 'weaver_refresh',
+              eventToastId: Date.now(),
+            };
+          }
 
           // Rudeus Passive: legally pocketing own ball(s) reduces cooldown by 1 turn per ball
           if (
@@ -3923,6 +4181,12 @@ export function BilliardsCanvas({
         showAimOverlay &&
         activeSkill.characterId === 'mikasa' &&
         activeSkill.isArmed;
+      const isWeaverArmed =
+        showAimOverlay &&
+        activeSkill.characterId === 'weaver' &&
+        activeSkill.isArmed;
+      const isWeaverSelecting =
+        isWeaverArmed && !isCompleteWeaverLink(weaverLinkRef.current);
       const hasConveyorPreview = celestePreviewRef.current !== null;
       const isEsdeathPickingPocket = isEsdeathArmed;
       const esdeathPreviewPocketId = isEsdeathArmed
@@ -3933,6 +4197,7 @@ export function BilliardsCanvas({
         showAimOverlay &&
         !isRudeusChoosingCue &&
         !hasConveyorPreview &&
+        !isWeaverSelecting &&
         !(isEsdeathArmed && esdeathSelectedPocketRef.current === null);
       const activePlayerGroup =
         matchRef.current.players[matchRef.current.currentPlayer].group;
@@ -4072,6 +4337,7 @@ export function BilliardsCanvas({
         isFrostBarrierRaised,
         isEsdeathPickingPocket,
         esdeathPreviewPocketId,
+        weaverLink: activeSkill.characterId === 'weaver' ? weaverLinkRef.current : null,
         isRezeMissile: isRezeArmed || rezeMissileArmedRef.current,
         rezeBombs: rezeBombsRef.current,
         incinerations: incinerationsRef.current,

@@ -9,6 +9,7 @@ const styles = {
   reze: ['BOOM!', '#ff526d'],
   mikasa: ['GRAPPLE!', '#ff879b'],
   celeste: ['BOOST!', '#ffd361'],
+  weaver: ['WEAVE!', '#f5c451'],
 } as const;
 
 export interface SkillPotMark extends Vec2 {

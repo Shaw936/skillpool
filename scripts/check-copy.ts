@@ -12,6 +12,7 @@ const characters: CharacterId[] = [
   'reze',
   'mikasa',
   'celeste',
+  'weaver',
 ];
 const locales: Locale[] = ['zh', 'en'];
 
@@ -75,6 +76,7 @@ check('cooldown rows keep the value and special rules, without repeating the def
       reze: '4 杆。',
       mikasa: '2 杆；空中拉回穿过其他球时为 3 杆。',
       celeste: '2 杆。施放当回合不减少冷却。',
+      weaver: '2 杆。',
     },
     en: {
       lawrence: '2 shots. Legally potting one of your own balls on the skill shot instantly refreshes the skill.',
@@ -85,6 +87,7 @@ check('cooldown rows keep the value and special rules, without repeating the def
       reze: '4 shots.',
       mikasa: '2 shots; 3 if an airborne pull passes over another ball.',
       celeste: '2 shots. Cooldown does not decrease on the turn you activate it.',
+      weaver: '2 shots.',
     },
   };
   for (const locale of locales) {
@@ -157,6 +160,13 @@ function sampleBanners(locale: Locale): string[] {
     b.celestePlaced(p1),
     b.celesteFired,
     b.celesteCancelled,
+    b.weaverFirstPick,
+    b.weaverSecondPick,
+    b.weaverLinked(p1, 3, 9),
+    b.weaverCancelled,
+    b.weaverFired,
+    b.weaverCooldownRefreshed,
+    b.weaverNoTargets,
     b.rezeBurnNoStreak(p1, p2),
     ...nextLabels.map((label) => b.snookerRezeBurnNoStreak(p1, 4, p2, label)),
     b.breakEightRespot(p1),

@@ -40,6 +40,8 @@ export function formatCharacterName(id: CharacterId, locale: Locale = 'en'): str
         return '三笠';
       case 'celeste':
         return '玛德琳';
+      case 'weaver':
+        return '编织者';
     }
   }
   switch (id) {
@@ -59,6 +61,8 @@ export function formatCharacterName(id: CharacterId, locale: Locale = 'en'): str
       return 'Mikasa';
     case 'celeste':
       return 'Madeline';
+    case 'weaver':
+      return 'Weaver';
   }
 }
 

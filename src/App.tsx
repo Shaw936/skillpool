@@ -24,6 +24,7 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
+  Waypoints,
   Wifi,
   WifiOff,
   X,
@@ -285,6 +286,8 @@ interface PlayerHudCardProps {
   snookerBreak?: number;
   /** True while this player is choosing a Celeste conveyor position/direction */
   celestePlacing: boolean;
+  /** Weaver's current selection step for the active shooter, or null once the pair is linked */
+  weaverPickStage: 'first' | 'second' | null;
   /** Optional team members roster for 2v2 / 1v2 online team matches */
   teamMembers?: Array<{
     seatId: TeamSeatId;
@@ -317,6 +320,7 @@ function PlayerHudCard({
   snookerScore,
   snookerBreak,
   celestePlacing,
+  weaverPickStage,
   teamMembers,
   align,
   onToggleSkill,
@@ -332,6 +336,7 @@ function PlayerHudCard({
   const isReze = skill.characterId === 'reze';
   const isMikasa = skill.characterId === 'mikasa';
   const isCeleste = skill.characterId === 'celeste';
+  const isWeaver = skill.characterId === 'weaver';
   const isCelesteCommitted = isCeleste && skill.isArmed && !celestePlacing;
   const isReady = canActivateSkill(skill, tableState);
   const isOnFire = streakCount >= 2;
@@ -352,6 +357,8 @@ function PlayerHudCard({
                 ? 'bg-emerald-950/45 border-emerald-400/80 shadow-[0_0_28px_rgba(34,197,94,0.3)]'
                 : isCeleste
                   ? 'bg-fuchsia-950/45 border-fuchsia-400/80 shadow-[0_0_28px_rgba(232,121,249,0.3)]'
+                  : isWeaver
+                    ? 'bg-amber-950/45 border-amber-300/80 shadow-[0_0_28px_rgba(245,196,81,0.3)]'
                   : 'bg-sky-950/40 border-sky-400/75 shadow-[0_0_26px_rgba(56,189,248,0.22)]';
 
   return (
@@ -386,6 +393,8 @@ function PlayerHudCard({
                             ? 'bg-emerald-500 text-slate-950 border-emerald-200'
                             : isCeleste
                               ? 'bg-fuchsia-400 text-slate-950 border-fuchsia-100'
+                              : isWeaver
+                                ? 'bg-amber-300 text-slate-950 border-amber-100'
                               : 'bg-sky-400 text-slate-950 border-sky-200'
                 : 'bg-slate-800 text-slate-300 border-white/15'
             }`}
@@ -416,6 +425,8 @@ function PlayerHudCard({
                               ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/45'
                               : isCeleste
                                 ? 'bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/45'
+                                : isWeaver
+                                  ? 'bg-amber-500/20 text-amber-100 border-amber-300/45'
                                 : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
                 }`}
               >
@@ -433,6 +444,8 @@ function PlayerHudCard({
                   <Anchor className="w-2.5 h-2.5" />
                 ) : isCeleste ? (
                   <ChevronsRight className="w-2.5 h-2.5" />
+                ) : isWeaver ? (
+                  <Waypoints className="w-2.5 h-2.5" />
                 ) : (
                   <Eye className="w-2.5 h-2.5" />
                 )}
@@ -776,6 +789,45 @@ function PlayerHudCard({
                   : th.cdShort(skill.cooldownRemaining)}
             </button>
           </>
+        ) : isWeaver ? (
+          <>
+            <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
+              <div className="font-semibold text-amber-200">
+                {th.weaverSkillHeader}
+              </div>
+              <div className="text-slate-400">
+                {skill.cooldownRemaining === 0 ? (
+                  <span className="text-emerald-300">
+                    {th.weaverReady(GAME_CONFIG.skills.weaver.cooldownShots)}
+                  </span>
+                ) : (
+                  <span className="text-amber-300">
+                    {th.cooldownLeft(skill.cooldownRemaining)}
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={!canToggleSkill || (!isReady && !skill.isArmed)}
+              onClick={onToggleSkill}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition shrink-0 ${
+                skill.isArmed
+                  ? 'bg-amber-400 border-amber-100 text-slate-950 shadow-[0_0_20px_rgba(245,196,81,0.55)] cursor-pointer'
+                  : canToggleSkill && isReady
+                    ? 'bg-amber-500/20 border-amber-300/60 text-amber-200 hover:bg-amber-500/35 cursor-pointer'
+                    : 'bg-slate-800/60 border-white/5 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              {skill.isArmed
+                ? weaverPickStage !== null
+                  ? th.weaverSelectingBtn
+                  : th.weaverCancelBtn
+                : isReady
+                  ? th.weaverActivateBtn
+                  : th.cdShort(skill.cooldownRemaining)}
+            </button>
+          </>
         ) : isCeleste ? (
           <>
             <div className={`text-[11px] ${isRight ? 'text-right' : 'text-left'}`}>
@@ -1042,6 +1094,7 @@ export default function App() {
               initialConveyorBelts: [],
               initialConveyorPreview: null,
               initialCelesteCastThisTurn: undefined,
+              initialWeaverLink: null,
             }
           : prev
       );
@@ -1124,6 +1177,7 @@ export default function App() {
             initialConveyorBelts: [],
             initialConveyorPreview: null,
             initialCelesteCastThisTurn: undefined,
+            initialWeaverLink: null,
           }
         : prev
     );
@@ -1172,10 +1226,17 @@ export default function App() {
     esdeathSelectedPocketId: null,
     rudeusNeedsCueChoice: false,
     celestePlacementStage: null,
+    weaverPickStage: null,
   }));
 
   const [activeToast, setActiveToast] = useState<
-    'dominant_streak' | 'cooldown_refresh' | 'rudeus_refresh' | 'esdeath_refresh' | 'mikasa_refresh' | null
+    | 'dominant_streak'
+    | 'cooldown_refresh'
+    | 'rudeus_refresh'
+    | 'esdeath_refresh'
+    | 'mikasa_refresh'
+    | 'weaver_refresh'
+    | null
   >(null);
   const [eventCallout, setEventCallout] = useState<EventCallout | null>(null);
 
@@ -1288,6 +1349,7 @@ export default function App() {
       initialConveyorBelts: config.initialConveyorBelts,
       initialConveyorPreview: config.initialConveyorPreview,
       initialCelesteCastThisTurn: config.initialCelesteCastThisTurn,
+      initialWeaverLink: config.initialWeaverLink ?? null,
     });
     setRematchReady({});
     setMatchVersion((v) => v + 1);
@@ -1622,6 +1684,17 @@ export default function App() {
           <span>{th.esdeathPickPocketPrompt}</span>
         </div>
       </div>
+    ) : hud.weaverPickStage && isMyTurn ? (
+      <div className="pointer-events-none absolute top-2 left-1/2 z-30 w-max max-w-[94%] -translate-x-1/2">
+        <div className="inline-flex items-center gap-2 rounded-2xl border border-amber-300 bg-amber-950/95 px-4 py-1.5 text-[11px] font-black text-amber-50 shadow-[0_0_24px_rgba(245,196,81,0.55)] sm:text-sm">
+          <Waypoints className="h-4 w-4 shrink-0 animate-pulse text-amber-200" />
+          <span>
+            {hud.weaverPickStage === 'first'
+              ? th.weaverPickFirstPrompt
+              : th.weaverPickSecondPrompt}
+          </span>
+        </div>
+      </div>
     ) : isCelestePlacing && isMyTurn ? (
       <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30 w-max max-w-[94%]">
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl font-bold text-[10px] sm:text-xs tracking-wide border bg-fuchsia-950/95 text-fuchsia-100 border-fuchsia-400 shadow-[0_0_24px_rgba(232,121,249,0.55)]">
@@ -1647,6 +1720,8 @@ export default function App() {
                 ? 'bg-gradient-to-r from-sky-500/95 via-cyan-300/95 to-blue-400/95 text-slate-950 shadow-[0_0_28px_rgba(56,189,248,0.8)] border-sky-100/85'
                 : activeToast === 'mikasa_refresh'
                   ? 'bg-gradient-to-r from-emerald-500/95 via-green-400/95 to-teal-300/95 text-slate-950 shadow-[0_0_28px_rgba(34,197,94,0.75)] border-emerald-100/80'
+                  : activeToast === 'weaver_refresh'
+                    ? 'bg-gradient-to-r from-amber-300/95 via-yellow-200/95 to-orange-300/95 text-slate-950 shadow-[0_0_28px_rgba(245,196,81,0.75)] border-amber-100/80'
                   : 'bg-gradient-to-r from-orange-600/95 via-amber-500/95 to-rose-600/95 text-slate-950 shadow-[0_0_28px_rgba(249,115,22,0.75)] border-amber-200/80'
           }`}
         >
@@ -1656,6 +1731,8 @@ export default function App() {
             <Snowflake className="w-4 h-4" />
           ) : activeToast === 'mikasa_refresh' ? (
             <Anchor className="w-4 h-4" />
+          ) : activeToast === 'weaver_refresh' ? (
+            <Waypoints className="w-4 h-4" />
           ) : (
             <Flame className="w-4 h-4 fill-slate-950" />
           )}
@@ -1668,6 +1745,8 @@ export default function App() {
                   ? th.toastEsdeathRefreshed
                   : activeToast === 'mikasa_refresh'
                     ? th.toastMikasaRefreshed
+                    : activeToast === 'weaver_refresh'
+                      ? th.toastWeaverRefreshed
                     : th.toastDominantStreak}
           </span>
         </div>
@@ -1681,23 +1760,31 @@ export default function App() {
       ? tmob.initialBreakHint(p1.name)
       : match.phase === 'ball_in_hand' && isMyTurn
         ? tmob.touchBihHint
+        : hud.weaverPickStage && isMyTurn
+          ? hud.weaverPickStage === 'first'
+            ? th.weaverPickFirstPrompt
+            : th.weaverPickSecondPrompt
         : isCelestePlacing && isMyTurn
           ? celesteStage === 'position'
             ? tmob.celestePickPositionPrompt
             : tmob.celestePickDirectionPrompt
           : match.bannerText;
   const mobileSkillLabel =
-    activeSkill.characterId === 'celeste' && activeSkill.isArmed
-      ? isCelestePlacing
-        ? tmob.celesteCancelShort
-        : tmob.celesteDeployedShort
-      : activeSkill.isArmed
-        ? activeSkill.characterId === 'jebson'
-          ? th.insightActive
-          : formatCharacterName(activeSkill.characterId, locale)
-        : activeSkillReady
-          ? formatCharacterName(activeSkill.characterId, locale)
-          : th.cdShort(activeSkill.cooldownRemaining);
+    activeSkill.characterId === 'weaver' && activeSkill.isArmed
+      ? hud.weaverPickStage !== null
+        ? tmob.weaverSelectingShort
+        : tmob.weaverLinkedShort
+      : activeSkill.characterId === 'celeste' && activeSkill.isArmed
+        ? isCelestePlacing
+          ? tmob.celesteCancelShort
+          : tmob.celesteDeployedShort
+        : activeSkill.isArmed
+          ? activeSkill.characterId === 'jebson'
+            ? th.insightActive
+            : formatCharacterName(activeSkill.characterId, locale)
+          : activeSkillReady
+            ? formatCharacterName(activeSkill.characterId, locale)
+            : th.cdShort(activeSkill.cooldownRemaining);
   const mobileShotDisabled = match.phase !== 'aiming' || !isMyTurn;
   const mobileShotBaseClass = `pointer-events-auto ${
     touchCompactButtons ? 'w-12' : 'w-14'
@@ -2047,11 +2134,13 @@ export default function App() {
                                 ? 'bg-rose-500/80 border-rose-200 text-white shadow-[0_0_18px_rgba(244,63,94,0.55)]'
                                 : activeSkill.characterId === 'mikasa'
                                   ? 'bg-emerald-400/80 border-emerald-100 text-slate-950 shadow-[0_0_18px_rgba(34,197,94,0.55)]'
-                                  : activeSkill.characterId === 'celeste'
-                                    ? isCelestePlacing
-                                      ? 'bg-fuchsia-400/80 border-fuchsia-100 text-slate-950 shadow-[0_0_18px_rgba(232,121,249,0.55)]'
-                                      : 'bg-fuchsia-500/60 border-fuchsia-300/70 text-white shadow-[0_0_18px_rgba(232,121,249,0.4)]'
-                                    : 'bg-sky-500/80 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.5)]'
+                                    : activeSkill.characterId === 'celeste'
+                                      ? isCelestePlacing
+                                        ? 'bg-fuchsia-400/80 border-fuchsia-100 text-slate-950 shadow-[0_0_18px_rgba(232,121,249,0.55)]'
+                                        : 'bg-fuchsia-500/60 border-fuchsia-300/70 text-white shadow-[0_0_18px_rgba(232,121,249,0.4)]'
+                                      : activeSkill.characterId === 'weaver'
+                                        ? 'bg-amber-400/85 border-amber-100 text-slate-950 shadow-[0_0_18px_rgba(245,196,81,0.55)]'
+                                      : 'bg-sky-500/80 border-sky-200 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.5)]'
                       : canUseActiveSkill
                         ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-100 active:bg-emerald-500/35 cursor-pointer shadow-lg'
                         : 'bg-slate-900/55 border-white/10 text-slate-400 cursor-not-allowed'
@@ -2071,6 +2160,8 @@ export default function App() {
                     <Anchor className="w-4 h-4 shrink-0" />
                   ) : activeSkill.characterId === 'celeste' ? (
                     <ChevronsRight className="w-4 h-4 shrink-0" />
+                  ) : activeSkill.characterId === 'weaver' ? (
+                    <Waypoints className="w-4 h-4 shrink-0" />
                   ) : (
                     <Eye className="w-4 h-4 shrink-0" />
                   )}
@@ -2164,7 +2255,8 @@ export default function App() {
                       !isMyTurn ||
                       hud.esdeathNeedsPocket ||
                       hud.rudeusNeedsCueChoice ||
-                      isCelestePlacing
+                      isCelestePlacing ||
+                      hud.weaverPickStage !== null
                     }
                     power={hud.aimPower}
                     isBoosted={isLawrencePower}
@@ -2235,6 +2327,7 @@ export default function App() {
             snookerScore={isSnooker ? (snookerState?.scores[1] ?? 0) : undefined}
             snookerBreak={isSnooker ? (snookerState?.currentBreak ?? 0) : undefined}
             celestePlacing={isCelestePlacing && match.currentPlayer === 1}
+            weaverPickStage={hud.weaverPickStage}
             teamMembers={team1Members}
             align="left"
             onToggleSkill={handleToggleSkill}
@@ -2422,6 +2515,7 @@ export default function App() {
             snookerScore={isSnooker ? (snookerState?.scores[2] ?? 0) : undefined}
             snookerBreak={isSnooker ? (snookerState?.currentBreak ?? 0) : undefined}
             celestePlacing={isCelestePlacing && match.currentPlayer === 2}
+            weaverPickStage={hud.weaverPickStage}
             teamMembers={team2Members}
             align="right"
             onToggleSkill={handleToggleSkill}
@@ -2578,6 +2672,14 @@ export default function App() {
                 ? match.phase === 'ball_in_hand'
                   ? to.waitingOpponentBallInHand
                   : to.waitingOpponentShot
+                : hud.weaverPickStage !== null
+                  ? (
+                      <span className="font-semibold text-amber-200">
+                        {hud.weaverPickStage === 'first'
+                          ? th.weaverPickFirstPrompt
+                          : th.weaverPickSecondPrompt}
+                      </span>
+                    )
                 : celesteStage !== null
                   ? (
                       <span className="text-fuchsia-200 font-semibold">
