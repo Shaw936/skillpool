@@ -495,9 +495,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '开启技能，在瞄准方向的库边放置一个钩索锚点。',
           '空中拉回：再次使用技能，母球越过其他球飞向锚点，不消耗出杆机会。',
           '击球后拉回：直接出杆，首次撞球后母球沿台面拉向锚点，撞开沿途的球。',
-          '两种用法均消耗技能；库边球会让落点避让范围更大，钩爪落点有最大 ±6° 的随机偏移。',
+          '两种用法均消耗技能；库边球会让落点避让范围更大。',
         ],
-        cooldown: '2 杆。任意一杆合法打进己方球均可刷新技能。',
+        cooldown: '2 杆；空中拉回穿过其他球时变为 3 杆。任意一杆合法打进己方球均可刷新技能。',
       },
       celeste: {
         roleTag: '控场型',
@@ -944,9 +944,9 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'Activate the skill to place a grapple anchor on the cushion you\'re aiming at.',
           'Airborne Pull: Activate the skill again to fly over other balls toward the anchor without using up your shot.',
           'Shoot and Pull: Shoot normally. After the first hit, the cue ball is pulled toward the anchor, knocking aside balls in its path.',
-          'Both options consume the skill. Balls near the cushion push the landing spot farther away, and the grapple landing point has up to ±6° of random offset.',
+          'Both options consume the skill. Balls near the cushion push the landing spot farther away.',
         ],
-        cooldown: '2 shots. Legally pot one of your own balls on any shot to instantly refresh the skill.',
+        cooldown: '2 shots; an airborne pull that passes over another ball becomes 3 shots. Legally pot one of your own balls on any shot to instantly refresh the skill.',
       },
       celeste: {
         roleTag: 'Control',

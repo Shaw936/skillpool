@@ -1785,23 +1785,30 @@ export function computeMikasaGrappleTarget(
 }
 
 /**
- * Rolls the one-shot grapple anchor deviation. The roll happens only when the
- * anchor is planted; the previewed aim ray stays exact and online peers receive
- * the resulting anchor/stop points directly.
+ * Whether Mikasa's airborne straight-line pull flies over at least one
+ * unpocketed object ball. Uses the swept cue-ball footprint (2R clearance).
  */
-export function computeMikasaGrappleTargetWithOffset(
-  origin: Vec2,
-  angleRad: number,
-  randFn: () => number = Math.random
-): { anchorPoint: Vec2; stopPoint: Vec2; dir: Vec2; appliedDeviationDeg: number } {
-  const maxDeviationDeg = GAME_CONFIG.skills.mikasa.grappleAngleDeviationDeg;
-  const roll = Math.max(0, Math.min(1, randFn()));
-  const appliedDeviationDeg = (roll * 2 - 1) * maxDeviationDeg;
-  const target = computeMikasaGrappleTarget(
-    origin,
-    angleRad + (appliedDeviationDeg * Math.PI) / 180
-  );
-  return { ...target, appliedDeviationDeg };
+export function mikasaAirbornePullCrossesBalls(
+  start: Vec2,
+  stop: Vec2,
+  balls: readonly Pick<Ball, 'id' | 'x' | 'y' | 'pocketed'>[]
+): boolean {
+  const dx = stop.x - start.x;
+  const dy = stop.y - start.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return false;
+  const clearance = GAME_CONFIG.physics.ballRadius * 2;
+
+  return balls.some((ball) => {
+    if (ball.id <= 0 || ball.pocketed) return false;
+    const t = Math.max(
+      0,
+      Math.min(1, ((ball.x - start.x) * dx + (ball.y - start.y) * dy) / lenSq)
+    );
+    const closestX = start.x + dx * t;
+    const closestY = start.y + dy * t;
+    return Math.hypot(ball.x - closestX, ball.y - closestY) < clearance;
+  });
 }
 
 export interface MikasaGrappleStepResult {

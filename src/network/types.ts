@@ -240,6 +240,8 @@ export interface RealtimeBroadcastMap {
     stopPoint: Vec2;
     dir: Vec2;
     cueBallPos: Vec2;
+    /** Airborne pull only: whether the flight path passes over another ball. */
+    passesOverBall?: boolean;
   };
   /** Rudeus selecting one of the 3 cue balls (main or clone) on his next turn */
   rudeus_select_cue: {

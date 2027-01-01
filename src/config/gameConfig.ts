@@ -253,6 +253,8 @@ export const GAME_CONFIG = {
       title: '机动型 · 立体机动钩索',
       /** Base cooldown in own shots/turns after firing ODM Grapple */
       cooldownShots: 2,
+      /** Extra cooldown when the direct airborne pull path crosses another ball */
+      airborneCooldownExtraShots: 1,
       /** Ready at match start */
       initialCooldown: 0,
       /** Duration (seconds) for the steel grapple wire to shoot from cue ball to the rail */
@@ -267,8 +269,6 @@ export const GAME_CONFIG = {
       railBlockerExtraClearance: 14,
       /** Inward distance from the cushion over which the extra clearance fades to zero (px) */
       railBlockerFadeDistance: 28,
-      /** Maximum random angular deviation (±degrees) when planting the grapple anchor */
-      grappleAngleDeviationDeg: 6,
     },
     celeste: {
       id: 'celeste' as const,

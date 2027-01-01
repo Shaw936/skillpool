@@ -273,9 +273,11 @@ export function refreshEsdeathCooldown(skill: PlayerSkillState): PlayerSkillStat
 export function onShotFiredSkillUpdate(
   skill: PlayerSkillState,
   _ruleMode: RuleMode = 'eight_ball',
-  castThisTurn = false
+  castThisTurn = false,
+  extraCooldownShots = 0
 ): PlayerSkillState {
-  const maxCooldown = GAME_CONFIG.skills[skill.characterId].cooldownShots;
+  const maxCooldown =
+    GAME_CONFIG.skills[skill.characterId].cooldownShots + Math.max(0, extraCooldownShots);
 
   if (skill.isArmed) {
     return {

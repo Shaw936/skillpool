@@ -13,12 +13,12 @@ import {
 import {
   areAnyBallsMoving,
   computeMikasaGrappleTarget,
-  computeMikasaGrappleTargetWithOffset,
   computeShotModeParams,
   createEmptyShotTelemetry,
   createSeededRandom,
   findRandomRezeBombSpot,
   getFrostSealedPocketIds,
+  mikasaAirbornePullCrossesBalls,
   removeCloneBalls,
   seedBallIceStatesForShot,
   spawnRudeusClones,
@@ -1148,7 +1148,8 @@ export function BilliardsCanvas({
     const triggerMikasaAirbornePull = (
       shooterId: PlayerId,
       anchor: { anchorPoint: Vec2; stopPoint: Vec2; dir: Vec2 },
-      cueBallPos?: Vec2
+      cueBallPos?: Vec2,
+      knownPassesOverBall?: boolean
     ) => {
       const cueBall = ballsRef.current.find((b) => b.id === 0);
       if (!cueBall || cueBall.pocketed) return;
@@ -1157,6 +1158,13 @@ export function BilliardsCanvas({
         cueBall.y = cueBallPos.y;
       }
       const safeLanding = findMikasaLandingSpot(anchor.stopPoint, ballsRef.current);
+      const passesOverBall =
+        knownPassesOverBall ??
+        mikasaAirbornePullCrossesBalls(
+          { x: cueBall.x, y: cueBall.y },
+          safeLanding,
+          ballsRef.current
+        );
       const dx = safeLanding.x - cueBall.x;
       const dy = safeLanding.y - cueBall.y;
       const dist = Math.max(1, Math.hypot(dx, dy));
@@ -1174,7 +1182,9 @@ export function BilliardsCanvas({
         ...skillsRef.current,
         [shooterId]: onShotFiredSkillUpdate(
           { ...skillsRef.current[shooterId], isArmed: true },
-          matchRef.current.ruleMode ?? 'eight_ball'
+          matchRef.current.ruleMode ?? 'eight_ball',
+          false,
+          passesOverBall ? GAME_CONFIG.skills.mikasa.airborneCooldownExtraShots : 0
         ),
       };
 
@@ -1221,7 +1231,7 @@ export function BilliardsCanvas({
 
         if (!mikasaAnchorRef.current) {
           if (currentSkill.cooldownRemaining > 0) return;
-          const target = computeMikasaGrappleTargetWithOffset(
+          const target = computeMikasaGrappleTarget(
             { x: cueBall.x, y: cueBall.y },
             aimRef.current.angle
           );
@@ -1271,6 +1281,12 @@ export function BilliardsCanvas({
           pushHudSnapshot();
         } else {
           const anchor = mikasaAnchorRef.current;
+          const safeLanding = findMikasaLandingSpot(anchor.stopPoint, ballsRef.current);
+          const passesOverBall = mikasaAirbornePullCrossesBalls(
+            { x: cueBall.x, y: cueBall.y },
+            safeLanding,
+            ballsRef.current
+          );
           if (onlineRef.current) {
             void realtimeRoom.broadcast('mikasa_anchor_action', {
               playerId: cur,
@@ -1279,9 +1295,10 @@ export function BilliardsCanvas({
               stopPoint: anchor.stopPoint,
               dir: anchor.dir,
               cueBallPos: { x: cueBall.x, y: cueBall.y },
+              passesOverBall,
             });
           }
-          triggerMikasaAirbornePull(cur, anchor);
+          triggerMikasaAirbornePull(cur, anchor, undefined, passesOverBall);
         }
         return;
       }
@@ -1556,6 +1573,13 @@ export function BilliardsCanvas({
         cueBall.x = payload.cueBallPos.x;
         cueBall.y = payload.cueBallPos.y;
         const safeLanding = findMikasaLandingSpot(payload.stopPoint, ballsRef.current);
+        const passesOverBall =
+          payload.passesOverBall ??
+          mikasaAirbornePullCrossesBalls(
+            { x: cueBall.x, y: cueBall.y },
+            safeLanding,
+            ballsRef.current
+          );
         const dx = safeLanding.x - cueBall.x;
         const dy = safeLanding.y - cueBall.y;
         const dist = Math.max(1, Math.hypot(dx, dy));
@@ -1570,7 +1594,9 @@ export function BilliardsCanvas({
           ...skillsRef.current,
           [payload.playerId]: onShotFiredSkillUpdate(
             { ...skillsRef.current[payload.playerId], isArmed: true },
-            matchRef.current.ruleMode ?? 'eight_ball'
+            matchRef.current.ruleMode ?? 'eight_ball',
+            false,
+            passesOverBall ? GAME_CONFIG.skills.mikasa.airborneCooldownExtraShots : 0
           ),
         };
         mikasaGrappleRef.current = {

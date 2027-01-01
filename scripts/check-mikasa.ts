@@ -2,13 +2,18 @@ import assert from 'node:assert/strict';
 import { GAME_CONFIG } from '../src/config/gameConfig';
 import {
   computeMikasaGrappleTarget,
-  computeMikasaGrappleTargetWithOffset,
+  mikasaAirbornePullCrossesBalls,
 } from '../src/engine/physics';
 import {
   findMikasaLandingSpot,
   findNearestValidSpot,
   mikasaLandingClearance,
 } from '../src/engine/rack';
+import {
+  applyShotSkillUpdate,
+  createInitialSkillState,
+  onShotFiredSkillUpdate,
+} from '../src/skills/skillManager';
 import type { Ball } from '../src/types/game';
 
 const r = GAME_CONFIG.physics.ballRadius;
@@ -103,33 +108,51 @@ check('multiple or slightly inward rail blockers still keep their enlarged clear
   );
 });
 
-check('Mikasa grapple anchor rolls at most ±6° when planted, never in previews', () => {
-  const origin = { x: 200, y: 250 };
-  const aimAngle = 0;
-  const exact = computeMikasaGrappleTarget(origin, aimAngle);
-  const center = computeMikasaGrappleTargetWithOffset(origin, aimAngle, () => 0.5);
-  assert.equal(center.appliedDeviationDeg, 0);
-  assert.deepEqual(center.anchorPoint, exact.anchorPoint);
-  assert.deepEqual(center.stopPoint, exact.stopPoint);
-  assert.deepEqual(center.dir, exact.dir);
+check('Mikasa airborne pull detects balls crossed along its straight flight path', () => {
+  const start = { x: 200, y: 250 };
+  const stop = { x: 1000, y: 250 };
+  const onPath = makeBall(1, 500, 250);
+  const nearPath = makeBall(2, 600, 250 + r * 2 - 1);
+  const clearPath = makeBall(3, 600, 250 + r * 2 + 1);
+  const behind = makeBall(4, 100, 250);
+  const beyond = makeBall(5, 1100, 250);
+  const pocketed = { ...onPath, id: 6, pocketed: true };
+  const cue = { ...onPath, id: 0 };
 
-  const maxDeviation = GAME_CONFIG.skills.mikasa.grappleAngleDeviationDeg;
-  assert.equal(maxDeviation, 6);
-  const low = computeMikasaGrappleTargetWithOffset(origin, aimAngle, () => 0);
-  const high = computeMikasaGrappleTargetWithOffset(origin, aimAngle, () => 1);
-  assert.equal(low.appliedDeviationDeg, -maxDeviation);
-  assert.equal(high.appliedDeviationDeg, maxDeviation);
-  assert.ok(Math.abs(Math.atan2(low.dir.y, low.dir.x) * 180 / Math.PI + maxDeviation) < 1e-9);
-  assert.ok(Math.abs(Math.atan2(high.dir.y, high.dir.x) * 180 / Math.PI - maxDeviation) < 1e-9);
-  assert.ok(low.anchorPoint.y < exact.anchorPoint.y, 'negative roll lands above the straight aim point');
-  assert.ok(high.anchorPoint.y > exact.anchorPoint.y, 'positive roll lands below the straight aim point');
+  assert.equal(mikasaAirbornePullCrossesBalls(start, stop, []), false);
+  assert.equal(mikasaAirbornePullCrossesBalls(start, stop, [onPath]), true);
+  assert.equal(mikasaAirbornePullCrossesBalls(start, stop, [nearPath]), true);
+  assert.equal(mikasaAirbornePullCrossesBalls(start, stop, [clearPath]), false);
+  assert.equal(mikasaAirbornePullCrossesBalls(start, stop, [behind, beyond, pocketed, cue]), false);
+  assert.equal(mikasaAirbornePullCrossesBalls(start, stop, [onPath, clearPath]), true);
+  assert.equal(
+    mikasaAirbornePullCrossesBalls({ x: 0, y: 250 }, { x: 1000, y: 250 }, [makeBall(1, 500, 240)]),
+    true,
+    'diagonal/nearby paths count when the swept cue footprint overlaps a ball'
+  );
+});
 
-  for (const roll of [0.1, 0.25, 0.75, 0.9]) {
-    const target = computeMikasaGrappleTargetWithOffset(origin, aimAngle, () => roll);
-    assert.ok(Math.abs(target.appliedDeviationDeg) <= maxDeviation + 1e-9);
-    const landedDeg = Math.atan2(target.dir.y, target.dir.x) * 180 / Math.PI;
-    assert.ok(Math.abs(landedDeg - target.appliedDeviationDeg) < 1e-9);
-  }
+check('Mikasa airborne pull costs 3 shots only when crossing a ball; auto-release stays 2', () => {
+  const base = createInitialSkillState('mikasa');
+  assert.equal(GAME_CONFIG.skills.mikasa.cooldownShots, 2);
+  assert.equal(GAME_CONFIG.skills.mikasa.airborneCooldownExtraShots, 1);
+
+  const clearPull = onShotFiredSkillUpdate({ ...base, isArmed: true }, 'eight_ball', false, 0);
+  assert.equal(clearPull.cooldownRemaining, 2, 'clear direct pull keeps base cooldown');
+  const crossingPull = onShotFiredSkillUpdate(
+    { ...base, isArmed: true },
+    'eight_ball',
+    false,
+    GAME_CONFIG.skills.mikasa.airborneCooldownExtraShots
+  );
+  assert.equal(crossingPull.cooldownRemaining, 3, 'direct pull over a ball gets +1 cooldown');
+  const autoPull = applyShotSkillUpdate(
+    { ...base, isArmed: true },
+    'eight_ball',
+    false,
+    'mikasa'
+  );
+  assert.equal(autoPull.skill.cooldownRemaining, 2, 'post-shot automatic pull keeps 2-shot cooldown');
 });
 
 console.log(`\nMikasa checks passed: ${passed}`);
