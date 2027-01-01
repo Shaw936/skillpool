@@ -10,6 +10,12 @@
 
 ## 最近关键决定
 
+### 劳伦斯/雷赛/玛德琳平衡调整（2027-01-01）
+- 劳伦斯：满蓄力袋口倍率上限 `pocketScaleMax` 1.35 → 1.25，仍按蓄力从 1.0 线性放大；技能其余参数与刷新机制不变。
+- 雷赛：`shouldSpawnRezeBomb` 的输入由 `missileBurnBallId` 改为本杆 `burnedBallIds`（调用方传 `telemetry.rezeBurnedBallIds`，同时覆盖主动导弹烧毁和被动炸弹烧毁）。本杆只要有己方球被自己的被动炸弹消除并得分，就不生成新炸弹；没有烧毁的普通合法得分仍每杆最多生成一颗、同时最多 2 颗。被动炸弹的消除计分、连击、加速与归属逻辑未改。
+- 玛德琳：新增 `initialSizeScale: 0.85`（落带初始长宽为原尺寸的 85%），`potShrinkFactor` 0.8 → 0.9；`maxShrinkCount` 仍为 3，对手回合回充一档仍保留。实际档位为 85% → 76.5% → 68.85% → 61.965%（`CONVEYOR_MIN_SIZE_SCALE = 0.85 × 0.9³`）；回充一档依次回到上一档，最高回到初始 85%。`createConveyorBelt`、压缩/回充、联机解析量化、压缩/回充动画起点都改按新档位；布带预览轮廓与瞄准引导线也按初始 85% 绘制。文案旧示例 80%/64%/100% 已全部替换，中英文及 `docs/角色选角文案.md` 已同步。
+- 验证（2027-01-01）：`tsc -b` 通过，`npm run check` 全量通过（`check-celeste` 31 项、`check-skill-pot` 38 项，含满蓄力 1.25 不再吃进旧 1.35 边缘球、被动炸弹得分禁生成、85%/90% 量化与三档回充等回归；`check-online` 5 项、`check-copy` 4 项等），`npm run build` 通过（仅原有 chunk 体积警告）。生产构建浏览器冒烟：中英文角色卡的新文案均显示旧文案消失（0 页面错误）；实际选择玛德琳、进入对局、按 Q 进入方向预览并点击布置成功，预览与落带轮廓一致。**未做真实双端联机对局目检，也未进行手工击球后的多档缩小/回充实机验证（由回归脚本覆盖）。**
+
 ### 雷赛/鲁迪乌斯/杰布森/三笠平衡调整（2027-01-01）
 - 雷赛：同时存在的被动桌雷上限 `maxActiveBombsPerPlayer` 3 → 2；主动导弹冷却 `cooldownShots` 3 → 4。`shouldSpawnRezeBomb` 仍用配置判上限。
 - 杰布森：冷却双模式统一为 4 杆；移除 `jebson.snookerCooldownShots`、文案的 `snookerCooldown` 与 HUD 分支，`onShotFiredSkillUpdate` 统一取 `GAME_CONFIG.skills[characterId].cooldownShots`。

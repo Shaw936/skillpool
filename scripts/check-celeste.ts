@@ -32,10 +32,12 @@ const {
   beltWidth,
   cooldownShots,
   drive,
+  initialSizeScale,
   maxShrinkCount,
   potShrinkFactor,
 } = GAME_CONFIG.skills.celeste;
-const minSizeScale = potShrinkFactor ** maxShrinkCount;
+const sizeAtStep = (step: number) => initialSizeScale * potShrinkFactor ** step;
+const minSizeScale = sizeAtStep(maxShrinkCount);
 
 function makeBall(
   id: number,
@@ -257,14 +259,22 @@ check('belt may overhang table edges; only its anchor is clamped, and aiming nev
 
 check('belt membership follows the rotated rectangle', () => {
   const belt = createConveyorBelt(1, 1, { x: 500, y: 250 }, 0);
+  const halfLength = (beltLength * initialSizeScale) / 2;
+  const halfWidth = (beltWidth * initialSizeScale) / 2;
   assert.equal(isPointOnConveyor(500, 250, belt), true);
-  assert.equal(isPointOnConveyor(500 + beltLength / 2 - 1, 250, belt), true);
-  assert.equal(isPointOnConveyor(500 + beltLength / 2 + 1, 250, belt), false);
-  assert.equal(isPointOnConveyor(500, 250 + beltWidth / 2 - 1, belt), true);
-  assert.equal(isPointOnConveyor(500, 250 + beltWidth / 2 + 1, belt), false);
+  assert.equal(isPointOnConveyor(500 + halfLength - 1, 250, belt), true);
+  assert.equal(isPointOnConveyor(500 + halfLength + 1, 250, belt), false);
+  assert.equal(isPointOnConveyor(500, 250 + halfWidth - 1, belt), true);
+  assert.equal(isPointOnConveyor(500, 250 + halfWidth + 1, belt), false);
+  assert.equal(
+    isPointOnConveyor(500 + beltLength / 2 - 1, 250, belt),
+    false,
+    'a fresh belt no longer covers the old full-size footprint'
+  );
   const vertical = createConveyorBelt(2, 1, { x: 500, y: 250 }, Math.PI / 2);
-  assert.equal(isPointOnConveyor(500, 250 + beltLength / 2 - 1, vertical), true);
-  assert.equal(isPointOnConveyor(500 + beltWidth / 2 + 1, 250, vertical), false);
+  assert.equal(isPointOnConveyor(500, 250 + halfLength - 1, vertical), true);
+  assert.equal(isPointOnConveyor(500, 250 + halfLength + 1, vertical), false);
+  assert.equal(isPointOnConveyor(500 + halfWidth + 1, 250, vertical), false);
 });
 
 check('stage 2 aims from the locked pivot toward pointer/finger; stage 1 ignores aim', () => {
@@ -484,7 +494,7 @@ check('belt pulls balls toward its centerline, strongest for the cue, and cue se
   assert.equal(resting.vx, 0);
 
   // Let the cue ride long enough to settle: it should hug the axis instead of oscillating off it.
-  const settling = makeBall(0, 'cue', 410, 250 + 30);
+  const settling = makeBall(0, 'cue', 430, 250 + 30);
   simulate([settling], belt, 0.35);
   assert.ok(isPointOnConveyor(settling.x, settling.y, belt), `cue should still ride the belt, x=${settling.x}`);
   assert.ok(Math.abs(settling.y - 250) < 5, `cue should settle near the centerline, y=${settling.y}`);
@@ -634,9 +644,11 @@ check('mirror match: each Celeste keeps only her own belt until her own next tur
   assert.equal(belts[0].awaitingOwnerNextTurn, true);
 });
 
-check('size starts full, counts one shrink per successful pot, compounds and caps at three steps', () => {
+check('size starts at 85%, counts one shrink per successful pot, compounds at 90% and caps at three steps', () => {
   const full = createConveyorBelt(11, 1, { x: 500, y: 250 }, 0);
-  assert.equal(full.sizeScale, 1);
+  assert.equal(full.sizeScale, initialSizeScale);
+  assert.equal(initialSizeScale, 0.85);
+  assert.equal(potShrinkFactor, 0.9);
   const otherBelt = createConveyorBelt(12, 2, { x: 700, y: 250 }, Math.PI);
   const unused = createConveyorBelt(13, 1, { x: 300, y: 250 }, 0);
   const contacts = new Map<number, Set<number>>([
@@ -653,28 +665,33 @@ check('size starts full, counts one shrink per successful pot, compounds and cap
   );
   assert.deepEqual(used, [11, 11, 12]);
   const shrunk = shrinkConveyorBeltsForPots([full, otherBelt, unused], used);
-  assert.ok(Math.abs(shrunk[0].sizeScale - potShrinkFactor ** 2) < 1e-12);
-  assert.ok(Math.abs(shrunk[1].sizeScale - potShrinkFactor) < 1e-12);
+  assert.ok(Math.abs(shrunk[0].sizeScale - sizeAtStep(2)) < 1e-12);
+  assert.ok(Math.abs(shrunk[1].sizeScale - sizeAtStep(1)) < 1e-12);
   assert.equal(shrunk[2], unused, 'a belt that did not assist a pot keeps its object and size');
-  assert.equal(shrunk[2].sizeScale, 1);
+  assert.equal(shrunk[2].sizeScale, initialSizeScale);
 
   const floor = shrinkConveyorBeltsForPots(
     [full],
     [11, 11, 11, 11, 11, 11, 11, 11]
   )[0];
   assert.equal(floor.sizeScale, minSizeScale);
-  assert.ok(Math.abs(floor.sizeScale - 0.512) < 1e-12);
+  assert.ok(Math.abs(floor.sizeScale - 0.61965) < 1e-12);
   assert.equal(
     shrinkConveyorBeltsForPots([floor], [11])[0],
     floor,
     'a fourth qualifying pot is a no-op while the belt is still capped'
   );
   assert.equal(conveyorBeltSizeScale({ ...full, sizeScale: -5 }), minSizeScale);
-  assert.equal(conveyorBeltSizeScale({ ...full, sizeScale: 9 }), 1);
+  assert.equal(conveyorBeltSizeScale({ ...full, sizeScale: 9 }), initialSizeScale);
+  assert.equal(
+    conveyorBeltSizeScale({ ...full, sizeScale: 0.75 }),
+    sizeAtStep(1),
+    'an intermediate value snaps to the nearest new size step'
+  );
   assert.equal(
     conveyorBeltSizeScale({ ...full, sizeScale: 0.5625 }),
     minSizeScale,
-    'legacy scales are quantized to the capped 80% steps'
+    'legacy scales below the new floor clamp to the capped 90% steps'
   );
 });
 
@@ -686,18 +703,19 @@ check('shrink animation lasts 600 ms and opponent-turn recharge lasts 800 ms', (
 check('belt membership uses the shrunk length and width in both axes', () => {
   const full = createConveyorBelt(21, 1, { x: 500, y: 250 }, 0);
   const small = shrinkConveyorBeltsForPots([full], [21])[0];
-  assert.equal(isPointOnConveyor(500 + (beltLength * potShrinkFactor) / 2 - 1, 250, small), true);
-  assert.equal(isPointOnConveyor(500 + (beltLength * potShrinkFactor) / 2 + 1, 250, small), false);
-  assert.equal(isPointOnConveyor(500, 250 + (beltWidth * potShrinkFactor) / 2 - 1, small), true);
-  assert.equal(isPointOnConveyor(500, 250 + (beltWidth * potShrinkFactor) / 2 + 1, small), false);
+  const afterOnePot = sizeAtStep(1);
+  assert.equal(isPointOnConveyor(500 + (beltLength * afterOnePot) / 2 - 1, 250, small), true);
+  assert.equal(isPointOnConveyor(500 + (beltLength * afterOnePot) / 2 + 1, 250, small), false);
+  assert.equal(isPointOnConveyor(500, 250 + (beltWidth * afterOnePot) / 2 - 1, small), true);
+  assert.equal(isPointOnConveyor(500, 250 + (beltWidth * afterOnePot) / 2 + 1, small), false);
 
   const vertical = shrinkConveyorBeltsForPots(
     [createConveyorBelt(22, 1, { x: 500, y: 250 }, Math.PI / 2)],
     [22]
   )[0];
-  assert.equal(isPointOnConveyor(500, 250 + (beltLength * potShrinkFactor) / 2 - 1, vertical), true);
-  assert.equal(isPointOnConveyor(500, 250 + (beltLength * potShrinkFactor) / 2 + 1, vertical), false);
-  assert.equal(isPointOnConveyor(500 + (beltWidth * potShrinkFactor) / 2 + 1, 250, vertical), false);
+  assert.equal(isPointOnConveyor(500, 250 + (beltLength * afterOnePot) / 2 - 1, vertical), true);
+  assert.equal(isPointOnConveyor(500, 250 + (beltLength * afterOnePot) / 2 + 1, vertical), false);
+  assert.equal(isPointOnConveyor(500 + (beltWidth * afterOnePot) / 2 + 1, 250, vertical), false);
 });
 
 check('opponent-turn start recharges a shrunken belt one step, then it persists until expiring', () => {
@@ -707,8 +725,7 @@ check('opponent-turn start recharges a shrunken belt one step, then it persists 
       [full],
       Array.from({ length: pots }, () => 31)
     )[0];
-    const expected =
-      potShrinkFactor ** Math.max(0, pots - 1);
+    const expected = sizeAtStep(Math.max(0, pots - 1));
     const opponentTurn = advanceConveyorBeltsAfterTurn([shrunk], 1, 2);
     assert.equal(opponentTurn.length, 1);
     assert.equal(opponentTurn[0].awaitingOwnerNextTurn, true);
@@ -731,11 +748,11 @@ check('opponent-turn start recharges a shrunken belt one step, then it persists 
   const twice = shrinkConveyorBeltsForPots([full], [31, 31])[0];
   const ownerStreak = advanceConveyorBeltsAfterTurn([twice], 1, 1)[0];
   assert.equal(ownerStreak.awaitingOwnerNextTurn, false);
-  assert.ok(Math.abs(ownerStreak.sizeScale - potShrinkFactor ** 2) < 1e-12);
+  assert.ok(Math.abs(ownerStreak.sizeScale - sizeAtStep(2)) < 1e-12);
 
-  // Full belts stay full when the turn passes (no-op recharge).
+  // Fresh belts stay at the initial 85% when the turn passes (no-op recharge).
   const fullPass = advanceConveyorBeltsAfterTurn([full], 1, 2)[0];
-  assert.equal(fullPass.sizeScale, 1);
+  assert.equal(fullPass.sizeScale, initialSizeScale);
   assert.equal(fullPass.awaitingOwnerNextTurn, true);
 });
 
@@ -745,8 +762,8 @@ check('scale transitions use owner+id, explicit recharge hints, and old-client f
   const aSmall = shrinkConveyorBeltsForPots([aFull], [1])[0];
   const bSmall = shrinkConveyorBeltsForPots([bFull], [1, 1])[0];
   const bRestored = advanceConveyorBeltsAfterTurn([bSmall], 2, 1)[0];
-  assert.ok(Math.abs(aSmall.sizeScale - potShrinkFactor) < 1e-12);
-  assert.ok(Math.abs(bRestored.sizeScale - potShrinkFactor) < 1e-12);
+  assert.ok(Math.abs(aSmall.sizeScale - sizeAtStep(1)) < 1e-12);
+  assert.ok(Math.abs(bRestored.sizeScale - sizeAtStep(1)) < 1e-12);
 
   // Old client fallback: both belts share id=1, but owner must keep them separate.
   const fallback = computeConveyorScaleTransitions([aFull, bSmall], [aSmall, bRestored]);
@@ -754,23 +771,23 @@ check('scale transitions use owner+id, explicit recharge hints, and old-client f
   assert.deepEqual(
     fallback.map((t) => [t.owner, t.kind, t.fromScale, t.toScale]),
     [
-      [1, 'shrink', 1, aSmall.sizeScale],
+      [1, 'shrink', initialSizeScale, aSmall.sizeScale],
       [2, 'restore', bSmall.sizeScale, bRestored.sizeScale],
     ]
   );
 
   // New client hint: a pot + recharge can end at the same size the receiver last saw.
   const hinted = computeConveyorScaleTransitions([aFull], [aFull], [
-    { beltId: 1, owner: 1, fromScale: potShrinkFactor },
+    { beltId: 1, owner: 1, fromScale: aSmall.sizeScale },
   ]);
   assert.equal(hinted.length, 1);
   assert.equal(hinted[0].kind, 'restore');
-  assert.equal(hinted[0].fromScale, potShrinkFactor);
-  assert.equal(hinted[0].toScale, 1);
+  assert.equal(hinted[0].fromScale, aSmall.sizeScale);
+  assert.equal(hinted[0].toScale, initialSizeScale);
 
   // A hint only applies to the matching owner's belt, never a same-id mirror belt.
   const otherOwnerHint = computeConveyorScaleTransitions([aFull, bFull], [aFull, bFull], [
-    { beltId: 1, owner: 2, fromScale: potShrinkFactor },
+    { beltId: 1, owner: 2, fromScale: aSmall.sizeScale },
   ]);
   assert.equal(otherOwnerHint.length, 1);
   assert.equal(otherOwnerHint[0].owner, 2);

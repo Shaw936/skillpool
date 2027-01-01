@@ -194,7 +194,7 @@ export interface ConveyorBeltState {
   /** Unit travel direction along the belt */
   dirX: number;
   dirY: number;
-  /** Length + width multiplier; shrinks with belt-assisted pots and recovers one step at opponent turn start */
+  /** Length + width multiplier; starts at 85%, shrinks with belt-assisted pots and recovers one step at opponent turn start */
   sizeScale: number;
   /** True once control has passed to the opponent; the belt expires when it returns to owner */
   awaitingOwnerNextTurn: boolean;

@@ -7,6 +7,7 @@ import {
 } from '../src/engine/physics';
 import {
   cloneConveyorBelts,
+  CONVEYOR_INITIAL_SIZE_SCALE,
   CONVEYOR_MIN_SIZE_SCALE,
   createConveyorBelt,
   parseSharedConveyorBelts,
@@ -66,7 +67,11 @@ check('wire belts normalize direction, clamp the anchor, keep expiry flag and su
   assert.equal(parsed[0].y, 250);
   assert.ok(Math.abs(parsed[0].dirX - 0.6) < 1e-12);
   assert.ok(Math.abs(parsed[0].dirY - 0.8) < 1e-12);
-  assert.equal(parsed[0].sizeScale, GAME_CONFIG.skills.celeste.potShrinkFactor ** 3);
+  assert.equal(
+    parsed[0].sizeScale,
+    CONVEYOR_MIN_SIZE_SCALE,
+    'a legacy scale below the new floor normalizes to the capped three-step size'
+  );
   assert.equal(parsed[0].awaitingOwnerNextTurn, true);
   assert.deepEqual(JSON.parse(JSON.stringify(parsed)), parsed);
 
@@ -77,7 +82,11 @@ check('wire belts normalize direction, clamp the anchor, keep expiry flag and su
   assert.equal(overhang[0].x, -railWidth);
   assert.equal(overhang[0].y, H + railWidth);
   assert.equal(overhang[0].dirY, -1);
-  assert.equal(overhang[0].sizeScale, 1, 'older wires without a size scale start full-size');
+  assert.equal(
+    overhang[0].sizeScale,
+    CONVEYOR_INITIAL_SIZE_SCALE,
+    'older wires without a size scale start at the current initial 85% size'
+  );
   assert.equal(overhang[0].awaitingOwnerNextTurn, false);
 });
 
@@ -130,7 +139,7 @@ check('cloneConveyorBelts isolates snapshots from later local mutations', () => 
   copy[0].sizeScale = 0.25;
   assert.equal(original[0].x, 500);
   assert.equal(original[0].awaitingOwnerNextTurn, false);
-  assert.equal(original[0].sizeScale, 1);
+  assert.equal(original[0].sizeScale, CONVEYOR_INITIAL_SIZE_SCALE);
 });
 
 check('placement preview wire state validates both stages, clamps its anchor and normalizes angle', () => {

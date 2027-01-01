@@ -150,7 +150,7 @@ export const GAME_CONFIG = {
       /** Screen shake amplitude on release / shockwave (px) */
       screenShakeIntensity: 7.5,
       /** Max pocket radius multiplier at 100% charge while Power Smash is active (scales linearly from 1.0) */
-      pocketScaleMax: 1.35,
+      pocketScaleMax: 1.25,
     },
     jebson: {
       id: 'jebson' as const,
@@ -321,8 +321,10 @@ export const GAME_CONFIG = {
       rotateStepDeg: 15,
       /** Pointer must move this far from the belt center before it overrides the aim direction (px) */
       directionMinRadius: 18,
+      /** Size multiplier applied to length + width when a belt is first placed */
+      initialSizeScale: 0.85,
       /** Size multiplier applied to length + width after each belt-assisted pot */
-      potShrinkFactor: 0.8,
+      potShrinkFactor: 0.9,
       /** Maximum compounded shrink steps; opponent-turn recharge recovers one step at a time */
       maxShrinkCount: 3,
       /** Smooth visual contraction to the new size after a belt-assisted pot */

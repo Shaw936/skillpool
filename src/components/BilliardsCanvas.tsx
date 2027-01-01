@@ -3622,15 +3622,16 @@ export function BilliardsCanvas({
             }
           }
 
-          // Reze Passive: after legally scoring, spawn 1 bomb at a random clear spot (max 3 active bombs per Reze).
-          // A shot whose score came from the active missile burn does not plant a fresh bomb.
+          // Reze Passive: after legally scoring, spawn 1 bomb at a random clear spot
+          // (max 2 active bombs per Reze). A shot that scored through an active missile
+          // burn or a passive table-bomb burn does not plant a fresh bomb.
           if (
             shouldSpawnRezeBomb({
               characterId: skillsRef.current[prevShooterId].characterId,
               isFoul: evaluation.isFoul,
               legallyPocketedOwnCount: evaluation.legallyPocketedOwnCount,
               isGameOver: nextMatchState.phase === 'game_over',
-              missileBurnBallId: telemetryRef.current.rezeMissileBurnedBallId,
+              burnedBallIds: telemetryRef.current.rezeBurnedBallIds,
               activeOwnedBombCount: rezeBombsRef.current.filter(
                 (bm) => bm.owner === prevShooterId
               ).length,
@@ -3658,7 +3659,7 @@ export function BilliardsCanvas({
 
           // Celeste Conveyor lifecycle: active through the casting streak and the whole
           // opponent turn. When control first passes to the opponent it recharges one
-          // shrink step (64% -> 80%, 80% -> 100%) with an 800 ms visual restore.
+          // shrink step (e.g. 61.965% -> 68.85%, 76.5% -> 85%) with an 800 ms visual restore.
           const conveyorRecharge: Array<{
             beltId: number;
             owner: PlayerId;

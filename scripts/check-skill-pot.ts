@@ -204,7 +204,7 @@ check('Lawrence without armed shockwave neither pushes nor attributes the same r
 });
 
 check('Lawrence enlarged pocket credits a ball captured only outside the base mouth radius', () => {
-  const balls = [makeBall(2, 20, 20, 20, 0)];
+  const balls = [makeBall(2, 18, 18, 20, 0)];
   const telemetry = createEmptyShotTelemetry();
   stepOnce(balls, telemetry, { pocketScale: GAME_CONFIG.skills.lawrence.pocketScaleMax });
   assert.ok(balls[0].pocketed, 'scaled capture radius should have potted the rim ball');
@@ -213,12 +213,20 @@ check('Lawrence enlarged pocket credits a ball captured only outside the base mo
 });
 
 check('the same rim ball without pocket enlargement is not captured or credited', () => {
-  const balls = [makeBall(2, 20, 20, 20, 0)];
+  const balls = [makeBall(2, 18, 18, 20, 0)];
   const telemetry = createEmptyShotTelemetry();
   for (let i = 0; i < 12; i++) stepOnce(balls, telemetry, { pocketScale: 1 });
   assert.equal(balls[0].pocketed, false);
   assert.equal(influenced(telemetry, 'lawrence').length, 0);
   assert.equal(findSkillPot('lawrence', true, [2], telemetry), null);
+});
+
+check('Lawrence full-charge pocket cap 1.25 no longer captures the old 1.35 rim ball', () => {
+  const balls = [makeBall(2, 20, 20, 20, 0)];
+  const telemetry = createEmptyShotTelemetry();
+  stepOnce(balls, telemetry, { pocketScale: GAME_CONFIG.skills.lawrence.pocketScaleMax });
+  assert.equal(balls[0].pocketed, false);
+  assert.equal(influenced(telemetry, 'lawrence').length, 0);
 });
 
 // ---------------------------------------------------------------------------
@@ -506,6 +514,18 @@ check('Reze passive own-ball burn is a direct incineration and never attributed'
   settle(balls, telemetry, { rezeCtx });
   assert.ok(telemetry.pocketedBallIds.includes(2));
   assert.ok(telemetry.rezeBurnedBallIds?.includes(2));
+  assert.equal(
+    shouldSpawnRezeBomb({
+      characterId: 'reze',
+      isFoul: false,
+      legallyPocketedOwnCount: 1,
+      isGameOver: false,
+      burnedBallIds: telemetry.rezeBurnedBallIds,
+      activeOwnedBombCount: 0,
+    }),
+    false,
+    'a passive-bomb score must not plant a fresh bomb'
+  );
   assert.equal(influenced(telemetry, 'reze').length, 0);
   assert.equal(findSkillPot('reze', true, [2], telemetry), null);
   assert.equal(findSkillPot('reze', false, [2], telemetry), null);
@@ -727,9 +747,9 @@ check('an opposing bomb boosts an opponent ball along its line without earning B
   assert.equal(findSkillPot('reze', true, [2], telemetry), null);
 });
 
-check('Rudeus and Lawrence balance config: CD 2 and max pocket scale 1.35', () => {
+check('Rudeus and Lawrence balance config: CD 2 and max pocket scale 1.25', () => {
   assert.equal(GAME_CONFIG.skills.rudeus.cooldownShots, 2);
-  assert.equal(GAME_CONFIG.skills.lawrence.pocketScaleMax, 1.35);
+  assert.equal(GAME_CONFIG.skills.lawrence.pocketScaleMax, 1.25);
   const initial = createInitialSkillState('rudeus');
   const fired = applyShotSkillUpdate(initial, 'eight_ball', false, 'rudeus').skill;
   assert.equal(fired.cooldownRemaining, 2, 'firing Triple Split starts a two-shot cooldown');
@@ -836,17 +856,26 @@ check('Reze passive burn ownership: only Reze turn burns; opponent turn always b
   );
 });
 
-check('Reze missile burns do not plant a new passive bomb', () => {
+check('Reze missile burns and passive-bomb scores do not plant a new passive bomb', () => {
   const base = {
     characterId: 'reze' as const,
     isFoul: false,
     legallyPocketedOwnCount: 1,
     isGameOver: false,
-    missileBurnBallId: null,
+    burnedBallIds: [] as number[],
     activeOwnedBombCount: 0,
   };
   assert.equal(shouldSpawnRezeBomb(base), true, 'normal legal score plants a bomb');
-  assert.equal(shouldSpawnRezeBomb({ ...base, missileBurnBallId: 1 }), false, 'missile burn never plants');
+  assert.equal(
+    shouldSpawnRezeBomb({ ...base, burnedBallIds: [1] }),
+    false,
+    'neither an active missile burn nor a passive-bomb burn plants a new bomb'
+  );
+  assert.equal(
+    shouldSpawnRezeBomb({ ...base, burnedBallIds: undefined }),
+    true,
+    'a normal score with no burn record still plants a bomb'
+  );
   assert.equal(
     shouldSpawnRezeBomb({ ...base, activeOwnedBombCount: GAME_CONFIG.skills.reze.maxActiveBombsPerPlayer }),
     false,

@@ -14,6 +14,7 @@ import {
   type JumpPreview,
 } from '../engine/trajectory';
 import {
+  CONVEYOR_INITIAL_SIZE_SCALE,
   CONVEYOR_SHRINK_TOTAL_MS,
   conveyorBeltSizeScale,
   conveyorScaleAnimationKey,
@@ -614,7 +615,8 @@ function drawConveyorPreview(
   preview: ConveyorPreviewState,
   timeSeconds: number
 ): void {
-  const { beltLength, beltWidth } = GAME_CONFIG.skills.celeste;
+  const beltLength = GAME_CONFIG.skills.celeste.beltLength * CONVEYOR_INITIAL_SIZE_SCALE;
+  const beltWidth = GAME_CONFIG.skills.celeste.beltWidth * CONVEYOR_INITIAL_SIZE_SCALE;
   const halfLength = beltLength / 2;
   const halfWidth = beltWidth / 2;
   const palette = getConveyorPalette(1);
@@ -720,7 +722,7 @@ function drawConveyorAimGuide(
   playHeight: number
 ): void {
   const { beltLength } = GAME_CONFIG.skills.celeste;
-  const startX = beltLength / 2;
+  const startX = (beltLength * CONVEYOR_INITIAL_SIZE_SCALE) / 2;
   const rayLength =
     Math.hypot(playWidth, playHeight) + GAME_CONFIG.table.railWidth * 2 + beltLength;
   const dashLength = 10;

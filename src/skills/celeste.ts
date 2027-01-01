@@ -50,21 +50,32 @@ export const CONVEYOR_RESTORE_TOTAL_MS =
 /** Total length of the pot-triggered contraction animation in milliseconds. */
 export const CONVEYOR_SHRINK_TOTAL_MS = GAME_CONFIG.skills.celeste.shrinkAnimMs;
 
-export const CONVEYOR_MIN_SIZE_SCALE =
-  GAME_CONFIG.skills.celeste.potShrinkFactor ** GAME_CONFIG.skills.celeste.maxShrinkCount;
+/** Size multiplier for a newly placed belt. */
+export const CONVEYOR_INITIAL_SIZE_SCALE = GAME_CONFIG.skills.celeste.initialSizeScale;
+
+function conveyorSizeScaleForStep(step: number): number {
+  const { potShrinkFactor } = GAME_CONFIG.skills.celeste;
+  return CONVEYOR_INITIAL_SIZE_SCALE * potShrinkFactor ** step;
+}
+
+export const CONVEYOR_MIN_SIZE_SCALE = conveyorSizeScaleForStep(
+  GAME_CONFIG.skills.celeste.maxShrinkCount
+);
 
 /** Belt scales are quantized so the capped shrink steps stay exact across the wire. */
 function conveyorShrinkStepForScale(scale: number): number {
   const { potShrinkFactor, maxShrinkCount } = GAME_CONFIG.skills.celeste;
-  if (scale >= 1) return 0;
-  const rawStep = Math.log(Math.max(CONVEYOR_MIN_SIZE_SCALE, scale)) / Math.log(potShrinkFactor);
+  if (scale >= CONVEYOR_INITIAL_SIZE_SCALE) return 0;
+  const rawStep =
+    Math.log(Math.max(CONVEYOR_MIN_SIZE_SCALE, scale) / CONVEYOR_INITIAL_SIZE_SCALE) /
+    Math.log(potShrinkFactor);
   return Math.min(maxShrinkCount, Math.max(0, Math.round(rawStep)));
 }
 
 export function clampConveyorSizeScale(raw: unknown): number {
   const scale =
-    typeof raw === 'number' && Number.isFinite(raw) ? raw : 1;
-  return GAME_CONFIG.skills.celeste.potShrinkFactor ** conveyorShrinkStepForScale(scale);
+    typeof raw === 'number' && Number.isFinite(raw) ? raw : CONVEYOR_INITIAL_SIZE_SCALE;
+  return conveyorSizeScaleForStep(conveyorShrinkStepForScale(scale));
 }
 
 export function conveyorBeltSizeScale(belt: ConveyorBeltState): number {
@@ -127,7 +138,7 @@ export function createConveyorBelt(
     y: center.y,
     dirX: Math.cos(angle),
     dirY: Math.sin(angle),
-    sizeScale: 1,
+    sizeScale: CONVEYOR_INITIAL_SIZE_SCALE,
     awaitingOwnerNextTurn: false,
   };
 }
@@ -264,7 +275,7 @@ export function shrinkConveyorBeltsForPots(
     if (nextStep === currentStep) return belt;
     return {
       ...belt,
-      sizeScale: factor ** nextStep,
+      sizeScale: CONVEYOR_INITIAL_SIZE_SCALE * factor ** nextStep,
     };
   });
 }
@@ -334,7 +345,7 @@ export function computeConveyorScaleTransitions(
  * Advances belt ownership after an authoritative turn settles.
  * A belt survives its owner's whole streak and the opponent's whole turn, then expires
  * when control returns to its owner. When control first passes from the owner to the
- * opponent, the belt plays one recharge step (for example 64% -> 80%, 80% -> 100%).
+ * opponent, the belt plays one recharge step (for example 68.85% -> 76.5%, 76.5% -> 85%).
  */
 export function advanceConveyorBeltsAfterTurn(
   belts: ConveyorBeltState[],
@@ -356,7 +367,8 @@ export function advanceConveyorBeltsAfterTurn(
         sizeScale:
           nextStep === currentStep
             ? belt.sizeScale
-            : GAME_CONFIG.skills.celeste.potShrinkFactor ** nextStep,
+            : CONVEYOR_INITIAL_SIZE_SCALE *
+              GAME_CONFIG.skills.celeste.potShrinkFactor ** nextStep,
         awaitingOwnerNextTurn: true,
       });
     } else {

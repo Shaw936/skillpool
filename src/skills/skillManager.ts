@@ -215,13 +215,17 @@ export function resolveRudeusCueSelection(
   };
 }
 
-/** Reze leaves a passive bomb after legal scoring, but never on a shot where the missile burned a ball. */
+/**
+ * Reze leaves a passive bomb after legal scoring, but never on a shot that scored through
+ * a burn: either the active missile or a passive table bomb incinerated an object ball.
+ */
 export function shouldSpawnRezeBomb(input: {
   characterId: CharacterId;
   isFoul: boolean;
   legallyPocketedOwnCount: number;
   isGameOver: boolean;
-  missileBurnBallId: number | null | undefined;
+  /** Object balls incinerated by Reze's missile or passive bomb during this shot. */
+  burnedBallIds: readonly number[] | undefined;
   activeOwnedBombCount: number;
 }): boolean {
   return (
@@ -229,7 +233,7 @@ export function shouldSpawnRezeBomb(input: {
     !input.isFoul &&
     input.legallyPocketedOwnCount > 0 &&
     !input.isGameOver &&
-    input.missileBurnBallId == null &&
+    !input.burnedBallIds?.length &&
     input.activeOwnedBombCount < GAME_CONFIG.skills.reze.maxActiveBombsPerPlayer
   );
 }
