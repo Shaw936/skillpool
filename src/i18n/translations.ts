@@ -424,7 +424,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '首次撞球时释放冲击波，震开周围的球，打散密集球群。',
           '本杆母球进袋不算犯规，若无其他犯规，停球后会在袋口旁重新出现。',
         ],
-        cooldown: '2 杆。本杆合法打进己方球可立即刷新技能。',
+        cooldown: '2 杆。技能杆合法打进己方球，立即刷新冷却。',
         snookerNote: '斯诺克：技能杆误进非目标球时，这些球会被重新摆回台面，不因此罚分。',
       },
       jebson: {
@@ -436,7 +436,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '普通杆法下，可预览母球最多 2 次碰库、目标球最多 1 次碰库，以及撞球后的分离路线。',
           '技能开启后不可取消。',
         ],
-        cooldown: '4 杆，出杆后开始计算。',
+        cooldown: '4 杆。',
       },
       yun: {
         roleTag: '幻影型',
@@ -461,7 +461,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '施放分身球的这一杆，母球进袋或首次撞错球不判犯规、不扣分；若无其他犯规，进袋的母球会在袋口旁重新出现。',
           '下次出杆前，可以从本体和剩余分身中任选一颗作为母球；选择分身时只替换原母球，其余分身保留原位，选择本体则其余分身消失。',
         ],
-        cooldown: '2 杆。每合法打进一颗己方球，冷却减少 1 杆。',
+        cooldown: '2 杆。每合法打进一颗己方球，额外减少 1 杆冷却。',
       },
       esdeath: {
         roleTag: '控场型',
@@ -472,7 +472,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '本杆母球经过的地方会留下冰路，对手回合中，经过冰路的球会打滑、偏转，滚得更远。',
           '冰墙与冰路可以叠加，对自己无效，在对手回合结束后统一消失。',
         ],
-        cooldown: '3 杆。本杆合法打进己方球可立即刷新技能。',
+        cooldown: '3 杆。技能杆合法打进己方球，立即刷新冷却。',
       },
       reze: {
         roleTag: '爆破型',
@@ -484,7 +484,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '母球碰到炸弹时速度提升 20%；自己回合中，己方球碰到炸弹会被消除并正常得分，可计入连击。',
           '其他球碰到炸弹不会改变方向，只会沿原方向加速 20%；对手也可以主动利用。',
         ],
-        cooldown: '主动技能 4 杆。',
+        cooldown: '4 杆。',
         snookerNote: '斯诺克：导弹可以消除任何目标球。自己回合中，任意非母球碰到炸弹都会被消除；对手回合中，母球或受击球碰到炸弹只会沿原方向加速 20%。',
       },
       mikasa: {
@@ -497,19 +497,19 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '击球后拉回：直接出杆，首次撞球后母球沿台面拉向锚点，撞开沿途的球。',
           '两种用法均消耗技能；库边球会让落点避让范围更大。',
         ],
-        cooldown: '2 杆；空中拉回穿过其他球时变为 3 杆。任意一杆合法打进己方球均可刷新技能。',
+        cooldown: '2 杆；空中拉回穿过其他球时为 3 杆。',
       },
       celeste: {
         roleTag: '控场型',
         skillName: '定向加速导流带',
         summary: '铺下一条加速带，让球顺着你想要的方向走。',
         bullets: [
-          '开启技能后，选择导流带的位置和箭头方向，再出杆。',
-          '母球和本杆被母球直接撞到的球，在带面上会沿箭头加速并向中线靠拢；其他球只会被吸向中线。离开带面后恢复正常滚动。',
-          '导流带初始大小为原尺寸的 85%；本杆被母球直接撞到、经过导流带并合法落袋的球，每颗都会让导流带缩至当前尺寸的 90%，最多缩小 3 次。',
-          '对手回合开始时，导流带会播放约 0.8 秒的回充动画，并从上次缩小后的尺寸回充一档（最多回到初始的 85%）；双方均可利用，直到再次轮到自己时消失。',
+          '开启技能，在台面放置导流带并选择箭头方向，然后出杆。',
+          '母球和它直接撞到的球在导流带上会沿箭头加速，并向中线靠拢。其他球只会被拉向中线。离开导流带后恢复正常滚动。',
+          '本杆每颗被母球撞到、经过导流带并合法落袋的球，都会让导流带缩至当前尺寸的 90%，最多缩小 3 次。',
+          '对手回合开始时，导流带回充一档。双方都能利用它，直到再次轮到自己时消失。',
         ],
-        cooldown: '2 杆。施放当回合冻结冷却；之后每出杆减 1 杆（进球续杆也计），回合结束不减。',
+        cooldown: '2 杆。施放当回合不减少冷却。',
       },
     },
     hud: {
@@ -873,7 +873,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'Your first hit releases a shockwave, scattering nearby balls and breaking up clusters.',
           'Scratching isn\'t a foul on this shot. If no other foul occurs, the cue ball respawns beside the pocket once the balls stop moving.',
         ],
-        cooldown: '2 shots. Legally pot one of your own balls on this shot to instantly refresh the skill.',
+        cooldown: '2 shots. Legally potting one of your own balls on the skill shot instantly refreshes the skill.',
         snookerNote: 'Snooker: Accidentally potted non-target balls are respotted without a penalty.',
       },
       jebson: {
@@ -885,7 +885,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'In standard shot mode, preview up to 2 cue ball rebounds, 1 object ball rebound, and the cue ball\'s path after contact.',
           'Once activated, the skill cannot be cancelled.',
         ],
-        cooldown: '4 shots, starting after your shot.',
+        cooldown: '4 shots.',
       },
       yun: {
         roleTag: 'Phantom',
@@ -910,7 +910,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'On the shot where you activate Triple Split, scratching or striking the wrong ball first is not a foul and gives no penalty; with no other foul, a pocketed original cue ball reappears beside the pocket.',
           'Before your next shot, choose the original or a surviving clone as your cue ball. Choosing a clone replaces only the original and keeps the other clones in place; choosing the original removes all clones.',
         ],
-        cooldown: '2 shots. Each legally potted ball from your group reduces the cooldown by 1 shot.',
+        cooldown: '2 shots. Each legally potted ball from your group reduces the cooldown by 1 additional shot.',
       },
       esdeath: {
         roleTag: 'Control',
@@ -921,7 +921,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'Your cue ball leaves an ice trail. On your opponent\'s turn, balls crossing it skid, change direction and travel farther.',
           'Ice walls and trails can stack. They never affect you and melt when your opponent\'s turn ends.',
         ],
-        cooldown: '3 shots. Legally pot one of your own balls on this shot to instantly refresh the skill.',
+        cooldown: '3 shots. Legally potting one of your own balls on the skill shot instantly refreshes the skill.',
       },
       reze: {
         roleTag: 'Demolition',
@@ -933,7 +933,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'The cue ball gains 20% speed when touching a bomb. On your turn, your own balls touching a bomb are incinerated for points and count toward your streak as normal.',
           'Other balls touching a bomb keep their direction and only speed up by 20%, so opponents can use bombs too.',
         ],
-        cooldown: '4 shots for the active skill.',
+        cooldown: '4 shots.',
         snookerNote: 'Snooker: The missile can destroy any object ball. On your turn, any non-cue object ball touching a bomb is incinerated. On your opponent\'s turn, their cue ball or struck ball only speeds up by 20% in the same direction.',
       },
       mikasa: {
@@ -946,19 +946,19 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'Shoot and Pull: Shoot normally. After the first hit, the cue ball is pulled toward the anchor, knocking aside balls in its path.',
           'Both options consume the skill. Balls near the cushion push the landing spot farther away.',
         ],
-        cooldown: '2 shots; an airborne pull that passes over another ball becomes 3 shots. Legally pot one of your own balls on any shot to instantly refresh the skill.',
+        cooldown: '2 shots; 3 if an airborne pull passes over another ball.',
       },
       celeste: {
         roleTag: 'Control',
         skillName: 'Acceleration Guide Belt',
         summary: 'Lay down a boost strip and send balls in the direction you choose.',
         bullets: [
-          'Activate the skill, choose the belt\'s position and direction, then shoot.',
-          'On the belt, the cue ball and balls it directly hits accelerate along the arrow and move toward the centreline. Other balls are only pulled toward the centreline. Balls roll normally after leaving the belt.',
-          'A belt starts at 85% of its full size. Each legally potted ball that was directly hit by the cue ball and travelled over the belt shrinks it to 90% of its current size, up to 3 times.',
-          'When your opponent\'s turn begins, the belt plays a roughly 0.8-second recharge animation and recovers one step from its last reduced size, up to its starting 85%. Both players can use it until your next turn begins.',
+          'Activate the skill to place the belt on the table and choose its direction before you shoot.',
+          'On the belt, the cue ball and the balls it directly hits this shot accelerate along the arrow and are pulled toward the centreline. Other balls are only pulled toward the centreline. Balls roll normally after leaving the belt.',
+          'Each legally pocketed ball that was hit by the cue ball on this shot and crossed the belt shrinks the belt to 90% of its current size, up to 3 times.',
+          'At the start of your opponent\'s turn, the belt recovers one size step. Both players can use it until your next turn begins, when it disappears.',
         ],
-        cooldown: '2 shots. Cooldown is frozen on the casting turn; afterwards each shot fired reduces it by 1 (including continuation shots after a pot), with no reduction at turn end.',
+        cooldown: '2 shots. Cooldown does not decrease on the turn you activate it.',
       },
     },
     hud: {

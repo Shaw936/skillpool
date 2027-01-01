@@ -64,6 +64,52 @@ check('every skill card has V4 metadata and a dedicated cooldown row, not cooldo
   }
 });
 
+check('cooldown rows keep the value and special rules, without repeating the default per-shot tick', () => {
+  const expected: Record<Locale, Record<CharacterId, string>> = {
+    zh: {
+      lawrence: '2 杆。技能杆合法打进己方球，立即刷新冷却。',
+      jebson: '4 杆。',
+      yun: '2 杆。',
+      rudeus: '2 杆。每合法打进一颗己方球，额外减少 1 杆冷却。',
+      esdeath: '3 杆。技能杆合法打进己方球，立即刷新冷却。',
+      reze: '4 杆。',
+      mikasa: '2 杆；空中拉回穿过其他球时为 3 杆。',
+      celeste: '2 杆。施放当回合不减少冷却。',
+    },
+    en: {
+      lawrence: '2 shots. Legally potting one of your own balls on the skill shot instantly refreshes the skill.',
+      jebson: '4 shots.',
+      yun: '2 shots.',
+      rudeus: '2 shots. Each legally potted ball from your group reduces the cooldown by 1 additional shot.',
+      esdeath: '3 shots. Legally potting one of your own balls on the skill shot instantly refreshes the skill.',
+      reze: '4 shots.',
+      mikasa: '2 shots; 3 if an airborne pull passes over another ball.',
+      celeste: '2 shots. Cooldown does not decrease on the turn you activate it.',
+    },
+  };
+  for (const locale of locales) {
+    for (const id of characters) {
+      assert.equal(TRANSLATIONS[locale].select[id].cooldown, expected[locale][id], `${locale}.${id} cooldown copy`);
+    }
+  }
+});
+
+check('Madeline describes rules only: no initial size or recharge animation details', () => {
+  const zh = TRANSLATIONS.zh.select.celeste;
+  const en = TRANSLATIONS.en.select.celeste;
+  const zhText = [...zh.bullets, zh.cooldown].join('\n');
+  const enText = [...en.bullets, en.cooldown].join('\n');
+  for (const banned of ['初始', '85%', '动画', '播放', '0.8 秒', '冻结']) {
+    assert.ok(!zhText.includes(banned), `zh Madeline copy should not mention implementation detail "${banned}"`);
+  }
+  for (const banned of ['initial size', 'starts at', '85%', 'animation', '0.8', 'frozen']) {
+    assert.ok(!enText.toLowerCase().includes(banned), `en Madeline copy should not mention implementation detail "${banned}"`);
+  }
+  assert.ok(zhText.includes('缩至当前尺寸的 90%') && zhText.includes('最多缩小 3 次'));
+  assert.ok(enText.includes('shrinks the belt to 90% of its current size') && enText.includes('up to 3 times'));
+  assert.ok(zhText.includes('回充一档') && enText.includes('recovers one size step'));
+});
+
 function compactZh(text: string): string {
   return text
     .replace(/玩家\s*[12]/g, '')
