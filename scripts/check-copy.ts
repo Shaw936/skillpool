@@ -100,6 +100,7 @@ function sampleBanners(locale: Locale): string[] {
     b.rudeusCooldownRefreshed,
     b.rudeusCooldownReduced(1),
     b.rudeusCueSelected(p1),
+    b.rudeusCueSelected(p1, true),
     b.esdeathFired,
     b.esdeathCooldownRefreshed,
     b.rezeFired,

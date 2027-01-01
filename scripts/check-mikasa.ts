@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { GAME_CONFIG } from '../src/config/gameConfig';
-import { computeMikasaGrappleTarget } from '../src/engine/physics';
+import {
+  computeMikasaGrappleTarget,
+  computeMikasaGrappleTargetWithOffset,
+} from '../src/engine/physics';
 import {
   findMikasaLandingSpot,
   findNearestValidSpot,
@@ -98,6 +101,35 @@ check('multiple or slightly inward rail blockers still keep their enlarged clear
     distance(landing, inwardByHalfFade) >= baseClearance + railBlockerExtraClearance / 2 - 1e-9,
     'landing must respect the partially faded rail blocker'
   );
+});
+
+check('Mikasa grapple anchor rolls at most ±6° when planted, never in previews', () => {
+  const origin = { x: 200, y: 250 };
+  const aimAngle = 0;
+  const exact = computeMikasaGrappleTarget(origin, aimAngle);
+  const center = computeMikasaGrappleTargetWithOffset(origin, aimAngle, () => 0.5);
+  assert.equal(center.appliedDeviationDeg, 0);
+  assert.deepEqual(center.anchorPoint, exact.anchorPoint);
+  assert.deepEqual(center.stopPoint, exact.stopPoint);
+  assert.deepEqual(center.dir, exact.dir);
+
+  const maxDeviation = GAME_CONFIG.skills.mikasa.grappleAngleDeviationDeg;
+  assert.equal(maxDeviation, 6);
+  const low = computeMikasaGrappleTargetWithOffset(origin, aimAngle, () => 0);
+  const high = computeMikasaGrappleTargetWithOffset(origin, aimAngle, () => 1);
+  assert.equal(low.appliedDeviationDeg, -maxDeviation);
+  assert.equal(high.appliedDeviationDeg, maxDeviation);
+  assert.ok(Math.abs(Math.atan2(low.dir.y, low.dir.x) * 180 / Math.PI + maxDeviation) < 1e-9);
+  assert.ok(Math.abs(Math.atan2(high.dir.y, high.dir.x) * 180 / Math.PI - maxDeviation) < 1e-9);
+  assert.ok(low.anchorPoint.y < exact.anchorPoint.y, 'negative roll lands above the straight aim point');
+  assert.ok(high.anchorPoint.y > exact.anchorPoint.y, 'positive roll lands below the straight aim point');
+
+  for (const roll of [0.1, 0.25, 0.75, 0.9]) {
+    const target = computeMikasaGrappleTargetWithOffset(origin, aimAngle, () => roll);
+    assert.ok(Math.abs(target.appliedDeviationDeg) <= maxDeviation + 1e-9);
+    const landedDeg = Math.atan2(target.dir.y, target.dir.x) * 180 / Math.PI;
+    assert.ok(Math.abs(landedDeg - target.appliedDeviationDeg) < 1e-9);
+  }
 });
 
 console.log(`\nMikasa checks passed: ${passed}`);

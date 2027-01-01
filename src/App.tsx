@@ -830,11 +830,7 @@ function PlayerHudCard({
               <div className="text-slate-400">
                 {skill.cooldownRemaining === 0 ? (
                   <span className="text-emerald-300">
-                    {th.jebsonReady(
-                      snookerScore !== undefined
-                        ? GAME_CONFIG.skills.jebson.snookerCooldownShots
-                        : GAME_CONFIG.skills.jebson.cooldownShots
-                    )}
+                    {th.jebsonReady(GAME_CONFIG.skills.jebson.cooldownShots)}
                   </span>
                 ) : (
                   <span className="text-amber-300">

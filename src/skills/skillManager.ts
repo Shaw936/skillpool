@@ -7,6 +7,7 @@ import type {
   PlayerId,
   PlayerSkillState,
   RuleMode,
+  Vec2,
 } from '../types/game';
 
 export interface ShotExecutionParams {
@@ -176,6 +177,44 @@ export function reduceRudeusCooldown(
   };
 }
 
+export type RudeusCueChoice =
+  | { kind: 'main' }
+  | { kind: 'clone'; index: number };
+
+export interface RudeusCueSelectionResult {
+  cue: Vec2;
+  remainingClones: Vec2[];
+  vanished: Vec2[];
+}
+
+/**
+ * Resolves the second-stage cue-ball choice. Choosing a clone promotes it to the
+ * real cue ball, removes the old cue ball, and keeps every other clone in place.
+ * Choosing the original cue ball clears all remaining clones.
+ */
+export function resolveRudeusCueSelection(
+  mainPos: Vec2,
+  savedClones: Vec2[],
+  choice: RudeusCueChoice
+): RudeusCueSelectionResult | null {
+  if (choice.kind === 'main') {
+    return {
+      cue: { ...mainPos },
+      remainingClones: [],
+      vanished: savedClones.map((p) => ({ ...p })),
+    };
+  }
+  const chosen = savedClones[choice.index];
+  if (!chosen) return null;
+  return {
+    cue: { ...chosen },
+    remainingClones: savedClones
+      .filter((_, index) => index !== choice.index)
+      .map((p) => ({ ...p })),
+    vanished: [{ ...mainPos }],
+  };
+}
+
 /** Reze leaves a passive bomb after legal scoring, but never on a shot where the missile burned a ball. */
 export function shouldSpawnRezeBomb(input: {
   characterId: CharacterId;
@@ -233,13 +272,10 @@ export function refreshEsdeathCooldown(skill: PlayerSkillState): PlayerSkillStat
  */
 export function onShotFiredSkillUpdate(
   skill: PlayerSkillState,
-  ruleMode: RuleMode = 'eight_ball',
+  _ruleMode: RuleMode = 'eight_ball',
   castThisTurn = false
 ): PlayerSkillState {
-  const maxCooldown =
-    skill.characterId === 'jebson' && ruleMode === 'snooker'
-      ? GAME_CONFIG.skills.jebson.snookerCooldownShots
-      : GAME_CONFIG.skills[skill.characterId].cooldownShots;
+  const maxCooldown = GAME_CONFIG.skills[skill.characterId].cooldownShots;
 
   if (skill.isArmed) {
     return {

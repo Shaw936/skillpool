@@ -1784,6 +1784,26 @@ export function computeMikasaGrappleTarget(
   return { anchorPoint, stopPoint, dir: { x: dx, y: dy } };
 }
 
+/**
+ * Rolls the one-shot grapple anchor deviation. The roll happens only when the
+ * anchor is planted; the previewed aim ray stays exact and online peers receive
+ * the resulting anchor/stop points directly.
+ */
+export function computeMikasaGrappleTargetWithOffset(
+  origin: Vec2,
+  angleRad: number,
+  randFn: () => number = Math.random
+): { anchorPoint: Vec2; stopPoint: Vec2; dir: Vec2; appliedDeviationDeg: number } {
+  const maxDeviationDeg = GAME_CONFIG.skills.mikasa.grappleAngleDeviationDeg;
+  const roll = Math.max(0, Math.min(1, randFn()));
+  const appliedDeviationDeg = (roll * 2 - 1) * maxDeviationDeg;
+  const target = computeMikasaGrappleTarget(
+    origin,
+    angleRad + (appliedDeviationDeg * Math.PI) / 180
+  );
+  return { ...target, appliedDeviationDeg };
+}
+
 export interface MikasaGrappleStepResult {
   latchedThisStep: boolean;
   finished: boolean;

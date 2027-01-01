@@ -1,6 +1,6 @@
 # HANDOFF
 
-> 最后更新：2026-12-31。新对话先读这里；选角文案细稿见 `docs/角色选角文案.md`，实际运行状态以 `git status -sb` 和当前源码为准。
+> 最后更新：2027-01-01。新对话先读这里；选角文案细稿见 `docs/角色选角文案.md`，实际运行状态以 `git status -sb` 和当前源码为准。
 
 ## 当前状态
 
@@ -9,6 +9,13 @@
 - 当前已并入远端 2v2 联机更新（`42fb64f`、`6b3a6b4`，基于 `1262c1e`），并保留跳球/杰布森/播报/精彩球/技能飘字优化；提交与推送记录见 `git log`。
 
 ## 最近关键决定
+
+### 雷赛/鲁迪乌斯/杰布森/三笠平衡调整（2027-01-01）
+- 雷赛：同时存在的被动桌雷上限 `maxActiveBombsPerPlayer` 3 → 2；主动导弹冷却 `cooldownShots` 3 → 4。`shouldSpawnRezeBomb` 仍用配置判上限。
+- 杰布森：冷却双模式统一为 4 杆；移除 `jebson.snookerCooldownShots`、文案的 `snookerCooldown` 与 HUD 分支，`onShotFiredSkillUpdate` 统一取 `GAME_CONFIG.skills[characterId].cooldownShots`。
+- 鲁迪乌斯：二段选择新增 `resolveRudeusCueSelection`。选原母球时其余分身消失（原行为）；选分身时只让旧母球消失、被选分身成为母球，其余分身保留原位，并在后续回合仍可作为候选。通过 `rudeusChoiceResolvedRef` 保证每回合只选择一次，选完后其余分身不再显示选择环。联机 `rudeus_select_cue` 新增可选 `choseClone` / `remainingClones`，远端按新语义保留其余分身；旧消息缺字段时回退原清空行为。选中横幅区分「已选分身 / 已选本体」，中英文选角文案已同步。
+- 三笠：新增 `mikasa.grappleAngleDeviationDeg = 6` 与 `computeMikasaGrappleTargetWithOffset`。第一次按技能钉锚点时按对称 ±6° 随机偏移一次并同步实际 `anchorPoint/stopPoint/dir`；瞄准预览仍显示精确方向，空中拉回与击球后拉回均使用已钉下的偏移锚点，双方判定一致。
+- 验证（2027-01-01）：`tsc -b`、`npm run check` 全量通过（`check-skill-pot` 37 项、`check-mikasa` 5 项、`check-copy` 4 项等）、`npm run build` 通过；无头 Chrome 对生产构建跑 22 项文案/模式/移动横屏溢出检查通过，0 页面错误。**尚未做真实双端联机对局目检。**
 
 ### 鲁迪乌斯增强 / 劳伦斯与瑞兹削弱 / 斯诺克多红球核查（2026-12-31）
 - 鲁迪乌斯：三重分身施放杆在 8 球与斯诺克中忽略“母球洗袋”和“首次撞错球”两类犯规（不扣分、不计犯规）；其他犯规（空杆、无进球无碰库、斯诺克误进非目标球等）仍照常判罚。洗袋且无其他犯规时，本体母球按劳伦斯同款逻辑在袋口旁重生，不进入自由球；CD 3 → 2 杆（每合法打进一颗己方球仍减 1 杆）。`check-rules` 新增 8 球（含开放球台）和斯诺克（打红 / 打彩 / 清彩）回归。

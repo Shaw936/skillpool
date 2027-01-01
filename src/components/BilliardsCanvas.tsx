@@ -13,6 +13,7 @@ import {
 import {
   areAnyBallsMoving,
   computeMikasaGrappleTarget,
+  computeMikasaGrappleTargetWithOffset,
   computeShotModeParams,
   createEmptyShotTelemetry,
   createSeededRandom,
@@ -99,6 +100,7 @@ import {
   reduceRudeusCooldown,
   refreshEsdeathCooldown,
   refreshLawrenceCooldown,
+  resolveRudeusCueSelection,
   shouldSpawnRezeBomb,
   toggleSkillArmed,
 } from '../skills/skillManager';
@@ -484,6 +486,8 @@ export function BilliardsCanvas({
   const isRudeusShotRef = useRef(false);
   /** Surviving Rudeus clone cue-ball resting spots preserved until Rudeus's next turn (per player) */
   const rudeusSavedClonesRef = useRef<Record<PlayerId, Vec2[]>>({ 1: [], 2: [] });
+  /** True after Rudeus has made his one cue-ball choice for the current turn. */
+  const rudeusChoiceResolvedRef = useRef<Record<PlayerId, boolean>>({ 1: false, 2: false });
   /** Esdeath preview-selected pocket ID (0..5) before releasing an armed Frost Domain shot */
   const esdeathSelectedPocketRef = useRef<number | null>(null);
   /** Active Esdeath Frost Domain state (persists until opponent's next turn ends) */
@@ -498,7 +502,7 @@ export function BilliardsCanvas({
   const meltingFrostRef = useRef<{ domain: FrostDomainState; life: number; maxLife: number } | null>(null);
   /** True while Reze's Bomb Missile is flying and has not yet detonated on its first object ball */
   const rezeMissileArmedRef = useRef(false);
-  /** Active passive Reze table bombs (up to 3 per Reze player) */
+  /** Active passive Reze table bombs (up to maxActiveBombsPerPlayer per Reze player) */
   const rezeBombsRef = useRef<RezeBombState[]>([]);
   const rezeBombNextIdRef = useRef(1);
   /** Active burning-to-ash ball incineration animations */
@@ -604,7 +608,8 @@ export function BilliardsCanvas({
     return (
       matchRef.current.phase === 'aiming' &&
       skillsRef.current[cur].characterId === 'rudeus' &&
-      rudeusSavedClonesRef.current[cur].length > 0
+      rudeusSavedClonesRef.current[cur].length > 0 &&
+      !rudeusChoiceResolvedRef.current[cur]
     );
   };
 
@@ -805,6 +810,7 @@ export function BilliardsCanvas({
     isYunShotRef.current = false;
     isRudeusShotRef.current = false;
     rudeusSavedClonesRef.current = { 1: [], 2: [] };
+    rudeusChoiceResolvedRef.current = { 1: false, 2: false };
     esdeathSelectedPocketRef.current = null;
     isLayingIceRef.current = false;
     frostDomainRef.current = null;
@@ -1215,7 +1221,7 @@ export function BilliardsCanvas({
 
         if (!mikasaAnchorRef.current) {
           if (currentSkill.cooldownRemaining > 0) return;
-          const target = computeMikasaGrappleTarget(
+          const target = computeMikasaGrappleTargetWithOffset(
             { x: cueBall.x, y: cueBall.y },
             aimRef.current.angle
           );
@@ -1677,6 +1683,7 @@ export function BilliardsCanvas({
           2: (payload.rudeusSavedClones[2] ?? []).map((p) => ({ ...p })),
         };
       }
+      rudeusChoiceResolvedRef.current = { 1: false, 2: false };
       rezeMissileArmedRef.current = false;
       mikasaGrappleRef.current = null;
       mikasaAnchorRef.current = null;
@@ -1694,6 +1701,10 @@ export function BilliardsCanvas({
         payload.match.phase !== 'game_over';
       if (turnStarted) {
         celesteCastThisTurnRef.current = false;
+        rudeusChoiceResolvedRef.current = {
+          ...rudeusChoiceResolvedRef.current,
+          [payload.match.currentPlayer]: false,
+        };
       }
 
       const scaleTransitions = computeConveyorScaleTransitions(
@@ -1765,12 +1776,17 @@ export function BilliardsCanvas({
       const cue = ballsRef.current.find((b) => b.id === 0);
       const saved = rudeusSavedClonesRef.current[payload.playerId] ?? [];
       const vanishPoints: Vec2[] = [];
+      const choseClone = payload.choseClone === true;
       if (cue && !cue.pocketed && Math.hypot(cue.x - payload.x, cue.y - payload.y) > 4) {
         vanishPoints.push({ x: cue.x, y: cue.y });
       }
-      for (const c of saved) {
-        if (Math.hypot(c.x - payload.x, c.y - payload.y) > 4) {
-          vanishPoints.push(c);
+      // Choosing a clone keeps the unchosen clones in place. Choosing the original
+      // (or receiving a legacy payload without choseClone) clears every clone.
+      if (!choseClone) {
+        for (const c of saved) {
+          if (Math.hypot(c.x - payload.x, c.y - payload.y) > 4) {
+            vanishPoints.push(c);
+          }
         }
       }
       if (cue && !cue.pocketed) {
@@ -1800,7 +1816,17 @@ export function BilliardsCanvas({
       });
       rudeusSavedClonesRef.current = {
         ...rudeusSavedClonesRef.current,
-        [payload.playerId]: [],
+        [payload.playerId]:
+          choseClone
+            ? (payload.remainingClones ??
+                saved.filter(
+                  (c) => Math.hypot(c.x - payload.x, c.y - payload.y) > 4
+                )).map((p) => ({ ...p }))
+            : [],
+      };
+      rudeusChoiceResolvedRef.current = {
+        ...rudeusChoiceResolvedRef.current,
+        [payload.playerId]: true,
       };
       soundEngine.playSkillToggle('rudeus', true);
       pushHudSnapshot();
@@ -1939,6 +1965,7 @@ export function BilliardsCanvas({
           2: (onlineSession.initialRudeusSavedClones[2] ?? []).map((p) => ({ ...p })),
         }
       : { 1: [], 2: [] };
+    rudeusChoiceResolvedRef.current = { 1: false, 2: false };
     esdeathSelectedPocketRef.current = null;
     isLayingIceRef.current = false;
     frostDomainRef.current = onlineSession?.initialFrostDomain ?? null;
@@ -2090,15 +2117,20 @@ export function BilliardsCanvas({
           if (isRudeusChoicePendingForCurrentTurn()) {
             const savedClones = rudeusSavedClonesRef.current[cur];
             const cue = ballsRef.current.find((b) => b.id === 0);
-            const candidates: Array<{ x: number; y: number; isMain: boolean }> = [];
+            const candidates: Array<{
+              x: number;
+              y: number;
+              isMain: boolean;
+              cloneIndex?: number;
+            }> = [];
             if (cue && !cue.pocketed) {
               candidates.push({ x: cue.x, y: cue.y, isMain: true });
             }
-            for (const c of savedClones) {
-              candidates.push({ x: c.x, y: c.y, isMain: false });
-            }
+            savedClones.forEach((c, cloneIndex) => {
+              candidates.push({ x: c.x, y: c.y, isMain: false, cloneIndex });
+            });
 
-            let chosen: { x: number; y: number; isMain: boolean } | null = null;
+            let chosen: (typeof candidates)[number] | null = null;
             let bestDist = 48; // Generous ≥44px touch radius
             for (const cand of candidates) {
               const d = Math.hypot(pt.x - cand.x, pt.y - cand.y);
@@ -2122,20 +2154,26 @@ export function BilliardsCanvas({
               const finalPos = overlaps
                 ? findNearestValidSpot({ x: chosen.x, y: chosen.y }, ballsRef.current, 0)
                 : { x: chosen.x, y: chosen.y };
+              const selection = resolveRudeusCueSelection(
+                { x: cue.x, y: cue.y },
+                savedClones,
+                chosen.isMain
+                  ? { kind: 'main' }
+                  : { kind: 'clone', index: chosen.cloneIndex ?? -1 }
+              );
+              if (!selection) return true;
 
-              // Vanish the other 1-2 cue balls with cyan bursts
-              for (const cand of candidates) {
-                if (cand !== chosen) {
-                  particlesRef.current.push(...spawnCloneBurst({ x: cand.x, y: cand.y }));
-                  impactRingsRef.current.push({
-                    x: cand.x,
-                    y: cand.y,
-                    life: 0.3,
-                    maxLife: 0.3,
-                    maxRadius: 34,
-                    color: '#2dd4bf',
-                  });
-                }
+              // Choosing a clone removes only the old cue ball; other clones stay put.
+              for (const vp of selection.vanished) {
+                particlesRef.current.push(...spawnCloneBurst(vp));
+                impactRingsRef.current.push({
+                  x: vp.x,
+                  y: vp.y,
+                  life: 0.3,
+                  maxLife: 0.3,
+                  maxRadius: 34,
+                  color: '#2dd4bf',
+                });
               }
 
               cue.x = finalPos.x;
@@ -2152,12 +2190,16 @@ export function BilliardsCanvas({
               });
               rudeusSavedClonesRef.current = {
                 ...rudeusSavedClonesRef.current,
-                [cur]: [],
+                [cur]: selection.remainingClones,
+              };
+              rudeusChoiceResolvedRef.current = {
+                ...rudeusChoiceResolvedRef.current,
+                [cur]: true,
               };
               const b = TRANSLATIONS[localeRef.current].banners;
               matchRef.current = {
                 ...matchRef.current,
-                bannerText: b.rudeusCueSelected(matchRef.current.players[cur].name),
+                bannerText: b.rudeusCueSelected(matchRef.current.players[cur].name, !chosen.isMain),
                 bannerTone: 'info',
               };
               soundEngine.playSkillToggle('rudeus', true);
@@ -2166,6 +2208,8 @@ export function BilliardsCanvas({
                   playerId: cur,
                   x: finalPos.x,
                   y: finalPos.y,
+                  choseClone: !chosen.isMain,
+                  remainingClones: selection.remainingClones,
                 });
               }
               pushHudSnapshot();
@@ -3144,6 +3188,10 @@ export function BilliardsCanvas({
             ...rudeusSavedClonesRef.current,
             [rudeusShooterId]: survivingClones,
           };
+          rudeusChoiceResolvedRef.current = {
+            ...rudeusChoiceResolvedRef.current,
+            [rudeusShooterId]: false,
+          };
         }
         // Remove temporary Rudeus clone cue balls cleanly before rule evaluation & online snapshot sync
         removeCloneBalls(ballsRef.current);
@@ -3633,6 +3681,10 @@ export function BilliardsCanvas({
             matchRef.current.phase !== 'game_over'
           ) {
             celesteCastThisTurnRef.current = false;
+            rudeusChoiceResolvedRef.current = {
+              ...rudeusChoiceResolvedRef.current,
+              [matchRef.current.currentPlayer]: false,
+            };
           }
 
           // Esdeath Frost Domain lifecycle: persists through Esdeath's streak AND opponent's entire turn,

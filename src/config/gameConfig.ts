@@ -158,8 +158,6 @@ export const GAME_CONFIG = {
       title: '策略型 · 轨迹洞察',
       /** Cooldown in own shots/turns after activation (8-Ball) */
       cooldownShots: 4,
-      /** Cooldown in own shots/turns after activation in Snooker mode */
-      snookerCooldownShots: 5,
       /** Ready at match start */
       initialCooldown: 0,
       /** Cue ball cushion bounces shown */
@@ -229,7 +227,7 @@ export const GAME_CONFIG = {
       name: 'Reze',
       title: '爆破型 · 炸弹导弹与定时炸弹',
       /** Cooldown in own shots/turns after firing Bomb Missile */
-      cooldownShots: 3,
+      cooldownShots: 4,
       /** Ready at match start */
       initialCooldown: 0,
       /** Massive radial shockwave radius (px) centered on the incinerated first-hit ball */
@@ -243,7 +241,7 @@ export const GAME_CONFIG = {
       /** Passive table bomb collision/visual radius (px) */
       bombRadius: 15,
       /** Maximum active passive bombs per Reze player on the table simultaneously */
-      maxActiveBombsPerPlayer: 3,
+      maxActiveBombsPerPlayer: 2,
       /** Duration (seconds) of the ball burning-to-ash incineration animation */
       incinerationAnimDuration: 1.0,
       /** Speed multiplier when a cue ball, clone, or non-owned ball touches a passive bomb (+20%, same direction) */
@@ -269,6 +267,8 @@ export const GAME_CONFIG = {
       railBlockerExtraClearance: 14,
       /** Inward distance from the cushion over which the extra clearance fades to zero (px) */
       railBlockerFadeDistance: 28,
+      /** Maximum random angular deviation (±degrees) when planting the grapple anchor */
+      grappleAngleDeviationDeg: 6,
     },
     celeste: {
       id: 'celeste' as const,

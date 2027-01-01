@@ -21,6 +21,7 @@ import {
   applyShotSkillUpdate,
   createInitialSkillState,
   isRezeBombBurnBall,
+  resolveRudeusCueSelection,
   shouldSpawnRezeBomb,
 } from '../src/skills/skillManager';
 import type {
@@ -736,6 +737,57 @@ check('Rudeus and Lawrence balance config: CD 2 and max pocket scale 1.35', () =
   assert.equal(afterOne.cooldownRemaining, 1);
   const afterTwo = applyShotSkillUpdate(afterOne, 'eight_ball', false, null).skill;
   assert.equal(afterTwo.cooldownRemaining, 0);
+});
+
+check('balance config: Reze cap 2 / CD 4, Jebson unified CD 4, Rudeus clone choice keeps other clones', () => {
+  assert.equal(GAME_CONFIG.skills.reze.maxActiveBombsPerPlayer, 2);
+  assert.equal(GAME_CONFIG.skills.reze.cooldownShots, 4);
+  assert.equal(GAME_CONFIG.skills.jebson.cooldownShots, 4);
+  for (const mode of ['eight_ball', 'snooker'] as const) {
+    const fired = applyShotSkillUpdate(
+      { ...createInitialSkillState('jebson'), isArmed: true },
+      mode,
+      false,
+      'jebson'
+    ).skill;
+    assert.equal(fired.cooldownRemaining, 4, `Jebson ${mode} cooldown`);
+  }
+  const rezeFired = applyShotSkillUpdate(
+    { ...createInitialSkillState('reze'), isArmed: true },
+    'eight_ball',
+    false,
+    'reze'
+  ).skill;
+  assert.equal(rezeFired.cooldownRemaining, 4, 'Reze missile cooldown');
+
+  const main = { x: 100, y: 100 };
+  const clones = [
+    { x: 80, y: 100 },
+    { x: 120, y: 100 },
+  ];
+  const picked = resolveRudeusCueSelection(main, clones, { kind: 'clone', index: 0 });
+  assert.deepEqual(picked?.cue, clones[0], 'chosen clone becomes the cue ball');
+  assert.deepEqual(picked?.remainingClones, [clones[1]], 'the other clone keeps its position');
+  assert.deepEqual(picked?.vanished, [main], 'only the old cue ball disappears');
+
+  const pickedAgain = resolveRudeusCueSelection(
+    picked!.cue,
+    picked!.remainingClones,
+    { kind: 'clone', index: 0 }
+  );
+  assert.deepEqual(pickedAgain?.cue, clones[1]);
+  assert.deepEqual(pickedAgain?.remainingClones, []);
+  assert.deepEqual(pickedAgain?.vanished, [clones[0]]);
+
+  const keptMain = resolveRudeusCueSelection(main, clones, { kind: 'main' });
+  assert.deepEqual(keptMain?.cue, main);
+  assert.deepEqual(keptMain?.remainingClones, []);
+  assert.deepEqual(keptMain?.vanished, clones);
+  assert.equal(
+    resolveRudeusCueSelection(main, clones, { kind: 'clone', index: 5 }),
+    null,
+    'an invalid clone index is rejected'
+  );
 });
 
 check('Reze passive burn ownership: only Reze turn burns; opponent turn always boosts', () => {

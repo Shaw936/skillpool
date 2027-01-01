@@ -246,6 +246,10 @@ export interface RealtimeBroadcastMap {
     playerId: PlayerId;
     x: number;
     y: number;
+    /** True when the chosen candidate was a clone; omitted by older clients. */
+    choseClone?: boolean;
+    /** Unchosen clones that stay available after selecting a clone. */
+    remainingClones?: Vec2[];
   };
   /** Lightweight heartbeat/heal ping to re-sync Presence after silent WebSocket reconnects */
   presence_ping: {

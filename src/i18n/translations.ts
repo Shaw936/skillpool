@@ -323,7 +323,7 @@ export interface Translations {
     rudeusFired: string;
     rudeusCooldownRefreshed: string;
     rudeusCooldownReduced: (n: number) => string;
-    rudeusCueSelected: (name: string) => string;
+    rudeusCueSelected: (name: string, choseClone?: boolean) => string;
     esdeathFired: string;
     esdeathCooldownRefreshed: string;
     rezeFired: string;
@@ -437,7 +437,6 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '技能开启后不可取消。',
         ],
         cooldown: '4 杆，出杆后开始计算。',
-        snookerCooldown: '5 杆，出杆后开始计算。',
       },
       yun: {
         roleTag: '幻影型',
@@ -460,7 +459,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '开启技能后，母球左右各生成一个分身，以相同的速度和方向一起击出。位置被挡住时，可能少生成分身。',
           '本体与分身彼此不碰撞，分身进袋不算犯规。',
           '施放分身球的这一杆，母球进袋或首次撞错球不判犯规、不扣分；若无其他犯规，进袋的母球会在袋口旁重新出现。',
-          '下次出杆前，可以从本体和剩余分身中任选一颗作为母球，其余分身消失。',
+          '下次出杆前，可以从本体和剩余分身中任选一颗作为母球；选择分身时只替换原母球，其余分身保留原位，选择本体则其余分身消失。',
         ],
         cooldown: '2 杆。每合法打进一颗己方球，冷却减少 1 杆。',
       },
@@ -481,11 +480,11 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         summary: '有些球，不一定非要打进袋里。',
         bullets: [
           '主动：本杆母球化为导弹，消除首次撞到的球（黑八除外），并震开周围的球。导弹消除的球不计入连击，也不会带来续杆。',
-          '被动：合法得分后在台面留下一颗炸弹，每杆最多生成一颗，同时最多存在 3 颗；导弹烧毁不生成新桌雷。',
+          '被动：合法得分后在台面留下一颗炸弹，每杆最多生成一颗，同时最多存在 2 颗；导弹烧毁不生成新桌雷。',
           '母球碰到炸弹时速度提升 20%；自己回合中，己方球碰到炸弹会被消除并正常得分，可计入连击。',
           '其他球碰到炸弹不会改变方向，只会沿原方向加速 20%；对手也可以主动利用。',
         ],
-        cooldown: '主动技能 3 杆。',
+        cooldown: '主动技能 4 杆。',
         snookerNote: '斯诺克：导弹可以消除任何目标球。自己回合中，任意非母球碰到炸弹都会被消除；对手回合中，母球或受击球碰到炸弹只会沿原方向加速 20%。',
       },
       mikasa: {
@@ -496,7 +495,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           '开启技能，在瞄准方向的库边放置一个钩索锚点。',
           '空中拉回：再次使用技能，母球越过其他球飞向锚点，不消耗出杆机会。',
           '击球后拉回：直接出杆，首次撞球后母球沿台面拉向锚点，撞开沿途的球。',
-          '两种用法均消耗技能；库边球会让落点避让范围更大。',
+          '两种用法均消耗技能；库边球会让落点避让范围更大，钩爪落点有最大 ±6° 的随机偏移。',
         ],
         cooldown: '2 杆。任意一杆合法打进己方球均可刷新技能。',
       },
@@ -546,7 +545,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusActiveBtn: '分身就绪 (Q取消)',
       rudeusActivateBtn: '激活分身 (Q)',
       toastRudeusRefreshed: '分身就绪！',
-      rudeusPickCuePrompt: '点击任意一颗母球作为本体（其余两颗将消失）',
+      rudeusPickCuePrompt: '点击选择母球：选分身只替换母球并保留其余分身',
       esdeathSkillHeader: '冰霜领域',
       esdeathReady: () => '已就绪',
       esdeathActiveBtn: '取消冰霜 (Q)',
@@ -794,7 +793,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusFired: '三重分身！双分身齐发',
       rudeusCooldownRefreshed: '分身就绪',
       rudeusCooldownReduced: (n) => `分身冷却 -${n}`,
-      rudeusCueSelected: (name) => `${name} 已选本体`,
+      rudeusCueSelected: (name, choseClone = false) =>
+        choseClone ? `${name} 已选分身` : `${name} 已选本体`,
       esdeathFired: '冰霜领域！寒冰路径',
       esdeathCooldownRefreshed: '冰霜就绪',
       rezeFired: '炸弹导弹！首撞烧毁',
@@ -886,7 +886,6 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'Once activated, the skill cannot be cancelled.',
         ],
         cooldown: '4 shots, starting after your shot.',
-        snookerCooldown: '5 shots, starting after your shot.',
       },
       yun: {
         roleTag: 'Phantom',
@@ -909,7 +908,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'Activate the skill to spawn a clone on each side of the cue ball, launching all three at the same speed and direction. Blocked spots may prevent clones from spawning.',
           'The original cue ball and its clones never collide with one another. Pocketing a clone isn\'t a foul.',
           'On the shot where you activate Triple Split, scratching or striking the wrong ball first is not a foul and gives no penalty; with no other foul, a pocketed original cue ball reappears beside the pocket.',
-          'Before your next shot, choose the original or any surviving clone as your cue ball. The others disappear.',
+          'Before your next shot, choose the original or a surviving clone as your cue ball. Choosing a clone replaces only the original and keeps the other clones in place; choosing the original removes all clones.',
         ],
         cooldown: '2 shots. Each legally potted ball from your group reduces the cooldown by 1 shot.',
       },
@@ -930,11 +929,11 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         summary: 'Not every ball needs to go into a pocket.',
         bullets: [
           'Active: Turn the cue ball into a missile for this shot. It destroys the first ball it hits, except the 8-ball, and blasts nearby balls away. Missile eliminations do not count toward your streak or grant another shot.',
-          'Passive: Legal scoring leaves one bomb per shot, with up to 3 bombs on the table at once. Missile burns do not plant a new bomb.',
+          'Passive: Legal scoring leaves one bomb per shot, with up to 2 bombs on the table at once. Missile burns do not plant a new bomb.',
           'The cue ball gains 20% speed when touching a bomb. On your turn, your own balls touching a bomb are incinerated for points and count toward your streak as normal.',
           'Other balls touching a bomb keep their direction and only speed up by 20%, so opponents can use bombs too.',
         ],
-        cooldown: '3 shots for the active skill.',
+        cooldown: '4 shots for the active skill.',
         snookerNote: 'Snooker: The missile can destroy any object ball. On your turn, any non-cue object ball touching a bomb is incinerated. On your opponent\'s turn, their cue ball or struck ball only speeds up by 20% in the same direction.',
       },
       mikasa: {
@@ -945,7 +944,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
           'Activate the skill to place a grapple anchor on the cushion you\'re aiming at.',
           'Airborne Pull: Activate the skill again to fly over other balls toward the anchor without using up your shot.',
           'Shoot and Pull: Shoot normally. After the first hit, the cue ball is pulled toward the anchor, knocking aside balls in its path.',
-          'Both options consume the skill. Balls near the cushion push the landing spot farther away.',
+          'Both options consume the skill. Balls near the cushion push the landing spot farther away, and the grapple landing point has up to ±6° of random offset.',
         ],
         cooldown: '2 shots. Legally pot one of your own balls on any shot to instantly refresh the skill.',
       },
@@ -995,7 +994,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusActiveBtn: 'Split On (Q)',
       rudeusActivateBtn: 'Triple Split (Q)',
       toastRudeusRefreshed: 'SPLIT READY!',
-      rudeusPickCuePrompt: 'Tap any cue ball to make it the real cue ball (others vanish)',
+      rudeusPickCuePrompt: 'Tap a cue ball: choosing a clone keeps the other clones',
       esdeathSkillHeader: 'Frost Domain',
       esdeathReady: () => 'Ready',
       esdeathActiveBtn: 'Cancel Frost (Q)',
@@ -1244,7 +1243,8 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       rudeusFired: 'Triple Split! Two clones launch',
       rudeusCooldownRefreshed: 'Split ready',
       rudeusCooldownReduced: (n) => `Split cooldown -${n}`,
-      rudeusCueSelected: (name) => `${name} chose the real cue`,
+      rudeusCueSelected: (name, choseClone = false) =>
+        choseClone ? `${name} chose the clone` : `${name} chose the real cue`,
       esdeathFired: 'Frost Domain! Ice path set',
       esdeathCooldownRefreshed: 'Frost ready',
       rezeFired: 'Bomb Missile! First hit burns',
