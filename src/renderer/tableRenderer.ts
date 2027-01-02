@@ -46,7 +46,14 @@ import type {
   TrajectoryPreview,
   Vec2,
   WeaverLinkState,
+  WeaverThreadBurst,
 } from '../types/game';
+import {
+  getWeaverThreadBurstFrame,
+  getWeaverThreadConnectionFrame,
+  WEAVER_THREAD_BURST_SEC,
+  WEAVER_THREAD_STEADY_WIDTH,
+} from './weaverThreadEffect';
 
 export interface CueStrikeFollowThrough {
   origin: Vec2;
@@ -99,6 +106,10 @@ export interface RenderOptions {
   esdeathPreviewPocketId?: number | null;
   /** Weaver: in-progress ball picks or committed two-ball link (also shown to opponents) */
   weaverLink?: WeaverLinkState | null;
+  /** performance.now() timestamp when a two-ball link was newly completed (local-only animation) */
+  weaverConnectStartedAt?: number | null;
+  /** Short local-only light-travel / dissolving-thread effects after a reverse impulse */
+  weaverThreadBursts?: WeaverThreadBurst[];
   /** True while Reze's Bomb Missile is armed (aiming) or flying (before first hit) */
   isRezeMissile?: boolean;
   /** Active passive Reze table bombs on the felt */
@@ -170,6 +181,8 @@ export function renderBilliardsScene(
     isEsdeathPickingPocket = false,
     esdeathPreviewPocketId = null,
     weaverLink = null,
+    weaverConnectStartedAt = null,
+    weaverThreadBursts = [],
     isRezeMissile = false,
     rezeBombs = [],
     incinerations = [],
@@ -192,6 +205,12 @@ export function renderBilliardsScene(
   } = options;
 
   const { railWidth, playWidth, playHeight } = GAME_CONFIG.table;
+  const effectNowMs = performance.now();
+  const effectNowSec = effectNowMs / 1000;
+  const weaverConnectElapsedSec =
+    weaverLink && weaverConnectStartedAt !== null
+      ? Math.max(0, (effectNowMs - weaverConnectStartedAt) / 1000)
+      : null;
 
   ctx.save();
   ctx.clearRect(0, 0, TOTAL_CANVAS_WIDTH, TOTAL_CANVAS_HEIGHT);
@@ -296,7 +315,16 @@ export function renderBilliardsScene(
   // 6d. Vera's Counterweave thread stays on the felt beneath every ball, so it never
   // covers a ball face or ball number (and other balls naturally interrupt the line).
   if (weaverLink) {
-    drawWeaverThread(ctx, weaverLink, balls);
+    drawWeaverThread(
+      ctx,
+      weaverLink,
+      balls,
+      effectNowSec,
+      weaverConnectElapsedSec
+    );
+  }
+  if (weaverThreadBursts.length > 0) {
+    drawWeaverThreadBursts(ctx, weaverThreadBursts, balls, effectNowSec);
   }
 
   // 7. Sinking balls first (receding into pockets), then active balls on felt
@@ -338,7 +366,10 @@ export function renderBilliardsScene(
 
   // 7a-bis. Vera's ball-pick halos / linked endpoint rings sit above the balls.
   if (weaverLink) {
-    drawWeaverLink(ctx, weaverLink, balls);
+    drawWeaverLink(ctx, weaverLink, balls, effectNowSec, weaverConnectElapsedSec);
+  }
+  if (weaverThreadBursts.length > 0) {
+    drawWeaverThreadBurstHalos(ctx, weaverThreadBursts, balls);
   }
 
   // 7a. Celeste: white forward centerline while aiming, kept above balls.
@@ -3322,62 +3353,265 @@ function drawRudeusSavedClones(
   }
 }
 
-/** Soft gold dashed thread + compact outward arrowheads, drawn beneath the balls. */
+/**
+ * Vera's silk thread, drawn beneath the balls. A newly completed pair shoots out
+ * quickly from the first ball, then settles straight with a barely visible elastic bow.
+ * Once taut, only a low-contrast dashed strand drifts along the line.
+ */
 function drawWeaverThread(
   ctx: CanvasRenderingContext2D,
   link: WeaverLinkState,
-  balls: readonly Ball[]
+  balls: readonly Ball[],
+  nowSec: number,
+  connectElapsedSec: number | null
 ): void {
   if (link.firstBallId === null || link.secondBallId === null) return;
   const first = balls.find((ball) => ball.id === link.firstBallId);
   const second = balls.find((ball) => ball.id === link.secondBallId);
   if (!first || !second || first.pocketed || second.pocketed) return;
+  if (first.id === second.id) return;
 
+  const connection =
+    connectElapsedSec === null
+      ? null
+      : getWeaverThreadConnectionFrame(connectElapsedSec);
+  const extension = connection?.extension ?? 1;
+  if (extension <= 0.002) return;
+  const lineWidth = connection?.lineWidth ?? WEAVER_THREAD_STEADY_WIDTH;
+  const bowOffset = connection?.bowOffset ?? 0;
   const dx = second.x - first.x;
   const dy = second.y - first.y;
   const dist = Math.hypot(dx, dy);
   if (dist < 0.01) return;
   const ux = dx / dist;
   const uy = dy / dist;
+  const nx = -uy;
+  const ny = ux;
   const midX = (first.x + second.x) * 0.5;
   const midY = (first.y + second.y) * 0.5;
-  const nowSec = performance.now() / 1000;
+  const controlX = midX + nx * bowOffset * 2;
+  const controlY = midY + ny * bowOffset * 2;
+
+  const traceThread = (upTo: number): void => {
+    ctx.beginPath();
+    ctx.moveTo(first.x, first.y);
+    if (bowOffset < 0.01) {
+      ctx.lineTo(first.x + dx * upTo, first.y + dy * upTo);
+      return;
+    }
+    const segments = 24;
+    for (let i = 1; i <= segments; i++) {
+      const t = upTo * (i / segments);
+      const inv = 1 - t;
+      ctx.lineTo(
+        inv * inv * first.x + 2 * inv * t * controlX + t * t * second.x,
+        inv * inv * first.y + 2 * inv * t * controlY + t * t * second.y
+      );
+    }
+  };
 
   ctx.save();
   ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(first.x, first.y);
-  ctx.lineTo(second.x, second.y);
-  // Thin translucent keyline only; no wide dark border, bright highlight or glow.
-  ctx.strokeStyle = 'rgba(6, 14, 12, 0.24)';
-  ctx.lineWidth = 3.2;
+
+  // Hairline dark backing gives contrast on the felt without reading as a heavy outline.
+  traceThread(extension);
+  ctx.strokeStyle = 'rgba(5, 16, 12, 0.16)';
+  ctx.lineWidth = lineWidth + 1.1;
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(247, 209, 108, 0.72)';
-  ctx.lineWidth = 1.9;
-  ctx.setLineDash([8, 6]);
-  ctx.lineDashOffset = -nowSec * 18;
+
+  // Quiet continuous silk core, then a slow low-brightness flowing strand.
+  traceThread(extension);
+  ctx.strokeStyle = 'rgba(247, 209, 108, 0.17)';
+  ctx.lineWidth = lineWidth;
+  ctx.stroke();
+  traceThread(extension);
+  ctx.strokeStyle = 'rgba(252, 224, 148, 0.58)';
+  ctx.lineWidth = lineWidth;
+  ctx.setLineDash([6, 11]);
+  ctx.lineDashOffset = -((nowSec * 10) % 17);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  const drawArrowhead = (
-    x: number,
-    y: number,
-    ax: number,
-    ay: number
-  ) => {
-    const length = 6.4;
-    const halfWidth = 3.1;
+  if (connection && extension < 0.995) {
+    // A tiny bright bead leads the growing silk strand until it reaches the second ball.
+    const inv = 1 - extension;
+    const tipX =
+      inv * inv * first.x + 2 * inv * extension * controlX + extension * extension * second.x;
+    const tipY =
+      inv * inv * first.y + 2 * inv * extension * controlY + extension * extension * second.y;
+    const tipAlpha = Math.min(1, extension * 5) * (1 - extension * 0.35);
+    // Three tiny flat-alpha discs give a soft falloff without a per-frame gradient shader.
+    ctx.fillStyle = `rgba(255, 225, 150, ${(0.14 * tipAlpha).toFixed(3)})`;
     ctx.beginPath();
-    ctx.moveTo(x + ax * length, y + ay * length);
-    ctx.lineTo(x - ay * halfWidth, y + ax * halfWidth);
-    ctx.lineTo(x + ay * halfWidth, y - ax * halfWidth);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(255, 229, 150, 0.82)';
+    ctx.arc(tipX, tipY, 5.4, 0, Math.PI * 2);
     ctx.fill();
-  };
-  const arrowGap = 1.4;
-  drawArrowhead(midX - ux * arrowGap, midY - uy * arrowGap, -ux, -uy);
-  drawArrowhead(midX + ux * arrowGap, midY + uy * arrowGap, ux, uy);
+    ctx.fillStyle = `rgba(255, 244, 205, ${(0.26 * tipAlpha).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(255, 250, 233, ${(0.86 * tipAlpha).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const arrowVisibility = Math.max(0, Math.min(1, (extension - 0.82) / 0.18));
+  if (arrowVisibility > 0.01) {
+    const drawArrowhead = (
+      x: number,
+      y: number,
+      ax: number,
+      ay: number
+    ) => {
+      const length = 5.6;
+      const halfWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(x + ax * length, y + ay * length);
+      ctx.lineTo(x - ay * halfWidth, y + ax * halfWidth);
+      ctx.lineTo(x + ay * halfWidth, y - ax * halfWidth);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(255, 229, 150, ${(0.72 * arrowVisibility).toFixed(3)})`;
+      ctx.fill();
+    };
+    const centerX = midX + nx * bowOffset;
+    const centerY = midY + ny * bowOffset;
+    const arrowGap = 1.2;
+    drawArrowhead(
+      centerX - ux * arrowGap,
+      centerY - uy * arrowGap,
+      -ux,
+      -uy
+    );
+    drawArrowhead(
+      centerX + ux * arrowGap,
+      centerY + uy * arrowGap,
+      ux,
+      uy
+    );
+  }
+  ctx.restore();
+}
+
+/**
+ * Reverse impulse release: light rushes from the struck linked ball to its partner
+ * while the spent thread dissolves behind it. Drawn below the balls like the live thread;
+ * the far-ball halo is drawn separately above the ball.
+ */
+function drawWeaverThreadBursts(
+  ctx: CanvasRenderingContext2D,
+  bursts: readonly WeaverThreadBurst[],
+  balls: readonly Ball[],
+  nowSec: number
+): void {
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const burst of bursts) {
+    const life = Math.max(0, Math.min(burst.maxLife, burst.life));
+    const total = Math.max(0.01, burst.maxLife || WEAVER_THREAD_BURST_SEC);
+    const progress = 1 - life / total;
+    if (progress < 0 || progress > 1) continue;
+    const phase = getWeaverThreadBurstFrame(progress);
+    const hit = balls.find((ball) => ball.id === burst.hitBallId);
+    const partner = balls.find((ball) => ball.id === burst.otherBallId);
+    if (!hit || !partner || hit.pocketed || partner.pocketed) continue;
+    const dx = partner.x - hit.x;
+    const dy = partner.y - hit.y;
+    if (Math.hypot(dx, dy) < 0.01) continue;
+
+    ctx.save();
+    if (phase.lineAlpha > 0.01) {
+      ctx.globalAlpha = phase.lineAlpha;
+      ctx.beginPath();
+      ctx.moveTo(hit.x, hit.y);
+      ctx.lineTo(partner.x, partner.y);
+      ctx.strokeStyle = 'rgba(252, 224, 148, 0.86)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 9]);
+      ctx.lineDashOffset = -((nowSec * 18) % 14);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (phase.pulseAlpha > 0.01 && phase.headProgress > 0.004) {
+      const headT = Math.max(0, Math.min(1, phase.headProgress));
+      const tailT = Math.max(0, headT - 0.24);
+      const tailX = hit.x + dx * tailT;
+      const tailY = hit.y + dy * tailT;
+      const headX = hit.x + dx * headT;
+      const headY = hit.y + dy * headT;
+      const pulse = phase.pulseAlpha;
+      const lightGrad = ctx.createLinearGradient(tailX, tailY, headX, headY);
+      lightGrad.addColorStop(0, 'rgba(255, 223, 144, 0)');
+      lightGrad.addColorStop(
+        0.62,
+        `rgba(255, 228, 160, ${(0.62 * pulse).toFixed(3)})`
+      );
+      lightGrad.addColorStop(
+        1,
+        `rgba(255, 250, 231, ${(0.96 * pulse).toFixed(3)})`
+      );
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.moveTo(tailX, tailY);
+      ctx.lineTo(headX, headY);
+      ctx.strokeStyle = lightGrad;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      // Small travelling bead at the head of the light.
+      const beadGlow = ctx.createRadialGradient(headX, headY, 0, headX, headY, 7.5);
+      beadGlow.addColorStop(
+        0,
+        `rgba(255, 250, 231, ${(0.52 * pulse).toFixed(3)})`
+      );
+      beadGlow.addColorStop(1, 'rgba(255, 235, 178, 0)');
+      ctx.fillStyle = beadGlow;
+      ctx.beginPath();
+      ctx.arc(headX, headY, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255, 248, 226, ${(0.94 * pulse).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(headX, headY, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/** Small two-ring halo that blooms around the far ball as the light packet arrives. */
+function drawWeaverThreadBurstHalos(
+  ctx: CanvasRenderingContext2D,
+  bursts: readonly WeaverThreadBurst[],
+  balls: readonly Ball[]
+): void {
+  const radius = GAME_CONFIG.physics.ballRadius;
+  ctx.save();
+  for (const burst of bursts) {
+    const life = Math.max(0, Math.min(burst.maxLife, burst.life));
+    const total = Math.max(0.01, burst.maxLife || WEAVER_THREAD_BURST_SEC);
+    const phase = getWeaverThreadBurstFrame(1 - life / total);
+    if (!phase.arrived || phase.haloAlpha <= 0.01) continue;
+    const partner = balls.find((ball) => ball.id === burst.otherBallId);
+    if (!partner || partner.pocketed) continue;
+    const eased = 1 - Math.pow(1 - phase.haloProgress, 2);
+
+    ctx.save();
+    ctx.globalAlpha = phase.haloAlpha;
+    ctx.beginPath();
+    ctx.arc(partner.x, partner.y, radius + 3.4 + eased * 9, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 224, 141, 0.84)';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    ctx.globalAlpha = phase.haloAlpha * 0.56;
+    ctx.beginPath();
+    ctx.arc(partner.x, partner.y, radius + 2.1 + eased * 4.5, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255, 247, 224, 0.94)';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.restore();
+  }
   ctx.restore();
 }
 
@@ -3389,9 +3623,10 @@ function drawWeaverThread(
 function drawWeaverLink(
   ctx: CanvasRenderingContext2D,
   link: WeaverLinkState,
-  balls: readonly Ball[]
+  balls: readonly Ball[],
+  nowSec: number,
+  connectElapsedSec: number | null
 ): void {
-  const nowSec = performance.now() / 1000;
   const first =
     link.firstBallId === null
       ? null
@@ -3430,16 +3665,29 @@ function drawWeaverLink(
     return;
   }
 
+  const connection =
+    connectElapsedSec === null
+      ? null
+      : getWeaverThreadConnectionFrame(connectElapsedSec);
+  const settleOffset = connection ? (1 - connection.tightening) * 2.4 : 0;
   for (const [ball, phase] of [
     [first, 0],
     [second, Math.PI],
   ] as const) {
     const pulse = 0.5 + 0.5 * Math.sin(nowSec * 4 + phase);
+    const destinationGlow =
+      phase === Math.PI ? connection?.completionGlow ?? 0 : 0;
     ctx.save();
     ctx.beginPath();
-    ctx.arc(ball.x, ball.y, 19.3 + pulse * 0.8, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(255, 224, 138, ${0.42 + pulse * 0.16})`;
-    ctx.lineWidth = 1.7;
+    ctx.arc(
+      ball.x,
+      ball.y,
+      19.3 + pulse * 0.8 + settleOffset + destinationGlow * 2.1,
+      0,
+      Math.PI * 2
+    );
+    ctx.strokeStyle = `rgba(255, 224, 138, ${(0.42 + pulse * 0.16 + destinationGlow * 0.16).toFixed(3)})`;
+    ctx.lineWidth = 1.7 + destinationGlow * 0.25;
     ctx.setLineDash([5, 5]);
     ctx.lineDashOffset = nowSec * (phase === 0 ? 16 : -16);
     ctx.stroke();

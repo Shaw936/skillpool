@@ -471,6 +471,130 @@ class BilliardsSoundEngine {
   }
 
   /**
+   * Short additive plucked-string buffer (Karplus-Strong style) for Vera's silk cues.
+   * The soft low-pass excitation and damped loop avoid a hard electronic click.
+   */
+  private createSilkPluckBuffer(
+    ctx: AudioContext,
+    frequency: number,
+    duration: number,
+    damping: number
+  ): AudioBuffer {
+    const sampleRate = ctx.sampleRate;
+    const delayLength = Math.max(2, Math.round(sampleRate / frequency));
+    const frameCount = Math.max(1, Math.floor(sampleRate * duration));
+    const buffer = ctx.createBuffer(1, frameCount, sampleRate);
+    const data = buffer.getChannelData(0);
+    const loop = new Float32Array(delayLength);
+
+    // Softened noise burst: a plucked silk string has less harsh edge than a steel one.
+    let filteredNoise = 0;
+    let mean = 0;
+    for (let i = 0; i < delayLength; i++) {
+      const white = Math.random() * 2 - 1;
+      filteredNoise += 0.34 * (white - filteredNoise);
+      loop[i] = filteredNoise;
+      mean += filteredNoise;
+    }
+    mean /= delayLength;
+    for (let i = 0; i < delayLength; i++) loop[i] -= mean;
+
+    // T60 lands at the buffer tail; the final fade guarantees a silent, click-free stop.
+    const decayPerPeriod = Math.pow(0.001, 1 / (frequency * duration * 1.12));
+    let cursor = 0;
+    let peak = 0;
+    for (let i = 0; i < frameCount; i++) {
+      const current = loop[cursor];
+      const next = loop[(cursor + 1) % delayLength];
+      data[i] = current;
+      peak = Math.max(peak, Math.abs(current));
+      loop[cursor] = decayPerPeriod * (current * (1 - damping) + next * damping);
+      cursor = (cursor + 1) % delayLength;
+    }
+
+    const peakScale = peak > 0 ? 0.86 / peak : 1;
+    const fadeInFrames = Math.min(frameCount, Math.floor(sampleRate * 0.003));
+    const fadeOutFrames = Math.min(frameCount, Math.floor(sampleRate * 0.028));
+    for (let i = 0; i < frameCount; i++) {
+      const fadeIn = fadeInFrames > 0 ? Math.min(1, i / fadeInFrames) : 1;
+      const fadeOut =
+        fadeOutFrames > 0
+          ? Math.min(1, (frameCount - 1 - i) / fadeOutFrames)
+          : 1;
+      data[i] *= peakScale * fadeIn * fadeOut;
+    }
+    return buffer;
+  }
+
+  private playSilkPluck(
+    ctx: AudioContext,
+    destination: AudioNode,
+    frequency: number,
+    start: number,
+    duration: number,
+    level: number,
+    damping: number,
+    options: { bendFrom?: number; elastic?: boolean } = {}
+  ): void {
+    const source = ctx.createBufferSource();
+    source.buffer = this.createSilkPluckBuffer(ctx, frequency, duration, damping);
+    if (options.bendFrom) {
+      source.playbackRate.setValueAtTime(options.bendFrom, start);
+      source.playbackRate.exponentialRampToValueAtTime(1, start + 0.075);
+    }
+    const soften = ctx.createBiquadFilter();
+    soften.type = 'lowpass';
+    soften.frequency.setValueAtTime(Math.min(5200, frequency * 5.2), start);
+    soften.Q.setValueAtTime(0.45, start);
+    const gain = ctx.createGain();
+    if (options.elastic) {
+      // A tiny rebound after release makes the resonance feel springy, not struck metal.
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(level, start + 0.004);
+      gain.gain.exponentialRampToValueAtTime(level * 0.56, start + 0.055);
+      gain.gain.linearRampToValueAtTime(level * 0.84, start + 0.094);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    } else {
+      gain.gain.setValueAtTime(level, start);
+    }
+    source.connect(soften);
+    soften.connect(gain);
+    gain.connect(destination);
+    source.start(start);
+    source.stop(start + duration + 0.015);
+  }
+
+  /**
+   * Vera's connection cue: a light two-string pluck as the silk thread reaches its partner.
+   */
+  public playWeaverConnection(): void {
+    this.withRunningContext((ctx, master) => {
+      const out = this.trim(ctx, master, 0.78);
+      const now = ctx.currentTime;
+      this.playSilkPluck(ctx, out, 659.25, now, 0.46, 0.35, 0.44);
+      this.playSilkPluck(ctx, out, 493.88, now + 0.024, 0.43, 0.18, 0.48);
+    });
+  }
+
+  /**
+   * Vera's reverse-impulse cue: a short, elastic two-note resonance with a springy rebound.
+   */
+  public playWeaverResonance(): void {
+    this.withRunningContext((ctx, master) => {
+      const out = this.trim(ctx, master, 0.9);
+      const now = ctx.currentTime;
+      this.playSilkPluck(ctx, out, 783.99, now, 0.34, 0.33, 0.4, {
+        bendFrom: 0.975,
+        elastic: true,
+      });
+      this.playSilkPluck(ctx, out, 1174.66, now + 0.016, 0.27, 0.17, 0.36, {
+        bendFrom: 0.985,
+        elastic: true,
+      });
+    });
+  }
+
+  /**
    * Soft, one-second rising-airflow cue for Madeline's conveyor restoring at turn start.
    * It is 80% of the previous level, stretched slower, and has no hard attack.
    */

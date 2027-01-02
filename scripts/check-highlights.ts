@@ -741,9 +741,13 @@ class FakeOscillatorNode extends FakeAudioNode {
 
 class FakeBufferSourceNode extends FakeAudioNode {
   buffer: unknown = null;
-  start(): void {}
+  playbackRate = new FakeAudioParam();
+  start(): void {
+    startedBufferSources.push(this);
+  }
   stop(): void {}
 }
+const startedBufferSources: FakeBufferSourceNode[] = [];
 
 class FakeBiquadFilterNode extends FakeAudioNode {
   type = 'lowpass';
@@ -908,6 +912,42 @@ check('result cues share mute and S / S+ add distinct layers', () => {
   soundEngine.playResultEntry('win');
   soundEngine.playHonorReveal(false);
   assert.equal(startedOscillators.length, 0);
+});
+
+check('Vera uses soft plucked-string buffers for connection and short elastic resonance', () => {
+  soundEngine.setMuted(true);
+  startedBufferSources.length = 0;
+  startedOscillators.length = 0;
+  soundEngine.playWeaverConnection();
+  soundEngine.playWeaverResonance();
+  assert.equal(startedBufferSources.length, 0, 'muted silk cues schedule no sources');
+
+  soundEngine.setMuted(false);
+  startedBufferSources.length = 0;
+  startedOscillators.length = 0;
+  soundEngine.playWeaverConnection();
+  assert.equal(startedBufferSources.length, 2, 'connection layers two soft plucks');
+  assert.equal(startedOscillators.length, 0, 'silk cues must not fall back to the old toggle beep');
+  assert.ok(
+    startedBufferSources.every((source) => source.playbackRate.values.length === 0),
+    'the connection pluck keeps a stable pitch'
+  );
+
+  startedBufferSources.length = 0;
+  startedOscillators.length = 0;
+  soundEngine.playWeaverResonance();
+  assert.equal(startedBufferSources.length, 2, 'resonance layers a short tonic/fifth pair');
+  assert.equal(startedOscillators.length, 0, 'resonance is also a plucked-string texture');
+  assert.ok(
+    startedBufferSources.every(
+      (source) =>
+        source.playbackRate.values.length >= 2 &&
+        source.playbackRate.values[0] < 1 &&
+        source.playbackRate.values[source.playbackRate.values.length - 1] === 1
+    ),
+    'each resonance voice settles upward into pitch for the elastic rebound'
+  );
+  soundEngine.setMuted(true);
 });
 
 if (originalWindow === undefined) {

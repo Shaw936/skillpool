@@ -25,6 +25,15 @@ import {
   formatCharacterName,
   onShotFiredSkillUpdate,
 } from '../src/skills/skillManager';
+import {
+  getWeaverThreadBurstFrame,
+  getWeaverThreadConnectionFrame,
+  WEAVER_THREAD_BURST_SEC,
+  WEAVER_THREAD_BURST_TRAVEL_SEC,
+  WEAVER_THREAD_CONNECT_SEC,
+  WEAVER_THREAD_EXTEND_SEC,
+  WEAVER_THREAD_STEADY_WIDTH,
+} from '../src/renderer/weaverThreadEffect';
 import type { Ball, BallGroup, PlayerSkillState, ShotTelemetry } from '../src/types/game';
 
 const { ballRadius } = GAME_CONFIG.physics;
@@ -348,6 +357,87 @@ check('passive refreshes on a legal shot potting at least two target balls', () 
   const afterCast = onShotFiredSkillUpdate(armed);
   assert.equal(afterCast.cooldownRemaining, 2);
   assert.equal(refreshWeaverCooldown(afterCast).cooldownRemaining, 0);
+});
+
+check('thread connection extends quickly, then tightens elastically to the quiet steady line', () => {
+  const start = getWeaverThreadConnectionFrame(0);
+  assert.equal(start.extension, 0, 'nothing is drawn before the second pick completes the pair');
+  assert.equal(start.tightening, 0);
+  assert.ok(start.lineWidth > WEAVER_THREAD_STEADY_WIDTH);
+
+  const early = getWeaverThreadConnectionFrame(WEAVER_THREAD_EXTEND_SEC * 0.4);
+  assert.ok(early.extension > 0.75, 'the thread shoots out fast in the first frames');
+  assert.ok(
+    getWeaverThreadConnectionFrame(WEAVER_THREAD_EXTEND_SEC).extension === 1,
+    'extension reaches the far ball within the quick phase'
+  );
+  assert.ok(
+    WEAVER_THREAD_CONNECT_SEC >= 0.24 && WEAVER_THREAD_CONNECT_SEC <= 0.32,
+    'the whole extend-and-tighten gesture stays short'
+  );
+
+  let maxBow = 0;
+  let previousExtension = 0;
+  for (let i = 0; i <= 80; i++) {
+    const frame = getWeaverThreadConnectionFrame((WEAVER_THREAD_CONNECT_SEC * i) / 80);
+    assert.ok(frame.extension >= previousExtension, 'extension never retracts');
+    previousExtension = frame.extension;
+    maxBow = Math.max(maxBow, frame.bowOffset);
+  }
+  assert.ok(maxBow > 0.25 && maxBow < 3.5, `subtle tightening bow, got ${maxBow}`);
+  assert.ok(
+    getWeaverThreadConnectionFrame(WEAVER_THREAD_EXTEND_SEC).completionGlow > 0.5,
+    'the far endpoint glints as the thread arrives'
+  );
+
+  const settled = getWeaverThreadConnectionFrame(WEAVER_THREAD_CONNECT_SEC + 1);
+  assert.equal(settled.extension, 1);
+  assert.equal(settled.tightening, 1);
+  assert.equal(settled.bowOffset, 0, 'the thread is straight once tightened');
+  assert.equal(settled.completionGlow, 0, 'the completion glint fully fades');
+  assert.equal(settled.lineWidth, WEAVER_THREAD_STEADY_WIDTH);
+});
+
+check('reverse-impulse light crosses the thread, blooms a small halo, then both fade', () => {
+  assert.ok(
+    WEAVER_THREAD_BURST_TRAVEL_SEC > 0.08 &&
+      WEAVER_THREAD_BURST_TRAVEL_SEC < WEAVER_THREAD_BURST_SEC,
+    'light travel is quick but still readable'
+  );
+  assert.ok(WEAVER_THREAD_BURST_SEC <= 0.4, 'the whole burst is brief');
+  const arrivalProgress = WEAVER_THREAD_BURST_TRAVEL_SEC / WEAVER_THREAD_BURST_SEC;
+  const start = getWeaverThreadBurstFrame(0);
+  assert.equal(start.headProgress, 0);
+  assert.equal(start.arrived, false);
+  assert.equal(start.haloAlpha, 0);
+  assert.ok(start.lineAlpha > 0, 'the live thread is still visible as the light starts');
+
+  const midway = getWeaverThreadBurstFrame(arrivalProgress * 0.5);
+  assert.ok(midway.headProgress > 0 && midway.headProgress < 1);
+  assert.equal(midway.arrived, false);
+  assert.equal(midway.haloAlpha, 0, 'no halo before the light reaches the far ball');
+
+  const arrival = getWeaverThreadBurstFrame(arrivalProgress);
+  assert.equal(arrival.arrived, true);
+  assert.equal(arrival.headProgress, 1);
+  assert.equal(arrival.haloProgress, 0);
+  assert.equal(arrival.haloAlpha, 1, 'the small halo blooms at the far ball on arrival');
+  assert.ok(arrival.lineAlpha > 0, 'the thread starts dissolving only after arrival');
+
+  const fading = getWeaverThreadBurstFrame((arrivalProgress + 1) * 0.5);
+  assert.ok(fading.haloAlpha > 0 && fading.haloAlpha < arrival.haloAlpha);
+  assert.ok(fading.lineAlpha < arrival.lineAlpha);
+
+  const ended = getWeaverThreadBurstFrame(1);
+  assert.equal(ended.haloAlpha, 0);
+  assert.equal(ended.lineAlpha, 0);
+  assert.equal(ended.pulseAlpha, 0);
+  let previousHead = 0;
+  for (let i = 0; i <= 20; i++) {
+    const head = getWeaverThreadBurstFrame((arrivalProgress * i) / 20).headProgress;
+    assert.ok(head >= previousHead, 'light only travels toward the far ball');
+    previousHead = head;
+  }
 });
 
 console.log(`\nWeaver checks passed: ${passed}`);

@@ -223,6 +223,14 @@ export interface WeaverLinkTriggerEvent {
   impulse: Vec2;
 }
 
+/** Short local-only visual trail after Counterweave releases its reversed impulse. */
+export interface WeaverThreadBurst {
+  hitBallId: number;
+  otherBallId: number;
+  life: number;
+  maxLife: number;
+}
+
 /** Planted rail anchor marker placed by Mikasa's 1st skill press */
 export interface MikasaAnchorState {
   owner: PlayerId;

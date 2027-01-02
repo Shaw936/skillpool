@@ -40,7 +40,7 @@ export interface JumpPreview {
 
 export interface CurvePreview {
   points: Vec2[];
-  /** Truncated short curved trend points (~120px) for normal (non-Jebson) curve aiming */
+  /** Truncated curved guide points (~244px) for normal (non-Jebson) curve aiming */
   shortPoints: Vec2[];
   ghostBall: Vec2 | null;
   /** Accurate struck-ball path shown ONLY when Jebson Insight is active */
@@ -48,6 +48,9 @@ export interface CurvePreview {
   direction: 'left' | 'right';
   isJebsonEnhanced: boolean;
 }
+
+/** Visible curved-arc length for normal curve-shot aiming (doubled from 122px). */
+export const NORMAL_CURVE_GUIDE_LENGTH = 244;
 
 export interface RudeusCloneGuide {
   position: Vec2;
@@ -769,7 +772,7 @@ export function computeCurvePreview(
   let curveAccel = sign * (curveMinAccel + (curveMaxAccel - curveMinAccel) * p);
 
   const points: Vec2[] = [{ x, y }];
-  const shortMaxLen = 122;
+  const shortMaxLen = NORMAL_CURVE_GUIDE_LENGTH;
   let pathLength = 0;
   let ghostBall: Vec2 | null = null;
   let targetPath: TrajectorySegment[] = [];

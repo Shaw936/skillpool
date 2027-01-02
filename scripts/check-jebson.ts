@@ -10,6 +10,7 @@ import {
   computeCurvePreview,
   computeRollingDistance,
   computeTrajectoryPreview,
+  NORMAL_CURVE_GUIDE_LENGTH,
 } from '../src/engine/trajectory';
 import type { Ball, BallGroup, TrajectorySegment } from '../src/types/game';
 
@@ -45,6 +46,17 @@ function pathLength(path: TrajectorySegment[]): number {
     (sum, seg) => sum + Math.hypot(seg.to.x - seg.from.x, seg.to.y - seg.from.y),
     0
   );
+}
+
+function pointPathLength(points: Array<{ x: number; y: number }>): number {
+  let length = 0;
+  for (let i = 1; i < points.length; i++) {
+    length += Math.hypot(
+      points[i].x - points[i - 1].x,
+      points[i].y - points[i - 1].y
+    );
+  }
+  return length;
 }
 
 function settle(balls: Ball[]): void {
@@ -362,6 +374,67 @@ check('Jebson low-power curve preview matches an actual 8% shot', () => {
       `8% curve cut ${cutOffset}: guide (${guideEnd.x.toFixed(1)}, ${guideEnd.y.toFixed(1)}) vs engine (${actual.x.toFixed(1)}, ${actual.y.toFixed(1)}), error ${error.toFixed(1)}px`
     );
   }
+});
+
+check('normal curve-shot guide is about twice as long and still follows the real arc', () => {
+  assert.equal(NORMAL_CURVE_GUIDE_LENGTH, 244, 'ordinary curve aiming shows ~2x the old 122px');
+  const cue = makeBall(0, 'cue', 180, 250);
+  const normal = computeCurvePreview(
+    cue,
+    0,
+    0.75,
+    1,
+    'curve_left',
+    [cue],
+    null,
+    false,
+    false
+  );
+  const enhanced = computeCurvePreview(
+    cue,
+    0,
+    0.75,
+    1,
+    'curve_left',
+    [cue],
+    null,
+    false,
+    true
+  );
+  const normalLength = pointPathLength(normal.shortPoints);
+  const fullPreviewLength = pointPathLength(enhanced.points);
+  assert.ok(
+    normalLength >= 238 && normalLength <= 258,
+    `ordinary guide should draw ~244px of arc, got ${normalLength.toFixed(1)}`
+  );
+  assert.ok(
+    normalLength > 122 * 1.9 && normalLength < 122 * 2.1,
+    `ordinary guide must be about twice the old 122px, got ${normalLength.toFixed(1)}`
+  );
+  assert.ok(
+    fullPreviewLength > normalLength * 1.5,
+    'Jebson full curve preview remains longer than the ordinary guide'
+  );
+  // The extra length is the same physically integrated curve, not a straight extension.
+  assert.ok(normal.shortPoints.length > 20);
+  const bendy = computeCurvePreview(
+    cue,
+    0,
+    0.35,
+    1,
+    'curve_left',
+    [cue],
+    null,
+    false,
+    false
+  );
+  const bendyLength = pointPathLength(bendy.shortPoints);
+  const first = bendy.shortPoints[0];
+  const last = bendy.shortPoints[bendy.shortPoints.length - 1];
+  assert.ok(
+    Math.hypot(last.x - first.x, last.y - first.y) < bendyLength * 0.96,
+    'displayed guide bends to reflect lateral curve spin'
+  );
 });
 
 console.log(`\nJebson preview checks passed: ${passed}`);

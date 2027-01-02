@@ -10,6 +10,16 @@
 
 ## 最近关键决定
 
+### 维拉丝线视听与弧线辅助线（2027-01-02）
+- 本节取代下方上一节中的连线线宽、配色和触发反馈数值；维拉更名、定位“联动型 / Synergy”和首撞豁免规则均不变。
+- 建立连接：新增 `soundEngine.playWeaverConnection()`，用两枚 Karplus-Strong 拨弦（E5 主弦 + 较晚 24ms 的 B4 轻弦，0.46s / 0.43s）合成轻柔拨弦声，不再叠旧的三角波技能提示音。`BilliardsCanvas` 的 `completeWeaverPairKey` 只在草稿→完整、或换了一对球时置 `weaverConnectStartedAtRef` 并播放；本地第二次点球、远端 `aim_update`、以及缺失预览时的 `shot_execute` 都走这一入口，同对球的重复同步不重播。
+- 建立连接特效：`getWeaverThreadConnectionFrame()`（新文件 `src/renderer/weaverThreadEffect.ts`）驱动：先是约 0.15s 的 ease-out 延伸（线头有极小亮点领向第二颗球），随后轻微弓形 2.6px 回弹、线宽从约 1.69px 收到 1.35px、端点环收紧约 2.4px，第二颗球到达时有短暂收束高光，约 0.27s 完全绷直。特效只影响绘制；不改变点击选择/出杆。
+- 维持连接：主线改为更淡的两层细丝：低对比细底线 `rgba(247, 209, 108, 0.17)` + 缓慢流动虚线 `rgba(252, 224, 148, 0.58)`，虚线 `[6,11]`、10px/s、线宽 1.35px，细暗边 2.45px/0.16；保留更小的双向箭头（5.6×2.6，最大透明度 0.72）。候选/端点环仍是虚线圈；移除了完成连接时旧的重型 33px 金环，完成反馈由专用丝线动画负责。维持阶段完全静音（无音频节点）。
+- 反向冲量：`WeaverLinkTriggerEvent` 的命中球 → 远端球仍由既有物理事件给出；新增本地 `WeaverThreadBurst` 数组（不入联机协议，物理与触发时序未改）。`getWeaverThreadBurstFrame()` 让一道渐变光沿细线在 0.16s 内从命中球传到远端球，带约 24% 长度的拖尾光尾与一颗小亮点；到达后远端球只出现两圈小光环（外圈半径约 18.4→26.3px、内圈约 16.6→20.5px），旧丝线约 0.34s 内淡出；同时移除维拉触发时追加的旧命中/远端冲击环和火花（其他普通物理碰撞反馈原样）。音效改用 `soundEngine.playWeaverResonance()`：G5/D6 两枚约 0.34s / 0.27s 的短拨弦，音高从 0.975/0.985 在 75ms 内回到原调，带一次约 40ms 的包络回弹，替换旧 `playSkillToggle('weaver', true)`；普通击球/碰球物理音效未改。
+- 生命周期：`weaverConnectStartedAtRef`、`weaverThreadBurstsRef` 仅本地；新局、投降、取消、换局/结算/首撞消耗时清理连接计时，新局与投降清空残留 burst，首撞后让 burst 在渲染循环里自然衰减。无新增联机字段，旧客户端仍按原协议互通。
+- 弧线球辅助线：`src/engine/trajectory.ts` 新增 `NORMAL_CURVE_GUIDE_LENGTH = 244`（原 122），普通非杰布森模式 `shortPoints` 的可见弧长目标翻倍，仍用原真实弧线积分到首个碰球/碰库点；杰布森完整 `points`/目标路径逻辑不变，物理与动画未改。60% 力度单球实测绘制路径 246.33px（末端采样略超阈值）。
+- 验证（2027-01-02）：`tsc -b`、`npm run check` 全量通过，`npm run build` 通过（仅既有 chunk 体积警告）。新增 `check-weaver` 2 项（现 11 项）锁住延伸/收紧/稳态与光点→光环→淡出时序；`check-highlights` 18 项（含新增 mute、拨弦 buffer 非空、音高回弹守卫）；`check-jebson` 8 项（含 244px 弧长、约 2 倍旧长度、仍为真实弯弧）。生产构建无头 Chrome 实测：普通弧线绘制 246.33px；连接从 95→…→514px 多阶段延伸，线宽 1.69→1.35、虚线 `[6,11]`、无 `shadowBlur`、虚线偏移持续流动、箭头最大 0.72，连接动画期间帧间隔约 13.3ms；建立连接仅创建两枚 0.46s/0.43s 拨弦 buffer（无 oscillator），静候 720ms 无新音源；反冲实测 19 帧光点、12 帧双环，外圈 18.38→26.25px、内圈 16.59→20.53px，约 0.34s 内丝线/光环全部退场，反冲音源为 0.34s/0.27s 两枚且带从 <1 回到 1 的音高自动化；原斯诺克合法性结果（轮换 P2、无犯规）仍通过；0 页面错误。手机 844×390 实测连线/取消正常，宽度 1.69→1.35、无发光、箭头保留。**未做人耳听感验收**（只验证了合成器调用、非静音波形与参数），**未做真实双端联机目检**。临时脚本在 `C:\Users\admin\AppData\Local\Temp\skillpool-mobile-qa\qa-vera-silk-*.mjs`，截图在同目录 `shots\vera-silk-20270102`（均未提交）。
+
 ### 维拉更名、连线视觉和首撞豁免（2027-01-02）
 - 显示名称：角色中文名“编织者”→“维拉”，英文名“Weaver”→“Vera”；内部角色 ID `weaver`、文件名/类型名/字段名及历史统计 key 保持不变（避免破坏联机和旧记录）。以下旧日志中的“编织者 / Weaver”均为历史名称。
 - 定位标签：中文“编织型”→“联动型”，英文 `Weaving` → `Synergy`；技能名仍为“逆流织线 / Counterweave”。来源为 `GAME_CONFIG.skills.weaver`、`formatCharacterName`、`translations.ts` 的 `select.weaver.roleTag` 与 `docs/角色选角文案.md`。

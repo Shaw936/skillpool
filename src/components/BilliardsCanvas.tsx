@@ -65,6 +65,7 @@ import {
   renderBilliardsScene,
   type CueStrikeFollowThrough,
 } from '../renderer/tableRenderer';
+import { WEAVER_THREAD_BURST_SEC } from '../renderer/weaverThreadEffect';
 import {
   clampToPlayArea,
   createInitialMatchState,
@@ -160,9 +161,16 @@ import type {
   Vec2,
   WeaverLinkState,
   WeaverLinkTriggerEvent,
+  WeaverThreadBurst,
 } from '../types/game';
 
 const AIM_THROTTLE_MS = 55;
+
+function completeWeaverPairKey(link: WeaverLinkState | null | undefined): string | null {
+  return isCompleteWeaverLink(link)
+    ? `${link.owner}:${link.firstBallId}:${link.secondBallId}`
+    : null;
+}
 
 type TurnSettledPayload = RealtimeBroadcastMap['turn_settled'] & {
   highlight?: ShotHighlightDetail | null;
@@ -557,6 +565,10 @@ export function BilliardsCanvas({
    * the first linked impact so settlement can apply the linked-first-contact exception.
    */
   const weaverShotLinkRef = useRef<WeaverLinkState | null>(null);
+  /** Local performance.now() when a pair first becomes complete (visual connection animation). */
+  const weaverConnectStartedAtRef = useRef<number | null>(null);
+  /** Short local light-travel trails released by a reverse-impulse trigger. */
+  const weaverThreadBurstsRef = useRef<WeaverThreadBurst[]>([]);
   /** Mutable remaining rail-warp counter for Yun's active shot (1 per shot) */
   const yunRailWarpRef = useRef<RailWarpState>({ remainingWarps: 0 });
   /** Mutable ghost conduction state tracking the first object ball struck by Yun's ghost cue */
@@ -623,6 +635,12 @@ export function BilliardsCanvas({
       return activeSeatByTeamRef.current[matchRef.current.currentPlayer] === sess.mySeatId;
     }
     return matchRef.current.currentPlayer === sess.myPlayerId;
+  };
+
+  /** Shared local/remote cue: a newly completed pair gets one pluck and one extending thread. */
+  const startWeaverConnectionFx = () => {
+    weaverConnectStartedAtRef.current = performance.now();
+    soundEngine.playWeaverConnection();
   };
 
   /**
@@ -865,6 +883,8 @@ export function BilliardsCanvas({
     weaverLinkRef.current = null;
     isWeaverShotRef.current = false;
     weaverShotLinkRef.current = null;
+    weaverConnectStartedAtRef.current = null;
+    weaverThreadBurstsRef.current = [];
     removeCloneBalls(ballsRef.current);
     yunRailWarpRef.current = { remainingWarps: 0 };
     yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
@@ -943,6 +963,7 @@ export function BilliardsCanvas({
 
     telemetryRef.current = createEmptyShotTelemetry();
     telemetryRef.current.shooterId = shooterId;
+    const previousWeaverKey = completeWeaverPairKey(weaverLinkRef.current);
     const validWeaverLink =
       skillTriggered === 'weaver' &&
       isCompleteWeaverLink(weaverLink) &&
@@ -952,6 +973,14 @@ export function BilliardsCanvas({
     weaverLinkRef.current = validWeaverLink;
     weaverShotLinkRef.current = validWeaverLink ? { ...validWeaverLink } : null;
     isWeaverShotRef.current = skillTriggered === 'weaver';
+    const validWeaverKey = completeWeaverPairKey(validWeaverLink);
+    if (validWeaverKey !== null && validWeaverKey !== previousWeaverKey) {
+      // The shooter already animated when picking; a slightly late remote shot broadcast
+      // still gets the same light extension/pluck if its aim preview arrived earlier or was missed.
+      startWeaverConnectionFx();
+    } else if (validWeaverKey === null) {
+      weaverConnectStartedAtRef.current = null;
+    }
     if (conveyorBelts !== undefined) {
       celesteBeltsRef.current = cloneConveyorBelts(conveyorBelts);
     }
@@ -1270,6 +1299,7 @@ export function BilliardsCanvas({
       const cur = matchRef.current.currentPlayer;
       const skill = skillsRef.current[cur];
       weaverLinkRef.current = null;
+      weaverConnectStartedAtRef.current = null;
       if (skill.characterId === 'weaver' && skill.isArmed) {
         skillsRef.current = {
           ...skillsRef.current,
@@ -1312,6 +1342,7 @@ export function BilliardsCanvas({
           return;
         }
         weaverLinkRef.current = createWeaverLinkDraft(cur);
+        weaverConnectStartedAtRef.current = null;
         skillsRef.current = {
           ...skillsRef.current,
           [cur]: { ...currentSkill, isArmed: true },
@@ -1589,10 +1620,18 @@ export function BilliardsCanvas({
           celestePreviewRef.current = parseSharedConveyorPreview(payload.conveyorPreview);
         }
         if (payload.weaverLink !== undefined) {
+          const previousLinkKey = completeWeaverPairKey(weaverLinkRef.current);
           const sharedLink =
             payload.weaverLink === null ? null : parseWeaverLink(payload.weaverLink);
-          weaverLinkRef.current =
+          const nextLink =
             sharedLink && sharedLink.owner === payload.playerId ? sharedLink : null;
+          weaverLinkRef.current = nextLink;
+          const nextLinkKey = completeWeaverPairKey(nextLink);
+          if (nextLinkKey !== null && nextLinkKey !== previousLinkKey) {
+            startWeaverConnectionFx();
+          } else if (nextLinkKey === null) {
+            weaverConnectStartedAtRef.current = null;
+          }
         }
       }
       pushHudSnapshot();
@@ -1880,6 +1919,7 @@ export function BilliardsCanvas({
       weaverLinkRef.current = null;
       isWeaverShotRef.current = false;
       weaverShotLinkRef.current = null;
+      weaverConnectStartedAtRef.current = null;
       yunRailWarpRef.current = { remainingWarps: 0 };
       yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
       ghostPassGroupRef.current = null;
@@ -2136,6 +2176,8 @@ export function BilliardsCanvas({
     weaverLinkRef.current = parseWeaverLink(onlineSession?.initialWeaverLink ?? null);
     isWeaverShotRef.current = false;
     weaverShotLinkRef.current = null;
+    weaverConnectStartedAtRef.current = null;
+    weaverThreadBurstsRef.current = [];
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
     celesteBeltContactsRef.current.clear();
@@ -2418,7 +2460,9 @@ export function BilliardsCanvas({
                   bannerTone: stageAfter === 'second' ? 'info' : 'success',
                 };
                 const pickedBall = ballsRef.current.find((ball) => ball.id === pickedId);
-                if (pickedBall) {
+                // The first pick gets a small confirmation ripple; the second pick uses the
+                // dedicated silk-thread extension instead of layering a heavier generic ring.
+                if (pickedBall && !isCompleteWeaverLink(nextLink)) {
                   impactRingsRef.current.push({
                     x: pickedBall.x,
                     y: pickedBall.y,
@@ -2428,7 +2472,11 @@ export function BilliardsCanvas({
                     color: '#f5c451',
                   });
                 }
-                soundEngine.playSkillToggle('weaver', true);
+                if (isCompleteWeaverLink(nextLink)) {
+                  startWeaverConnectionFx();
+                } else {
+                  soundEngine.playSkillToggle('weaver', true);
+                }
                 broadcastAimNow();
                 pushHudSnapshot();
               }
@@ -2722,6 +2770,16 @@ export function BilliardsCanvas({
         particlesRef.current = nextParticles;
       }
 
+      // Advance Vera's local light-travel threads (consumed links become short bursts).
+      if (weaverThreadBurstsRef.current.length > 0) {
+        const nextBursts: WeaverThreadBurst[] = [];
+        for (const burst of weaverThreadBurstsRef.current) {
+          burst.life -= frameDt;
+          if (burst.life > 0) nextBursts.push(burst);
+        }
+        weaverThreadBurstsRef.current = nextBursts;
+      }
+
       // Advance Esdeath Frost Domain 300ms melt fade-out animation
       if (meltingFrostRef.current) {
         meltingFrostRef.current.life -= frameDt;
@@ -2945,6 +3003,7 @@ export function BilliardsCanvas({
           // Consume the local link in the same physics step so it can never fire twice.
           // Keep weaverShotLinkRef until settlement for Vera's linked-first-contact rule.
           weaverLinkRef.current = null;
+          weaverConnectStartedAtRef.current = null;
           weaverLinkTriggerThisFrame = stepRes.weaverLinkTrigger;
         }
         if (stepRes.iceBarrierHits) {
@@ -3144,29 +3203,14 @@ export function BilliardsCanvas({
       }
 
       if (weaverLinkTriggerThisFrame) {
-        const { point, otherBallId } = weaverLinkTriggerThisFrame;
-        impactRingsRef.current.push({
-          x: point.x,
-          y: point.y,
-          life: 0.3,
-          maxLife: 0.3,
-          maxRadius: 38,
-          color: '#f5c451',
+        const { hitBallId, otherBallId } = weaverLinkTriggerThisFrame;
+        weaverThreadBurstsRef.current.push({
+          hitBallId,
+          otherBallId,
+          life: WEAVER_THREAD_BURST_SEC,
+          maxLife: WEAVER_THREAD_BURST_SEC,
         });
-        const partner = ballsRef.current.find((ball) => ball.id === otherBallId);
-        if (partner && !partner.pocketed) {
-          impactRingsRef.current.push({
-            x: partner.x,
-            y: partner.y,
-            life: 0.34,
-            maxLife: 0.34,
-            maxRadius: 46,
-            color: '#ffe08a',
-          });
-          particlesRef.current.push(...spawnImpactSparks({ x: partner.x, y: partner.y }, 0.65));
-        }
-        particlesRef.current.push(...spawnImpactSparks(point, 0.45));
-        soundEngine.playSkillToggle('weaver', true);
+        soundEngine.playWeaverResonance();
       }
 
       if (maxBallImpact > 0) {
@@ -3430,6 +3474,7 @@ export function BilliardsCanvas({
         weaverShotLinkRef.current = null;
         // A link never survives the stroke, whether it triggered or missed every linked ball.
         weaverLinkRef.current = null;
+        weaverConnectStartedAtRef.current = null;
         yunRailWarpRef.current = { remainingWarps: 0 };
 
         // Trim the very end of the newly laid ice path around the cue ball's final resting position
@@ -4359,6 +4404,8 @@ export function BilliardsCanvas({
         isEsdeathPickingPocket,
         esdeathPreviewPocketId,
         weaverLink: activeSkill.characterId === 'weaver' ? weaverLinkRef.current : null,
+        weaverConnectStartedAt: weaverConnectStartedAtRef.current,
+        weaverThreadBursts: weaverThreadBurstsRef.current,
         isRezeMissile: isRezeArmed || rezeMissileArmedRef.current,
         rezeBombs: rezeBombsRef.current,
         incinerations: incinerationsRef.current,
