@@ -1,5 +1,6 @@
 import { GAME_CONFIG, TABLE_GEOMETRY } from '../config/gameConfig';
 import { getBallGroup } from '../engine/rack';
+import { isWeaverFirstContactExempt } from '../skills/weaver';
 import {
   formatFoulReasonLocalized,
   formatGroupNameLocalized,
@@ -15,6 +16,7 @@ import type {
   ShotTelemetry,
   TableGeometry,
   Vec2,
+  WeaverLinkState,
 } from '../types/game';
 
 export interface ShotEvaluationResult {
@@ -35,6 +37,8 @@ export interface EvaluateShotOptions {
   lawrenceSkillActive?: boolean;
   /** True when the shot was fired with Rudeus's Triple Split active: ignore scratch and wrong first contact */
   rudeusSkillActive?: boolean;
+  /** Vera's committed Counterweave pair for this skill shot; allows a linked first hit when its partner is legal */
+  weaverLink?: WeaverLinkState | null;
 }
 
 export function getOpponent(player: PlayerId): PlayerId {
@@ -223,6 +227,21 @@ export function evaluateShot(
     telemetry.realCueFirstContactBallId != null
       ? telemetry.realCueFirstContactBallId
       : telemetry.firstContactBallId;
+  const isLegalFirstContact = (ballId: number): boolean => {
+    if (state.isBreakShot || state.tableState === 'open') {
+      return ballId !== 8;
+    }
+    if (state.tableState === 'assigned') {
+      return wasOnEightBall ? ballId === 8 : getBallGroup(ballId) === shooter.group;
+    }
+    return false;
+  };
+  const weaverFirstContactExempt = isWeaverFirstContactExempt(
+    options?.weaverLink,
+    shooterId,
+    firstHit,
+    isLegalFirstContact
+  );
   let foulReason: FoulReason | null = null;
 
   if (scratched && !lawrenceSkillActive && !rudeusSkillActive) {
@@ -230,16 +249,20 @@ export function evaluateShot(
   } else if (firstHit === null) {
     foulReason = 'no_hit';
   } else if (state.isBreakShot || state.tableState === 'open') {
-    if (firstHit === 8 && !rudeusSkillActive) {
+    if (firstHit === 8 && !rudeusSkillActive && !weaverFirstContactExempt) {
       foulReason = 'wrong_first_contact';
     }
   } else if (state.tableState === 'assigned') {
     if (wasOnEightBall) {
-      if (firstHit !== 8 && !rudeusSkillActive) {
+      if (firstHit !== 8 && !rudeusSkillActive && !weaverFirstContactExempt) {
         foulReason = 'wrong_first_contact';
       }
     } else {
-      if (getBallGroup(firstHit) !== shooter.group && !rudeusSkillActive) {
+      if (
+        getBallGroup(firstHit) !== shooter.group &&
+        !rudeusSkillActive &&
+        !weaverFirstContactExempt
+      ) {
         foulReason = 'wrong_first_contact';
       }
     }

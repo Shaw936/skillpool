@@ -1,5 +1,6 @@
 import { GAME_CONFIG } from '../config/gameConfig';
 import { TRANSLATIONS, type Locale } from '../i18n/translations';
+import { isWeaverFirstContactExempt } from '../skills/weaver';
 import type {
   Ball,
   BallGroup,
@@ -7,6 +8,7 @@ import type {
   PlayerId,
   ShotTelemetry,
   Vec2,
+  WeaverLinkState,
 } from '../types/game';
 import { getOpponent, type ShotEvaluationResult } from './eightBallRules';
 
@@ -249,6 +251,8 @@ export interface EvaluateSnookerOptions {
   lawrenceSkillActive?: boolean;
   /** True when Rudeus fired a Triple Split shot: ignore scratch and wrong-first-contact fouls */
   rudeusSkillActive?: boolean;
+  /** Vera's committed Counterweave pair for this skill shot; allows a linked first hit when its partner is legal */
+  weaverLink?: WeaverLinkState | null;
 }
 
 /**
@@ -300,6 +304,17 @@ export function evaluateSnookerShot(
     telemetry.realCueFirstContactBallId != null
       ? telemetry.realCueFirstContactBallId
       : telemetry.firstContactBallId;
+  const isLegalSnookerFirstContact = (ballId: number): boolean => {
+    if (snooker.targetPhase === 'red') return ballId >= 1 && ballId <= 15;
+    if (snooker.targetPhase === 'color') return ballId >= 21 && ballId <= 26;
+    return ballId === snooker.endgameNextColorId;
+  };
+  const weaverFirstContactExempt = isWeaverFirstContactExempt(
+    options?.weaverLink,
+    shooterId,
+    firstHit,
+    isLegalSnookerFirstContact
+  );
 
   const remainingRedsCount = balls.filter((ball) => !ball.pocketed && ball.group === 'red').length;
 
@@ -328,7 +343,12 @@ export function evaluateSnookerShot(
     foulDesc = locale === 'zh' ? '空杆未击中目标球' : 'Missed all balls';
   } else if (snooker.targetPhase === 'red') {
     // Reze's explosion may pot extra balls, but it never waives snooker's wrong-color fouls.
-    if (firstHit !== null && !rudeusSkillActive && !(firstHit >= 1 && firstHit <= 15)) {
+    if (
+      firstHit !== null &&
+      !rudeusSkillActive &&
+      !weaverFirstContactExempt &&
+      !(firstHit >= 1 && firstHit <= 15)
+    ) {
       isFoul = true;
       considerPenalty(firstHit);
       foulDesc = locale === 'zh' ? '首撞非红球' : 'Wrong first contact (not Red)';
@@ -338,7 +358,12 @@ export function evaluateSnookerShot(
       foulDesc = locale === 'zh' ? '击红阶段误进彩球' : 'Pocketed Color on Red shot';
     }
   } else if (snooker.targetPhase === 'color') {
-    if (firstHit !== null && !rudeusSkillActive && !(firstHit >= 21 && firstHit <= 26)) {
+    if (
+      firstHit !== null &&
+      !rudeusSkillActive &&
+      !weaverFirstContactExempt &&
+      !(firstHit >= 21 && firstHit <= 26)
+    ) {
       isFoul = true;
       considerPenalty(firstHit);
       foulDesc = locale === 'zh' ? '击彩阶段首撞非彩球' : 'Wrong first contact (not Color)';
@@ -352,7 +377,12 @@ export function evaluateSnookerShot(
     }
   } else {
     // Endgame: must hit & pot endgameNextColorId in strict order 21..26
-    if (firstHit !== null && !rudeusSkillActive && firstHit !== snooker.endgameNextColorId) {
+    if (
+      firstHit !== null &&
+      !rudeusSkillActive &&
+      !weaverFirstContactExempt &&
+      firstHit !== snooker.endgameNextColorId
+    ) {
       isFoul = true;
       considerPenalty(firstHit);
       foulDesc =

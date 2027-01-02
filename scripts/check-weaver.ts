@@ -12,6 +12,7 @@ import {
   createWeaverLinkDraft,
   getWeaverPickStage,
   isCompleteWeaverLink,
+  isWeaverFirstContactExempt,
   isWeaverLinkBall,
   parseWeaverLink,
   refreshWeaverCooldown,
@@ -58,8 +59,8 @@ function check(name: string, fn: () => void): void {
 }
 
 check('identity, 2-shot cooldown and one free cast', () => {
-  assert.equal(formatCharacterName('weaver', 'zh'), '编织者');
-  assert.equal(formatCharacterName('weaver', 'en'), 'Weaver');
+  assert.equal(formatCharacterName('weaver', 'zh'), '维拉');
+  assert.equal(formatCharacterName('weaver', 'en'), 'Vera');
   assert.equal(GAME_CONFIG.skills.weaver.cooldownShots, 2);
   const initial = createInitialSkillState('weaver');
   assert.deepEqual(initial, { characterId: 'weaver', isArmed: false, cooldownRemaining: 0 });
@@ -77,6 +78,26 @@ check('identity, 2-shot cooldown and one free cast', () => {
   const update = applyShotSkillUpdate(initial, 'eight_ball', false, null);
   assert.equal(update.skill.cooldownRemaining, 0);
   assert.equal(update.castThisTurn, false);
+});
+
+check('first-contact exemption requires an owned complete link and a legal linked partner', () => {
+  const link = { owner: 1 as const, firstBallId: 3, secondBallId: 9 };
+  const legalTargets = new Set([3]);
+  const isLegal = (id: number) => legalTargets.has(id);
+  assert.equal(isWeaverFirstContactExempt(link, 1, 9, isLegal), true);
+  assert.equal(isWeaverFirstContactExempt(link, 1, 3, isLegal), false, 'the hit ball itself is not the partner');
+  assert.equal(isWeaverFirstContactExempt(link, 1, 4, isLegal), false, 'an unrelated first hit is not exempt');
+  assert.equal(isWeaverFirstContactExempt(link, 1, null, isLegal), false, 'missing first contact is not exempt');
+  assert.equal(isWeaverFirstContactExempt(link, 2, 9, isLegal), false, 'another player cannot use the link');
+  assert.equal(
+    isWeaverFirstContactExempt({ owner: 1, firstBallId: 3, secondBallId: null }, 1, 9, isLegal),
+    false
+  );
+  assert.equal(
+    isWeaverFirstContactExempt(link, 1, 9, () => false),
+    false,
+    'a partner that is not a legal target gives no exemption'
+  );
 });
 
 check('selection accepts two distinct on-table non-cue object balls only', () => {

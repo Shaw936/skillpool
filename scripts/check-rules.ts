@@ -300,6 +300,171 @@ check('snooker: potting multiple reds in one shot adds one point per red', () =>
   assert.equal(result.nextState.currentPlayer, 1, 'shooter keeps the table');
 });
 
+check('8-ball: Vera first-contact exemption needs the other linked ball to be a legal target', () => {
+  const firstContact = (firstHit: number): ShotTelemetry => {
+    const telemetry = createEmptyShotTelemetry();
+    telemetry.pocketedBallIds = [];
+    telemetry.firstContactBallId = firstHit;
+    telemetry.realCueFirstContactBallId = firstHit;
+    telemetry.cushionHitAfterContact = true;
+    return telemetry;
+  };
+  const groupBalls = () => [
+    makeBall(0, 'cue', 100, 100),
+    makeBall(1, 'solid', 300, 200),
+    makeBall(8, 'eight', 450, 200),
+    makeBall(9, 'stripe', 500, 200),
+    makeBall(10, 'stripe', 550, 200),
+  ];
+  const solidState = tableState('assigned', 'solid');
+  const wrongHit = firstContact(9);
+
+  const withoutLink = evaluateShot(solidState, groupBalls(), wrongHit);
+  assert.equal(withoutLink.isFoul, true);
+  assert.equal(withoutLink.nextState.lastFoul, 'wrong_first_contact');
+
+  const legalPartner = evaluateShot(solidState, groupBalls(), wrongHit, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 9, secondBallId: 1 },
+  });
+  assert.equal(legalPartner.isFoul, false, 'wrong stripe first is waived when its solid partner is legal');
+  assert.equal(legalPartner.nextState.lastFoul, null);
+  assert.equal(legalPartner.nextState.currentPlayer, 2);
+  assert.equal(legalPartner.nextState.players[1].foulsCommitted, 0);
+
+  const illegalPartner = evaluateShot(solidState, groupBalls(), wrongHit, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 9, secondBallId: 10 },
+  });
+  assert.equal(illegalPartner.isFoul, true, 'another wrong-colour partner gives no exemption');
+  assert.equal(illegalPartner.nextState.lastFoul, 'wrong_first_contact');
+
+  const unrelatedLink = evaluateShot(solidState, groupBalls(), wrongHit, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 1, secondBallId: 10 },
+  });
+  assert.equal(unrelatedLink.isFoul, true, 'a link not involved in the first hit gives no exemption');
+
+  const foreignLink = evaluateShot(solidState, groupBalls(), wrongHit, 'zh', {
+    weaverLink: { owner: 2, firstBallId: 9, secondBallId: 1 },
+  });
+  assert.equal(foreignLink.isFoul, true, 'another player cannot lend a link for the exemption');
+
+  const noRail = firstContact(9);
+  noRail.cushionHitAfterContact = false;
+  const noRailResult = evaluateShot(solidState, groupBalls(), noRail, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 9, secondBallId: 1 },
+  });
+  assert.equal(noRailResult.isFoul, true, 'only wrong-first-contact is waived');
+  assert.equal(noRailResult.nextState.lastFoul, 'no_rail_after_contact');
+
+  const openState = tableState('open');
+  const openHitEight = firstContact(8);
+  assert.equal(evaluateShot(openState, groupBalls(), openHitEight).isFoul, true);
+  const openLegalPartner = evaluateShot(openState, groupBalls(), openHitEight, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 8, secondBallId: 9 },
+  });
+  assert.equal(openLegalPartner.isFoul, false, 'hitting the linked 8 first is waived while its partner is legal');
+
+  const breakState = tableState('open', null, true);
+  assert.equal(evaluateShot(breakState, groupBalls(), openHitEight).isFoul, true);
+  const breakLegalPartner = evaluateShot(breakState, groupBalls(), openHitEight, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 8, secondBallId: 9 },
+  });
+  assert.equal(breakLegalPartner.isFoul, false, 'the same linked first-contact rule applies on the break');
+
+  const onEightBalls = [
+    makeBall(0, 'cue', 100, 100),
+    ...Array.from({ length: 7 }, (_, index) => ({
+      ...makeBall(index + 1, 'solid', 300 + index * 25, 100),
+      pocketed: true,
+    })),
+    makeBall(8, 'eight', 450, 200),
+    makeBall(9, 'stripe', 500, 200),
+    makeBall(10, 'stripe', 550, 200),
+  ];
+  const onEight = evaluateShot(solidState, onEightBalls, firstContact(9), 'zh', {
+    weaverLink: { owner: 1, firstBallId: 9, secondBallId: 8 },
+  });
+  assert.equal(onEight.isFoul, false, 'when on the 8, the linked 8 is the legal partner');
+  const onEightIllegalPartner = evaluateShot(solidState, onEightBalls, firstContact(9), 'zh', {
+    weaverLink: { owner: 1, firstBallId: 9, secondBallId: 10 },
+  });
+  assert.equal(onEightIllegalPartner.isFoul, true, 'when on the 8, a stripe partner is not legal');
+});
+
+check('snooker: Vera first-contact exemption follows the current target and keeps other fouls', () => {
+  const firstContact = (firstHit: number): ShotTelemetry => {
+    const telemetry = createEmptyShotTelemetry();
+    telemetry.firstContactBallId = firstHit;
+    telemetry.realCueFirstContactBallId = firstHit;
+    telemetry.cushionHitAfterContact = true;
+    return telemetry;
+  };
+  const redState = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  const redHitBlack = firstContact(26);
+  const redNormal = evaluateSnookerShot(redState, createSnookerRack(), redHitBlack);
+  assert.equal(redNormal.isFoul, true);
+  assert.equal(redNormal.nextState.snooker?.scores[2], 7);
+  const redExempt = evaluateSnookerShot(redState, createSnookerRack(), redHitBlack, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 26, secondBallId: 1 },
+  });
+  assert.equal(redExempt.isFoul, false, 'a black-first hit is waived when the other linked ball is a red');
+  assert.equal(redExempt.nextState.players[1].foulsCommitted, 0);
+  assert.equal(redExempt.nextState.snooker?.scores[2], 0);
+  const redIllegalPartner = evaluateSnookerShot(redState, createSnookerRack(), redHitBlack, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 26, secondBallId: 25 },
+  });
+  assert.equal(redIllegalPartner.isFoul, true, 'when on reds, a linked colour is not a legal partner');
+  assert.equal(redIllegalPartner.nextState.snooker?.scores[2], 7);
+
+  const colorState = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  colorState.snooker!.targetPhase = 'color';
+  const colorHitRed = firstContact(5);
+  const colorNormal = evaluateSnookerShot(colorState, createSnookerRack(), colorHitRed);
+  assert.equal(colorNormal.isFoul, true);
+  assert.equal(colorNormal.nextState.snooker?.scores[2], 4);
+  const colorExempt = evaluateSnookerShot(colorState, createSnookerRack(), colorHitRed, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 5, secondBallId: 26 },
+  });
+  assert.equal(colorExempt.isFoul, false, 'a red-first hit is waived when the other linked ball is a colour');
+  assert.equal(colorExempt.nextState.snooker?.scores[2], 0);
+  const colorIllegalPartner = evaluateSnookerShot(colorState, createSnookerRack(), colorHitRed, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 5, secondBallId: 4 },
+  });
+  assert.equal(colorIllegalPartner.isFoul, true, 'when on a colour, a linked red is not a legal partner');
+  assert.equal(colorIllegalPartner.nextState.snooker?.scores[2], 4);
+
+  const colorPottedRed = firstContact(5);
+  colorPottedRed.pocketedBallIds = [5];
+  const colorPottedBalls = snookerBallsPocketed([5]);
+  const colorPotted = evaluateSnookerShot(colorState, colorPottedBalls, colorPottedRed, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 5, secondBallId: 26 },
+  });
+  assert.equal(colorPotted.isFoul, true, 'potting a red on a colour shot stays a separate foul');
+  assert.equal(colorPotted.nextState.players[1].foulsCommitted, 1);
+
+  const endgameState = createInitialSnookerMatchState('P1', 'P2', 'zh');
+  endgameState.snooker = {
+    targetPhase: 'endgame',
+    endgameNextColorId: 21,
+    scores: { 1: 0, 2: 0 },
+    currentBreak: 0,
+  };
+  const endgameHitBlack = firstContact(26);
+  const endgameNormal = evaluateSnookerShot(endgameState, createSnookerRack(), endgameHitBlack);
+  assert.equal(endgameNormal.isFoul, true);
+  const endgameExempt = evaluateSnookerShot(endgameState, createSnookerRack(), endgameHitBlack, 'zh', {
+    weaverLink: { owner: 1, firstBallId: 26, secondBallId: 21 },
+  });
+  assert.equal(endgameExempt.isFoul, false, 'in the colour clearance, yellow is legal for a linked black first hit');
+  const endgameIllegalPartner = evaluateSnookerShot(
+    endgameState,
+    createSnookerRack(),
+    endgameHitBlack,
+    'zh',
+    { weaverLink: { owner: 1, firstBallId: 26, secondBallId: 22 } }
+  );
+  assert.equal(endgameIllegalPartner.isFoul, true, 'only the exact next clearance colour is a legal partner');
+});
+
 check('8-ball: Rudeus Triple Split ignores scratch and wrong first contact only on the skill shot', () => {
   const ballsForScratch = [makeBall(0, 'cue', 100, 100), makeBall(1, 'solid', 300, 200)];
   ballsForScratch[0].pocketed = true;

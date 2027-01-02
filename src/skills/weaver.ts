@@ -88,6 +88,33 @@ export function cloneWeaverLink(link: WeaverLinkState | null | undefined): Weave
   return link ? { ...link } : null;
 }
 
+/**
+ * Counterweave's first-contact exception: on Vera's skill shot, hitting a linked ball
+ * first is not a wrong-ball foul when its partner is a legal target for this shot.
+ * Unrelated balls, malformed/foreign links, and illegal partners receive no exemption.
+ */
+export function isWeaverFirstContactExempt(
+  link: WeaverLinkState | null | undefined,
+  shooterId: PlayerId,
+  firstHitBallId: number | null,
+  isLegalTarget: (ballId: number) => boolean
+): boolean {
+  if (
+    firstHitBallId === null ||
+    !isCompleteWeaverLink(link) ||
+    link.owner !== shooterId
+  ) {
+    return false;
+  }
+  const partnerBallId =
+    firstHitBallId === link.firstBallId
+      ? link.secondBallId
+      : firstHitBallId === link.secondBallId
+        ? link.firstBallId
+        : null;
+  return partnerBallId !== null && isLegalTarget(partnerBallId);
+}
+
 export interface WeaverTransfer {
   hitBallId: number;
   otherBallId: number;

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { GAME_CONFIG } from '../src/config/gameConfig';
 import { splitBannerMessage } from '../src/i18n/bannerCallout';
 import { getCharacterSelectCopy, TRANSLATIONS, type Locale } from '../src/i18n/translations';
+import { formatCharacterName } from '../src/skills/skillManager';
 import type { CharacterId } from '../src/types/game';
 
 const characters: CharacterId[] = [
@@ -63,6 +65,17 @@ check('every skill card has V4 metadata and a dedicated cooldown row, not cooldo
       }
     }
   }
+});
+
+check('Vera uses the new name and Synergy role tag in both languages', () => {
+  assert.equal(GAME_CONFIG.skills.weaver.name, 'Vera');
+  assert.equal(GAME_CONFIG.skills.weaver.title, '维拉');
+  assert.equal(formatCharacterName('weaver', 'zh'), '维拉');
+  assert.equal(formatCharacterName('weaver', 'en'), 'Vera');
+  assert.equal(TRANSLATIONS.zh.select.weaver.roleTag, '联动型');
+  assert.equal(TRANSLATIONS.en.select.weaver.roleTag, 'Synergy');
+  assert.equal(TRANSLATIONS.zh.select.weaver.skillName, '逆流织线');
+  assert.equal(TRANSLATIONS.en.select.weaver.skillName, 'Counterweave');
 });
 
 check('cooldown rows keep the value and special rules, without repeating the default per-shot tick', () => {

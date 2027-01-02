@@ -552,6 +552,11 @@ export function BilliardsCanvas({
   const weaverLinkRef = useRef<WeaverLinkState | null>(null);
   /** True for the stroke fired with Weaver's active skill, even after the link has triggered */
   const isWeaverShotRef = useRef(false);
+  /**
+   * The committed pair for the shot being resolved. Unlike weaverLinkRef, this survives
+   * the first linked impact so settlement can apply the linked-first-contact exception.
+   */
+  const weaverShotLinkRef = useRef<WeaverLinkState | null>(null);
   /** Mutable remaining rail-warp counter for Yun's active shot (1 per shot) */
   const yunRailWarpRef = useRef<RailWarpState>({ remainingWarps: 0 });
   /** Mutable ghost conduction state tracking the first object ball struck by Yun's ghost cue */
@@ -859,6 +864,7 @@ export function BilliardsCanvas({
     celesteBeltAnimsRef.current.clear();
     weaverLinkRef.current = null;
     isWeaverShotRef.current = false;
+    weaverShotLinkRef.current = null;
     removeCloneBalls(ballsRef.current);
     yunRailWarpRef.current = { remainingWarps: 0 };
     yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
@@ -937,12 +943,14 @@ export function BilliardsCanvas({
 
     telemetryRef.current = createEmptyShotTelemetry();
     telemetryRef.current.shooterId = shooterId;
-    weaverLinkRef.current =
+    const validWeaverLink =
       skillTriggered === 'weaver' &&
       isCompleteWeaverLink(weaverLink) &&
       weaverLink.owner === shooterId
         ? cloneWeaverLink(weaverLink)
         : null;
+    weaverLinkRef.current = validWeaverLink;
+    weaverShotLinkRef.current = validWeaverLink ? { ...validWeaverLink } : null;
     isWeaverShotRef.current = skillTriggered === 'weaver';
     if (conveyorBelts !== undefined) {
       celesteBeltsRef.current = cloneConveyorBelts(conveyorBelts);
@@ -1871,6 +1879,7 @@ export function BilliardsCanvas({
       celesteBeltContactsRef.current.clear();
       weaverLinkRef.current = null;
       isWeaverShotRef.current = false;
+      weaverShotLinkRef.current = null;
       yunRailWarpRef.current = { remainingWarps: 0 };
       yunGhostConductionRef.current = { active: false, ghostedTargetBallId: null };
       ghostPassGroupRef.current = null;
@@ -2126,6 +2135,7 @@ export function BilliardsCanvas({
     celesteCastThisTurnRef.current = onlineSession?.initialCelesteCastThisTurn === true;
     weaverLinkRef.current = parseWeaverLink(onlineSession?.initialWeaverLink ?? null);
     isWeaverShotRef.current = false;
+    weaverShotLinkRef.current = null;
     celesteEntryImpulseRef.current.clear();
     celesteCueHitIdsRef.current.clear();
     celesteBeltContactsRef.current.clear();
@@ -2933,6 +2943,7 @@ export function BilliardsCanvas({
         }
         if (stepRes.weaverLinkTrigger) {
           // Consume the local link in the same physics step so it can never fire twice.
+          // Keep weaverShotLinkRef until settlement for Vera's linked-first-contact rule.
           weaverLinkRef.current = null;
           weaverLinkTriggerThisFrame = stepRes.weaverLinkTrigger;
         }
@@ -3406,6 +3417,7 @@ export function BilliardsCanvas({
         const wasRudeusShot = isRudeusShotRef.current;
         const wasMikasaGrapple = isMikasaGrappleShotRef.current;
         const wasWeaverShot = isWeaverShotRef.current;
+        const weaverLinkForEvaluation = cloneWeaverLink(weaverShotLinkRef.current);
         isLawrenceShotRef.current = false;
         activePocketScaleRef.current = 1;
         lawrenceShockwaveRef.current = { armed: false };
@@ -3415,6 +3427,7 @@ export function BilliardsCanvas({
         isLayingIceRef.current = false;
         isMikasaGrappleShotRef.current = false;
         isWeaverShotRef.current = false;
+        weaverShotLinkRef.current = null;
         // A link never survives the stroke, whether it triggered or missed every linked ball.
         weaverLinkRef.current = null;
         yunRailWarpRef.current = { remainingWarps: 0 };
@@ -3583,14 +3596,22 @@ export function BilliardsCanvas({
                 ballsRef.current,
                 telemetryRef.current,
                 localeRef.current,
-                { lawrenceSkillActive: wasLawrenceShot, rudeusSkillActive: wasRudeusShot }
+                {
+                  lawrenceSkillActive: wasLawrenceShot,
+                  rudeusSkillActive: wasRudeusShot,
+                  weaverLink: wasWeaverShot ? weaverLinkForEvaluation : null,
+                }
               )
             : evaluateShot(
                 matchRef.current,
                 ballsRef.current,
                 telemetryRef.current,
                 localeRef.current,
-                { lawrenceSkillActive: wasLawrenceShot, rudeusSkillActive: wasRudeusShot }
+                {
+                  lawrenceSkillActive: wasLawrenceShot,
+                  rudeusSkillActive: wasRudeusShot,
+                  weaverLink: wasWeaverShot ? weaverLinkForEvaluation : null,
+                }
               );
 
           const settlementKey = getShotSettlementKey(evaluation.nextState);

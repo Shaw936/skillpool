@@ -293,6 +293,12 @@ export function renderBilliardsScene(
     }
   }
 
+  // 6d. Vera's Counterweave thread stays on the felt beneath every ball, so it never
+  // covers a ball face or ball number (and other balls naturally interrupt the line).
+  if (weaverLink) {
+    drawWeaverThread(ctx, weaverLink, balls);
+  }
+
   // 7. Sinking balls first (receding into pockets), then active balls on felt
   for (const ball of balls) {
     if (ball.pocketed && ball.sinkProgress < 1) {
@@ -330,7 +336,7 @@ export function renderBilliardsScene(
     drawBall(ctx, cueBall, isYunGhost, false);
   }
 
-  // 7a-bis. Weaver's selection halos / linked thread sits above the balls.
+  // 7a-bis. Vera's ball-pick halos / linked endpoint rings sit above the balls.
   if (weaverLink) {
     drawWeaverLink(ctx, weaverLink, balls);
   }
@@ -3316,9 +3322,69 @@ function drawRudeusSavedClones(
   }
 }
 
+/** Soft gold dashed thread + compact outward arrowheads, drawn beneath the balls. */
+function drawWeaverThread(
+  ctx: CanvasRenderingContext2D,
+  link: WeaverLinkState,
+  balls: readonly Ball[]
+): void {
+  if (link.firstBallId === null || link.secondBallId === null) return;
+  const first = balls.find((ball) => ball.id === link.firstBallId);
+  const second = balls.find((ball) => ball.id === link.secondBallId);
+  if (!first || !second || first.pocketed || second.pocketed) return;
+
+  const dx = second.x - first.x;
+  const dy = second.y - first.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 0.01) return;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const midX = (first.x + second.x) * 0.5;
+  const midY = (first.y + second.y) * 0.5;
+  const nowSec = performance.now() / 1000;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  ctx.lineTo(second.x, second.y);
+  // Thin translucent keyline only; no wide dark border, bright highlight or glow.
+  ctx.strokeStyle = 'rgba(6, 14, 12, 0.24)';
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(247, 209, 108, 0.72)';
+  ctx.lineWidth = 1.9;
+  ctx.setLineDash([8, 6]);
+  ctx.lineDashOffset = -nowSec * 18;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const drawArrowhead = (
+    x: number,
+    y: number,
+    ax: number,
+    ay: number
+  ) => {
+    const length = 6.4;
+    const halfWidth = 3.1;
+    ctx.beginPath();
+    ctx.moveTo(x + ax * length, y + ay * length);
+    ctx.lineTo(x - ay * halfWidth, y + ax * halfWidth);
+    ctx.lineTo(x + ay * halfWidth, y - ax * halfWidth);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 229, 150, 0.82)';
+    ctx.fill();
+  };
+  const arrowGap = 1.4;
+  drawArrowhead(midX - ux * arrowGap, midY - uy * arrowGap, -ux, -uy);
+  drawArrowhead(midX + ux * arrowGap, midY + uy * arrowGap, ux, uy);
+  ctx.restore();
+}
+
 /**
- * Golden thread for Weaver: incomplete picks pulse around every legal non-cue ball,
- * then the committed pair gets two linked rings and opposing centre arrowheads.
+ * Vera's quiet Counterweave highlights: light pulsing rings while choosing the pair,
+ * then a restrained ring around each linked ball. Deliberately no ①② number badges:
+ * the balls keep their own printed numbers and the thread sits beneath them.
  */
 function drawWeaverLink(
   ctx: CanvasRenderingContext2D,
@@ -3334,23 +3400,6 @@ function drawWeaverLink(
     link.secondBallId === null
       ? null
       : balls.find((ball) => ball.id === link.secondBallId) ?? null;
-
-  const drawBadge = (label: string, x: number, y: number) => {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(x + 18, y - 16, 8, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(20, 13, 3, 0.92)';
-    ctx.fill();
-    ctx.strokeStyle = '#ffe08a';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = '#fff7cc';
-    ctx.font = '900 10px ui-sans-serif, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, x + 18, y - 15.5);
-    ctx.restore();
-  };
 
   const complete =
     link.firstBallId !== null &&
@@ -3368,85 +3417,34 @@ function drawWeaverLink(
       const pulse = 0.5 + 0.5 * Math.sin(nowSec * 5 + ball.id * 0.7);
       ctx.save();
       ctx.beginPath();
-      ctx.arc(ball.x, ball.y, 20 + pulse * 3 + (selected ? 2 : 0), 0, Math.PI * 2);
+      ctx.arc(ball.x, ball.y, 19.3 + pulse * (selected ? 1.4 : 0.8), 0, Math.PI * 2);
       ctx.strokeStyle = selected
-        ? `rgba(255, 224, 138, ${0.78 + pulse * 0.22})`
-        : `rgba(245, 196, 81, ${0.22 + pulse * 0.12})`;
-      ctx.lineWidth = selected ? 3.2 : 1.8;
-      ctx.setLineDash(selected ? [8, 5] : [4, 7]);
-      ctx.lineDashOffset = -nowSec * 24;
+        ? `rgba(255, 224, 138, ${0.54 + pulse * 0.18})`
+        : `rgba(245, 196, 81, ${0.16 + pulse * 0.07})`;
+      ctx.lineWidth = selected ? 2 : 1.25;
+      ctx.setLineDash(selected ? [6, 5] : [3, 6]);
+      ctx.lineDashOffset = -nowSec * (selected ? 18 : 10);
       ctx.stroke();
       ctx.restore();
     }
-    if (first && !first.pocketed) drawBadge('1', first.x, first.y);
     return;
   }
 
-  const dx = second.x - first.x;
-  const dy = second.y - first.y;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 0.01) return;
-  const ux = dx / dist;
-  const uy = dy / dist;
-  const midX = (first.x + second.x) * 0.5;
-  const midY = (first.y + second.y) * 0.5;
-
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(first.x, first.y);
-  ctx.lineTo(second.x, second.y);
-  ctx.strokeStyle = 'rgba(4, 8, 16, 0.78)';
-  ctx.lineWidth = 9;
-  ctx.stroke();
-
-  const gradient = ctx.createLinearGradient(first.x, first.y, second.x, second.y);
-  gradient.addColorStop(0, '#f5c451');
-  gradient.addColorStop(0.5, '#fff2b8');
-  gradient.addColorStop(1, '#f5c451');
-  ctx.strokeStyle = gradient;
-  ctx.lineWidth = 4.2;
-  ctx.shadowColor = 'rgba(245, 196, 81, 0.85)';
-  ctx.shadowBlur = 14;
-  ctx.setLineDash([15, 7]);
-  ctx.lineDashOffset = -nowSec * 32;
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.shadowBlur = 0;
-  ctx.strokeStyle = 'rgba(255, 251, 235, 0.8)';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  const drawArrowhead = (x: number, y: number, ax: number, ay: number) => {
-    const hx = x + ax * 12;
-    const hy = y + ay * 12;
-    ctx.beginPath();
-    ctx.moveTo(hx, hy);
-    ctx.lineTo(x - ay * 7, y + ax * 7);
-    ctx.lineTo(x + ay * 7, y - ax * 7);
-    ctx.closePath();
-    ctx.fillStyle = '#fff2b8';
-    ctx.fill();
-  };
-  drawArrowhead(midX - ux * 19, midY - uy * 19, -ux, -uy);
-  drawArrowhead(midX + ux * 19, midY + uy * 19, ux, uy);
-
-  for (const [ball, label, phase] of [
-    [first, '1', 0],
-    [second, '2', Math.PI],
+  for (const [ball, phase] of [
+    [first, 0],
+    [second, Math.PI],
   ] as const) {
     const pulse = 0.5 + 0.5 * Math.sin(nowSec * 4 + phase);
+    ctx.save();
     ctx.beginPath();
-    ctx.arc(ball.x, ball.y, 20 + pulse * 2.5, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(255, 224, 138, ${0.72 + pulse * 0.28})`;
-    ctx.lineWidth = 3;
-    ctx.setLineDash([7, 5]);
-    ctx.lineDashOffset = nowSec * 22;
+    ctx.arc(ball.x, ball.y, 19.3 + pulse * 0.8, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(255, 224, 138, ${0.42 + pulse * 0.16})`;
+    ctx.lineWidth = 1.7;
+    ctx.setLineDash([5, 5]);
+    ctx.lineDashOffset = nowSec * (phase === 0 ? 16 : -16);
     ctx.stroke();
-    ctx.setLineDash([]);
-    drawBadge(label, ball.x, ball.y);
+    ctx.restore();
   }
-  ctx.restore();
 }
 
 function roundRectPath(

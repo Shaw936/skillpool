@@ -338,8 +338,8 @@ export const GAME_CONFIG = {
     },
     weaver: {
       id: 'weaver' as const,
-      name: 'Weaver',
-      title: '编织者',
+      name: 'Vera',
+      title: '维拉',
       /** Base cooldown in own shots after firing a linked shot */
       cooldownShots: 2,
       /** Ready at match start */

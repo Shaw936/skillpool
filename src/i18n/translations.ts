@@ -530,7 +530,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         cooldown: '2 杆。施放当回合不减少冷却。',
       },
       weaver: {
-        roleTag: '编织型',
+        roleTag: '联动型',
         skillName: '逆流织线',
         summary: '牵起两颗球，让一次撞击变成两次。',
         bullets: [
@@ -1009,7 +1009,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
         cooldown: '2 shots. Cooldown does not decrease on the turn you activate it.',
       },
       weaver: {
-        roleTag: 'Weaving',
+        roleTag: 'Synergy',
         skillName: 'Counterweave',
         summary: 'Link two balls and turn one impact into two.',
         bullets: [
